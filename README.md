@@ -2,10 +2,10 @@
 
 > Nền tảng mô phỏng thi, đánh giá năng lực và ôn luyện V-SAT đa nền tảng — Backend Spring Boot + Web Admin/Student CBT + Android Native
 
-**Phiên bản hiện hành:** `v1.2.0` (Backend & Web Admin/CBT) | `android/v0.3.0` (`versionCode = 3`)
+**Phiên bản hiện hành:** `v1.3.0` (Backend & Web Admin/CBT) | `android/v0.4.0` (`versionCode = 4`)
 
-![Version](https://img.shields.io/badge/Version-v1.2.0-blue)
-![Android](https://img.shields.io/badge/Android-v0.3.0%20(Java)-green?logo=android)
+![Version](https://img.shields.io/badge/Version-v1.3.0-blue)
+![Android](https://img.shields.io/badge/Android-v0.4.0%20(Java)-green?logo=android)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.9-brightgreen?logo=springboot)
 ![React](https://img.shields.io/badge/Web%20Admin%20%26%20CBT-React%2019.2-61dafb?logo=react)
 ![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL%2017-blue?logo=postgresql)
@@ -31,7 +31,7 @@
 | Java | 17 |
 | Spring Boot | 3.5.9 |
 | PostgreSQL (Neon / Docker) | 17 |
-| Flyway Migrations | V0..V17 |
+| Flyway Migrations | V0..V18 |
 | Redis Cache | 7 (LRU) |
 | Spring Security + JWT | jjwt 0.12.5 |
 | Apache POI (Excel import) | 5.3.0 |
@@ -66,7 +66,7 @@
 
 ```
 VSAT_COMPASS/                          ← Repository root
-├── app/                               ← Android App (v0.3.0, versionCode = 3)
+├── app/                               ← Android App (v0.4.0, versionCode = 4)
 │   └── src/main/java/com/example/v_sat_compass/
 │       ├── VsatApp.java               ← Application class
 │       ├── MainActivity.java          ← Bottom nav + Navigation
@@ -82,7 +82,7 @@ VSAT_COMPASS/                          ← Repository root
 │           ├── practice/              ← PracticeFragment, Flashcards, Progress, AdmissionPredictor
 │           └── admin/                 ← AdminActivity, Exam/Question/User management
 │
-├── web-admin/                         ← Web Admin & Student CBT Portal (v1.2.0)
+├── web-admin/                         ← Web Admin & Student CBT Portal (v1.3.0)
 │   ├── package.json
 │   └── src/pages/
 │       ├── Dashboard/                 ← KPI & tổng quan hệ thống
@@ -96,7 +96,7 @@ VSAT_COMPASS/                          ← Repository root
 │       ├── Users/ & Tickets/          ← Quản lý người dùng & xử lý báo lỗi
 │
 ├── VSAT/
-│   ├── vsat-compass-api/              ← Backend Spring Boot 3.5.9 (v1.2.0)
+│   ├── vsat-compass-api/              ← Backend Spring Boot 3.5.9 (v1.3.0)
 │   │   ├── Dockerfile                 ← Multi-stage build
 │   │   └── src/main/
 │   │       ├── java/com/vsatcompass/api/
@@ -106,10 +106,10 @@ VSAT_COMPASS/                          ← Repository root
 │   │       │   ├── repository/        ← JPA repos + PESSIMISTIC_WRITE locks
 │   │       │   ├── service/impl/      ← Session, AudioPlays, Blueprint, Multi-format Import, Admission
 │   │       │   └── exception/         ← AppException, GlobalExceptionHandler (409 LockVersion)
-│   │       └── resources/db/migration/ ← Flyway SQL migrations (V0..V17)
+│   │       └── resources/db/migration/ ← Flyway SQL migrations (V0..V18)
 │   └── vsat_database_schema.sql       ← Base schema reference
 │
-├── acceptance-harness/                ← Clean-Room Acceptance Testing Harness (126 checks)
+├── acceptance-harness/                ← Clean-Room Acceptance Testing Harness (170 checks)
 ├── ops/                               ← Linux Home Server deployment & backup scripts
 ├── docs/                              ← Tài liệu kiến trúc, runbooks, API error codes
 ├── docker-compose.prod.yml            ← Production stack (Postgres 17 + Redis 7 + API + Web)
@@ -189,7 +189,7 @@ http://localhost:8080/api/v1/swagger-ui.html
 
 ---
 
-## API Modules (v1.2.0 — 100% Implemented & Verified)
+## API Modules (v1.3.0 — 100% Implemented & Verified)
 
 Hệ thống API đã hoàn thiện toàn bộ các phân hệ nghiệp vụ, tích hợp đồng bộ giữa Spring Boot 3.5.9, Web Admin/CBT, và Android Client:
 
@@ -199,12 +199,13 @@ Hệ thống API đã hoàn thiện toàn bộ các phân hệ nghiệp vụ, t�
 | Session Engine | `/sessions` | start (`orderedQuestionIds`), client-submit, server-submit, get-question, answer-keys | ✅ 100% Done |
 | Session Answers | `/sessions/{id}/answers` | lưu từng câu, khôi phục trạng thái làm bài, xóa đáp án đã lưu | ✅ 100% Done |
 | Audio Plays | `/sessions/{id}/audio-plays` | đếm lượt nghe, khóa bi quan `PESSIMISTIC_WRITE`, chặn quá `maxPlays` (409) | ✅ 100% Done |
-| Subjects (Public) | `/subjects` | danh mục môn học, chủ đề, tiểu mục | ✅ 100% Done |
+| Subjects (Public) | `/subjects` | danh mục 8 môn thi (`MATH`, `ENG`, `PHY`, `CHEM`, `BIO`, `HIS`, `GEO`, `LIT`), chủ đề, tiểu mục | ✅ 100% Done |
 | Questions (Collaborator) | `/collaborator/questions` | soạn câu hỏi, danh sách, chi tiết, cập nhật, nộp duyệt | ✅ 100% Done |
 | Questions (Admin) | `/admin/questions` | hàng đợi duyệt theo trạng thái, picker lọc ma trận, approve, request revision, reject | ✅ 100% Done |
-| Blueprints (Admin) | `/admin/blueprints` | DB-backed ma trận đề thi 3 chiều CRUD (`WEB-3`), cache evict | ✅ 100% Done |
+| Blueprints (Admin) | `/admin/blueprints` | DB-backed ma trận đề thi 3 chiều CRUD (`WEB-3`), khóa xóa khi đang dùng (409), cache evict | ✅ 100% Done |
+| Scoring Profiles (Admin) | `/admin/scoring-profiles` | liệt kê quy chuẩn chấm điểm (`ScoringProfile`) đang kích hoạt phục vụ ExamWizard & chấm động | ✅ 100% Done |
 | Schedules / Windows | `/admin/exam-windows` | quản lý ca thi, phòng thi tập trung, đếm thí sinh, mở/đóng ca | ✅ 100% Done |
-| Exams (Admin) | `/admin/exams` | metadata CRUD, composition add/remove/reorder, publish workflow, DRAFT discard, lockVersion 409 | ✅ 100% Done |
+| Exams (Admin) | `/admin/exams` | metadata CRUD, composition add/remove/reorder, publish workflow + `exam_sections`, DRAFT discard, lockVersion 409 | ✅ 100% Done |
 | Exams (Public) | `/exams` | danh sách đề `PUBLISHED` + `FREE`, chi tiết đề chống leak 404 | ✅ 100% Done |
 | Student Stats | `/my-stats` | thống kê môn học (`/topics`), nhận diện chủ đề yếu (`/weak-topics`) | ✅ 100% Done |
 | Admissions | `/admissions` | tra cứu điểm chuẩn đại học, dự đoán trúng tuyển (Safe/Fit/Risk) | ✅ 100% Done |
@@ -219,7 +220,7 @@ Hệ thống API đã hoàn thiện toàn bộ các phân hệ nghiệp vụ, t�
 - **Kế hoạch triển khai & Nghiệm thu:** [`docs/NEXT_PHASE_IMPLEMENTATION_PLAN.md`](docs/NEXT_PHASE_IMPLEMENTATION_PLAN.md) — tiến độ hoàn thành 100% các Phase và bằng chứng nghiệm thu
 - **Deploy Runbook:** [`docs/DEPLOY_RUNBOOK.md`](docs/DEPLOY_RUNBOOK.md) — deploy Render/Docker, rollback, secret rotation, incident triage
 - **API Error Codes:** [`docs/API_ERROR_CODES.md`](docs/API_ERROR_CODES.md) — catalog mã lỗi, response envelope, rate limits, xử lý 409 Conflict
-- **Android Release Runbook:** [`docs/ANDROID_RELEASE.md`](docs/ANDROID_RELEASE.md) — quy trình ký số APK release `android/v0.3.0`
+- **Android Release Runbook:** [`docs/ANDROID_RELEASE.md`](docs/ANDROID_RELEASE.md) — quy trình ký số APK release `android/v0.4.0`
 - **Linux Home Server Roadmap:** [`docs/LINUX_HOME_SERVER_ROADMAP.md`](docs/LINUX_HOME_SERVER_ROADMAP.md) — lộ trình tự chủ hạ tầng 8 chặng
 - **Pre-Linux Docker Stack:** `docker-compose.prod.yml`, `.env.prod.example`, `ops/scripts/` (backup, health, migrations, smoke)
 
@@ -261,8 +262,8 @@ For error codes and response envelope, see [`docs/API_ERROR_CODES.md`](docs/API_
 > - Đăng nhập / hồ sơ cá nhân vẫn đi qua API
 > - Từ C1.6-B, exam content là backend-first khi `USE_BACKEND_EXAM_CONTENT = true`: danh sách đề, chi tiết đề và nội dung câu hỏi ưu tiên backend production
 > - Local `sample_*.json` chỉ dùng làm fallback/offline continuity khi backend content lỗi hoặc khi tắt flag backend content
-> - Timer và chấm điểm vẫn chạy trên thiết bị; app không chặn luồng làm bài nếu backend content tạm thời không sẵn sàng
-> - Chỉ đồng bộ kết quả cuối lên server khi backend thực sự sẵn sàng (bootstrap session nền, không chặn luồng làm bài)
+> - Timer và chọn/lưu tạm đáp án chạy trên thiết bị; app không chặn luồng làm bài nếu backend content tạm thời không sẵn sàng
+> - Khi nộp bài (`POST /sessions/{sessionId}/client-submit`), **server chấm điểm lại hoàn toàn** theo quy chuẩn V-SAT 2026 (`ScoringProfile`) thay vì tin tưởng điểm từ thiết bị (bỏ chấm điểm cục bộ trên Android từ `v0.4.0`); trường hợp làm offline qua gói `.vsa` được đưa vào hàng đợi đồng bộ `WorkManager` và chuyển các lỗi `4xx` vĩnh viễn vào DLQ
 
 > **Backend mặc định (mới):**
 > - Cả `debug` và `release` đều dùng backend public: `https://vsat-compass-api.onrender.com/api/v1/`
@@ -274,17 +275,17 @@ Student exam content mode:
 - `USE_BACKEND_EXAM_CONTENT = true` makes the Android student flow load exam list/detail/session content from the backend first.
 - The app uses `orderedQuestionIds` from `POST /sessions/start` to fetch per-question backend content.
 - Local `sample_*.json` packs are retained as offline fallback for list/detail failures and as local mode data when the flag is disabled.
-- `CLIENT_SIDE_EXAM_PROCESSING` remains independent and controls client-side scoring/session behavior.
+- `CLIENT_SIDE_EXAM_PROCESSING` controls client-side timer/answer collection; final scores are recomputed server-side on `client-submit`.
 
 ### Backend tối thiểu nên giữ
 
 Để giảm chi phí vận hành nhưng vẫn an toàn với NeonDB, app này chỉ nên bắt buộc backend cho các nhóm API sau:
 
 - `auth/login`, `auth/register`, `auth/refresh`, `auth/logout`, `auth/me`
-- Đồng bộ kết quả cuối bài thi nếu bạn muốn lưu lịch sử online
+- Đồng bộ đáp án và chấm điểm cuối bài thi trên server (`POST /sessions/{sessionId}/client-submit`)
 - Metadata đề thi online nếu sau này bạn muốn phân phối thêm đề mới ngoài gói cục bộ
 
-Các phần timer, chọn đáp án, bookmark, chấm điểm, hiển thị kết quả và fallback đề mẫu đã được đẩy về thiết bị.
+Các phần timer, chọn đáp án, bookmark, hiển thị kết quả và fallback đề mẫu được giữ trên thiết bị, còn chấm điểm chính thức do backend thực hiện.
 
 ### API Dependency Map (Tối ưu hiện tại)
 
@@ -292,12 +293,12 @@ Các phần timer, chọn đáp án, bookmark, chấm điểm, hiển thị kế
 - Auth: `POST /auth/login`, `POST /auth/register`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`
 
 - **Tùy chọn backend (không chặn làm bài):**
-- Đồng bộ kết quả cuối: `POST /sessions/start` (bootstrap nền), `POST /sessions/{sessionId}/client-submit`
+- Đồng bộ & chấm điểm cuối: `POST /sessions/start` (bootstrap nền), `POST /sessions/{sessionId}/client-submit`
 - Nội dung câu hỏi theo phiên: `GET /sessions/{sessionId}/questions/{questionId}`
 - Đáp án sau khi nộp bài: `GET /sessions/{sessionId}/answer-keys`
 - Metadata đề online: `GET /exams`, `GET /exams/{id}` (app vẫn có fallback local)
 
-- **Không bắt buộc backend để làm bài trong chế độ client-side processing:**
+- **Không bắt buộc backend để giữ nhịp làm bài offline:**
 - `POST /sessions/{sessionId}/answers`
 - `POST /sessions/{sessionId}/submit`
 
@@ -342,9 +343,9 @@ Các phần timer, chọn đáp án, bookmark, chấm điểm, hiển thị kế
 
 Xem chi tiết tại [docs/ANDROID_RELEASE.md](docs/ANDROID_RELEASE.md).
 
-- Phiên bản Android hiện hành: **`android/v0.3.0`** (`versionCode = 3`, `versionName = "0.3.0"`).
-- Đã hoàn thiện: Ký số release APK (R8 full shrinking, ProGuard), tích hợp Media3 ExoPlayer phát audio offline mã hóa `.vsa` AES-128-GCM, Kiosk mode `startLockTask()` cho ca thi giám sát, dự đoán trúng tuyển đại học `AdmissionPredictorActivity`, hỗ trợ 4 dạng câu hỏi V-SAT 2026.
-- Bản dựng release: `app/build/outputs/apk/release/app-release.apk` (~4.3 MB).
+- Phiên bản Android hiện hành: **`android/v0.4.0`** (`versionCode = 4`, `versionName = "0.4.0"`).
+- Đã hoàn thiện: Ký số release APK (R8 full shrinking, ProGuard), đồng bộ chấm điểm phía server (loại bỏ chấm điểm trên máy), tích hợp Media3 ExoPlayer phát audio offline mã hóa `.vsa` AES-128-GCM, Kiosk mode `startLockTask()` cho ca thi giám sát, dự đoán trúng tuyển đại học `AdmissionPredictorActivity`, hỗ trợ 4 dạng câu hỏi V-SAT 2026.
+- Bản dựng release: `app/build/outputs/apk/release/app-release.apk` (~4.37 MB, `4,369,457` bytes, APK Signature Scheme v2).
 
 ---
 
@@ -367,14 +368,14 @@ Xem chi tiết tại [docs/ANDROID_RELEASE.md](docs/ANDROID_RELEASE.md).
      ├─ Login / Register         →    Auth API (JWT)
      ├─ GET /exams                →    Danh sách đề (quyền truy cập)
      ├─ POST /sessions/start      →    Tạo session, kiểm tra mua đề
-     ├─ GET /sessions/{id}/questions/{qId}  →  Câu hỏi (cache vào RAM)
+     ├─ GET /sessions/{id}/questions/{qId}  →  Câu hỏi (không chứa đáp án)
      │
      │  [Trên thiết bị]
      ├─ CountDownTimer            ←    Không cần server
-     ├─ selectedAnswers Map       ←    Đáp án lưu RAM
-     ├─ Chấm điểm (isCorrect)     ←    Dùng questionCache
+     ├─ selectedAnswers Map       ←    Đáp án lưu RAM / hàng đợi offline
      │
-     └─ POST /sessions/{id}/client-submit  →  Ghi kết quả {score, correct, total, time}
+     └─ POST /sessions/{id}/client-submit  →  Server chấm lại theo ScoringProfile
+                                              và trả điểm chính thức + đáp án
 ```
 
 **Fallback offline:** Nếu bất kỳ bước nào thất bại → `LocalExamDataSource` đọc `sample_math_exam.json` trong assets.
@@ -383,14 +384,15 @@ Xem chi tiết tại [docs/ANDROID_RELEASE.md](docs/ANDROID_RELEASE.md).
 
 ## Thống kê dự án & Kiểm chuẩn Thực tế
 
-| Hạng mục | Thực tế (v1.2.0 / android/v0.3.0) | Ghi chú |
+| Hạng mục | Thực tế (v1.3.0 / android/v0.4.0) | Ghi chú |
 |----------|-----------------------------------|---------|
-| Backend Unit Tests | **371 / 371 passed** (100%) | JUnit 5 + Mockito + Spring Security Test |
-| Android Unit Tests | **253 / 253 passed** (100%) | Robolectric + JVM unit tests |
-| Clean-Room Acceptance Checks | **126 / 126 passed** (100%) | Bộ harness độc lập `acceptance-harness/` |
-| Web Admin / CBT Build | **PASS** (100%) | `tsc -b && vite build` (React 19 + TypeScript 6) |
+| Backend Unit Tests | **402 / 402 passed** (100%) | 35 suites (JUnit 5 + Mockito + Spring Security Test) |
+| Android Unit Tests | **280 / 280 passed** (100%) | 48 suites (Robolectric + JVM unit tests) |
+| Clean-Room Acceptance Checks | **170 / 170 passed** (100%) | Bộ harness độc lập `acceptance-harness/` (gồm 44 ca `vsat-format`) |
+| Manual UI Cases (Automated CDP) | **5 / 5 passed** (100%) | `scripts/verify-vsat-manual-ui.mjs` (`VF-D07`, `VF-E05`, `VF-G01..G03`) |
+| Web Admin / CBT Build | **PASS** (100%) | `tsc -b && vite build` (max chunk `vendor-katex` 259.01 kB, 0 warnings) |
 | Web Admin / CBT Lint | **0 errors / 0 warnings** | Oxlint fast linter |
-| Flyway Migrations | **V0 -> V17** (18 migrations) | PostgreSQL 17 baseline & feature migrations |
+| Flyway Migrations | **V0 -> V18** (19 migrations) | PostgreSQL 17 baseline, 8 môn V-SAT, `exam_sections`, `scoring_profiles` |
 | Bảng database | 32+ bảng, 20 ENUM types | Tickets, blueprints, exam_windows, admission_benchmarks, sessions... |
 | Local Exam Packs | 5 bộ đề chuẩn hóa | Toán cơ bản/nâng cao, Tiếng Anh cơ bản/nâng cao, Vật lí |
 
@@ -398,14 +400,14 @@ Xem chi tiết tại [docs/ANDROID_RELEASE.md](docs/ANDROID_RELEASE.md).
 
 ## Test & QA — Hướng dẫn Kiểm chuẩn
 
-### 1. Backend API Tests (371 tests)
+### 1. Backend API Tests (402 tests)
 
 ```bash
 cd VSAT/vsat-compass-api
 ./gradlew test --no-daemon
 ```
 
-### 2. Android Unit Tests (253 tests)
+### 2. Android Unit Tests (280 tests)
 
 ```bash
 ./gradlew testDebugUnitTest --no-daemon
@@ -419,10 +421,11 @@ npm run lint
 npm run build
 ```
 
-### 4. Clean-Room Acceptance Harness (126 checks)
+### 4. Clean-Room Acceptance Harness & UI Verification (170 + 5 checks)
 
 ```bash
 node acceptance-harness/run-all.mjs
+node scripts/verify-vsat-manual-ui.mjs
 ```
 
 ### 5. Dev Tools (Android debug build only)

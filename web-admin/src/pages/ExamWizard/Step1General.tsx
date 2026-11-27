@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import type { ExamDetail } from '../../types/exam';
-import { SUBJECTS } from '../../services/api';
+import React, { useState, useEffect } from 'react';
+import type { ExamDetail, ScoringProfileItem } from '../../types/exam';
+import { getExpectedVsatDuration } from '../../types/exam';
+import { SUBJECTS, fetchSubjects, fetchScoringProfiles } from '../../services/api';
 
 interface Step1Props {
   exam: ExamDetail;
@@ -11,6 +12,25 @@ export const Step1General: React.FC<Step1Props> = ({ exam, onChange }) => {
   const [startAt, setStartAt] = useState<string>(exam.startAt || '2026-10-20T08:00');
   const [endAt, setEndAt] = useState<string>(exam.endAt || '2026-10-20T09:30');
   const [gracePeriod, setGracePeriod] = useState<number>(exam.gracePeriodMinutes ?? 15);
+  const [subjects, setSubjects] = useState<Array<{ id: number; code: string; name: string }>>(SUBJECTS);
+  const [scoringProfiles, setScoringProfiles] = useState<ScoringProfileItem[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchSubjects().then(subs => {
+      if (active && subs.length > 0) {
+        setSubjects(subs);
+      }
+    });
+    fetchScoringProfiles().then(profiles => {
+      if (active) {
+        setScoringProfiles(profiles);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   return (
     <div className="space-y-space-lg">
       <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-space-md">
@@ -53,19 +73,19 @@ export const Step1General: React.FC<Step1Props> = ({ exam, onChange }) => {
               value={exam.subjectId}
               onChange={(e) => {
                 const subId = Number(e.target.value);
-                const isMath = subId === 1;
-                const match = SUBJECTS.find(s => s.id === subId);
+                const match = subjects.find(s => s.id === subId);
+                const duration = getExpectedVsatDuration(subId, match?.name, match?.code);
                 onChange({
                   subjectId: subId,
-                  durationMinutes: isMath ? 90 : 60,
+                  durationMinutes: duration,
                   subjectName: match ? match.name : `Môn #${subId}`
                 });
               }}
               className="w-full h-10 px-3 text-body-md bg-surface-container-low rounded-lg border border-outline-variant/40 focus:outline-none focus:border-primary"
             >
-              {SUBJECTS.map((s) => (
+              {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} (Chuẩn {s.id === 1 ? '90' : '60'} phút, 25 câu)
+                  {s.name} (Chuẩn {getExpectedVsatDuration(s.id, s.name, s.code)} phút, 25 câu)
                 </option>
               ))}
             </select>
@@ -73,13 +93,23 @@ export const Step1General: React.FC<Step1Props> = ({ exam, onChange }) => {
 
           <div className="space-y-1">
             <label className="font-label-md text-on-surface">Quy chuẩn chấm điểm (Scoring Profile)</label>
-            {/* ponytail: Backend chưa có endpoint liệt kê profile, chuyển sang dropdown động khi có GET /admin/scoring-profiles */}
             <select
-              value={exam.scoringProfileCode || 'VSAT_2026_DRAFT_SPEC_150'}
+              aria-label="Quy chuẩn chấm điểm"
+              value={exam.scoringProfileCode || scoringProfiles[0]?.code || 'VSAT_2026_DRAFT_SPEC_150'}
               onChange={(e) => onChange({ scoringProfileCode: e.target.value })}
               className="w-full h-10 px-3 text-body-md bg-surface-container-low rounded-lg border border-outline-variant/40 focus:outline-none focus:border-primary"
             >
-              <option value="VSAT_2026_DRAFT_SPEC_150">V-SAT 2026: Điểm thô tối đa 150 (Đ/S lũy tiến 0-1-2-3-6đ)</option>
+              {scoringProfiles.length > 0 ? (
+                scoringProfiles.map(sp => (
+                  <option key={sp.id} value={sp.code}>
+                    {sp.name} ({sp.code} · {sp.maxRawScore}đ)
+                  </option>
+                ))
+              ) : (
+                <option value="VSAT_2026_DRAFT_SPEC_150">
+                  Quy chuẩn khảo sát V-SAT 2026 (VSAT_2026_DRAFT_SPEC_150 · 150đ)
+                </option>
+              )}
             </select>
           </div>
         </div>

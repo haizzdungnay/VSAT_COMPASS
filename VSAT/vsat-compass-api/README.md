@@ -2,7 +2,7 @@
 
 Backend API cho nền tảng mô phỏng thi và hỗ trợ ôn tập V-SAT đa nền tảng (Android + Web).
 
-Phiên bản: **v1.2.0** | Spring Boot: **3.5.9** | Java: **17** | PostgreSQL: **17**
+Phiên bản: **v1.3.0** | Spring Boot: **3.5.9** | Java: **17** | PostgreSQL: **17**
 
 ---
 
@@ -10,7 +10,7 @@ Phiên bản: **v1.2.0** | Spring Boot: **3.5.9** | Java: **17** | PostgreSQL: *
 
 - **Java 17** + **Spring Boot 3.5.9**
 - **PostgreSQL 17** (Neon Serverless / Docker Production Stack)
-- **Flyway Migrations** (`V0`..`V17`)
+- **Flyway Migrations** (`V0`..`V18`)
 - **Spring Security** + **JWT** (jjwt 0.12.5) với phân tách token theo role
 - **Spring Data JPA** + **Hibernate** + **Pessimistic Locking** (`PESSIMISTIC_WRITE`)
 - **Redis Cache** (Spring Data Redis, TTL 60s - 1h, LRU eviction)

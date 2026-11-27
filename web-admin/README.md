@@ -1,6 +1,6 @@
 # V-SAT Compass — Web Admin & Student CBT Portal
 
-Phiên bản: **v1.2.0** | Node.js: **>=20** | React: **19.2** | TypeScript: **6.0** | Vite: **8.3**
+Phiên bản: **v1.3.0** | Node.js: **>=20** | React: **19.2** | TypeScript: **6.0** | Vite: **8.3**
 
 Cổng thông tin quản trị học thuật và phân hệ thi trực tuyến trên máy tính (Computer-Based Testing - CBT) cho kỳ thi đánh giá năng lực V-SAT.
 
@@ -8,7 +8,7 @@ Cổng thông tin quản trị học thuật và phân hệ thi trực tuyến t
 
 ## 1. Kiến trúc & Công nghệ
 
-- **Core**: React 19, TypeScript 6, Vite 8, Tailwind CSS
+- **Core**: React 19, TypeScript 6, Vite 8 (với route-level `React.lazy` code-splitting), Tailwind CSS
 - **Toán học & Khoa học**: KaTeX 0.19 (offline render qua component `MathView`)
 - **Âm thanh**: HTML5 Audio API với pessimistic play counter và seek-lock
 - **Xác thực**: JWT phân quyền theo vai trò (`ADMIN` vs `STUDENT`) lưu độc lập:

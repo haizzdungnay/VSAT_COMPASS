@@ -1,6 +1,6 @@
 # V-SAT Compass API — Error Codes
 
-> Phiên bản: **v1.2.0** / **android/v0.3.0** (`versionCode = 3`) | Cập nhật: 2026-11-11
+> Phiên bản: **v1.3.0** / **android/v0.4.0** (`versionCode = 4`) | Cập nhật: 2026-11-27
 
 ---
 

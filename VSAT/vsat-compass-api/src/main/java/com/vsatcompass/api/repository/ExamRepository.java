@@ -43,4 +43,6 @@ public interface ExamRepository extends JpaRepository<Exam, Long> {
             value = "SELECT EXISTS(SELECT 1 FROM scoring_profiles WHERE id = :id)",
             nativeQuery = true)
     boolean existsScoringProfileById(@org.springframework.data.repository.query.Param("id") Long id);
+
+    boolean existsByBlueprintId(Long blueprintId);
 }

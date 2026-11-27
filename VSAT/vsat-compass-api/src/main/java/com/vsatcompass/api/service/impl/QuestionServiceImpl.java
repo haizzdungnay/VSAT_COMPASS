@@ -11,8 +11,10 @@ import com.vsatcompass.api.dto.response.QuestionResponse;
 import com.vsatcompass.api.dto.response.QuestionReviewResponse;
 import com.vsatcompass.api.entity.Question;
 import com.vsatcompass.api.entity.QuestionGroup;
+import com.vsatcompass.api.entity.QuestionMatchingItem;
 import com.vsatcompass.api.entity.QuestionOption;
 import com.vsatcompass.api.entity.QuestionReview;
+import com.vsatcompass.api.entity.QuestionShortAnswerKey;
 import com.vsatcompass.api.entity.Subtopic;
 import com.vsatcompass.api.entity.Topic;
 import com.vsatcompass.api.entity.enums.QuestionStatus;
@@ -21,9 +23,11 @@ import com.vsatcompass.api.entity.enums.ReviewAction;
 import com.vsatcompass.api.entity.enums.UserRole;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.QuestionGroupRepository;
+import com.vsatcompass.api.repository.QuestionMatchingItemRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.repository.QuestionReviewRepository;
+import com.vsatcompass.api.repository.QuestionShortAnswerKeyRepository;
 import com.vsatcompass.api.repository.SubjectRepository;
 import com.vsatcompass.api.repository.SubtopicRepository;
 import com.vsatcompass.api.repository.TopicRepository;
@@ -32,6 +36,7 @@ import com.vsatcompass.api.specification.QuestionSpecifications;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -57,6 +62,12 @@ public class QuestionServiceImpl implements QuestionService {
     private final TopicRepository topicRepository;
     private final SubtopicRepository subtopicRepository;
     private final QuestionGroupRepository questionGroupRepository;
+
+    @Autowired(required = false)
+    private QuestionMatchingItemRepository questionMatchingItemRepository;
+
+    @Autowired(required = false)
+    private QuestionShortAnswerKeyRepository questionShortAnswerKeyRepository;
 
     // ---------- CREATE ----------
     @Override
@@ -120,6 +131,15 @@ public class QuestionServiceImpl implements QuestionService {
                     .displayOrder(opt.getDisplayOrder())
                     .build());
         }
+
+        syncQuestionAuxiliaryTables(
+                saved.getId(),
+                saved.getQuestionType(),
+                req.getOptions().stream()
+                        .map(o -> new VsatFormatRules.OptionView(o.getOptionLabel(), o.getOptionText(), o.getIsCorrect()))
+                        .toList(),
+                false
+        );
 
         return toQuestionResponse(saved, resolvedGroup);
     }
@@ -205,11 +225,21 @@ public class QuestionServiceImpl implements QuestionService {
                         .displayOrder(opt.getDisplayOrder())
                         .build());
             }
+            syncQuestionAuxiliaryTables(
+                    questionId,
+                    effectiveType,
+                    req.getOptions().stream()
+                            .map(o -> new VsatFormatRules.OptionView(o.getOptionLabel(), o.getOptionText(), o.getIsCorrect()))
+                            .toList(),
+                    true
+            );
         } else if (questionTypeChanged) {
             List<QuestionOption> existingOptions =
                     questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(questionId);
-            validateOptionsForType(q.getQuestionType(),
-                    existingOptions.stream().map(VsatFormatRules.OptionView::from).toList());
+            List<VsatFormatRules.OptionView> existingViews =
+                    existingOptions.stream().map(VsatFormatRules.OptionView::from).toList();
+            validateOptionsForType(q.getQuestionType(), existingViews);
+            syncQuestionAuxiliaryTables(questionId, q.getQuestionType(), existingViews, true);
         }
 
         String resolvedAudioUrl = req.resolveAudioUrl();
@@ -424,6 +454,60 @@ public class QuestionServiceImpl implements QuestionService {
             }
             case FILL_IN_BLANK -> {
                 // No specific options constraint beyond request size
+            }
+        }
+    }
+
+    private void syncQuestionAuxiliaryTables(
+            Long questionId,
+            QuestionType type,
+            List<VsatFormatRules.OptionView> optionViews,
+            boolean replaceExisting
+    ) {
+        if (type == null || optionViews == null) {
+            return;
+        }
+        if (replaceExisting && type != QuestionType.MATCHING && questionMatchingItemRepository != null) {
+            questionMatchingItemRepository.deleteByQuestionId(questionId);
+        }
+        if (replaceExisting && type != QuestionType.SHORT_ANSWER && questionShortAnswerKeyRepository != null) {
+            if (questionShortAnswerKeyRepository.existsById(questionId)) {
+                questionShortAnswerKeyRepository.deleteById(questionId);
+            }
+        }
+
+        if (type == QuestionType.MATCHING && questionMatchingItemRepository != null) {
+            if (replaceExisting) {
+                questionMatchingItemRepository.deleteByQuestionId(questionId);
+            }
+            for (int i = 0; i < optionViews.size(); i++) {
+                VsatFormatRules.OptionView opt = optionViews.get(i);
+                String itemKey = (opt.optionLabel() != null && !opt.optionLabel().isBlank())
+                        ? opt.optionLabel().trim()
+                        : String.valueOf(i + 1);
+                String itemText = VsatFormatRules.stripMatchingTarget(opt.optionText());
+                if (itemText == null || itemText.isBlank()) {
+                    itemText = "Mục " + itemKey;
+                }
+                String choiceKey = VsatFormatRules.matchTarget(opt.optionText());
+                questionMatchingItemRepository.save(QuestionMatchingItem.builder()
+                        .questionId(questionId)
+                        .itemKey(itemKey)
+                        .itemText(itemText)
+                        .correctChoiceKey(choiceKey)
+                        .displayOrder(i + 1)
+                        .build());
+            }
+        } else if (type == QuestionType.SHORT_ANSWER && questionShortAnswerKeyRepository != null) {
+            String answerText = optionViews.stream()
+                    .filter(o -> Boolean.TRUE.equals(o.isCorrect()) || optionViews.size() == 1)
+                    .map(VsatFormatRules.OptionView::optionText)
+                    .filter(Objects::nonNull)
+                    .findFirst()
+                    .orElse("");
+            if (!answerText.isBlank()) {
+                questionShortAnswerKeyRepository.save(
+                        QuestionShortAnswerKey.fromAnswerText(questionId, answerText));
             }
         }
     }

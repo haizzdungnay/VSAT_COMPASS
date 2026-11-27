@@ -1,5 +1,39 @@
 # V-SAT COMPASS — CHANGELOG
 
+## [1.3.0] / [android/v0.4.0] - 2026-11-27
+
+### Chuẩn hóa V-SAT 2026, Chấm điểm Phía Server & Đóng Gap Kỹ thuật (`8fb0f62` + Hardening)
+
+**Chuẩn hóa Định dạng Đề thi V-SAT 2026 & Chấm điểm Phía Server (`8fb0f62`):**
+- **Quy chuẩn chung (`VsatFormatRules` & `acceptance-harness/lib/vsat-format.mjs`)**: Bắt buộc 25 câu / 150 điểm thô theo đúng thứ tự 4 phần `TRUE_FALSE` (9) → `SINGLE_CHOICE` (6) → `MATCHING` (5) → `SHORT_ANSWER` (5); thời lượng 90 phút cho `MATH` và `LIT`, 60 phút cho các môn còn lại.
+- **Publish, Blueprint, Question & Import Validation**: Chặn publish/reorder/tạo câu hỏi sai cấu trúc (`VF_TF4`, `VF_MCQ4`, `VF_MATCH`, `VF_SA_KEY`), kiểm tra đồng môn giữa câu hỏi và đề thi, và đưa câu hỏi import về trạng thái `PENDING_REVIEW`.
+- **Chấm điểm phía Server & Bảo mật Bundle Học sinh**: `ExamServiceImpl.getDownloadBundle` loại bỏ đáp án rò rỉ cho tài khoản học sinh và trả `maxRawScore`; `SessionServiceImpl.clientSubmit` chấm lại toàn bộ đáp án trên server không tin điểm từ client.
+- **Android Client (`android/v0.4.0`, `versionCode = 4`)**: Loại bỏ logic chấm điểm trên thiết bị (`ExamSessionActivity`, `ExamResultActivity`, `ExamReviewActivity`), điều chỉnh `OfflineExamSyncRepository` đưa các lỗi vĩnh viễn `4xx` vào Dead-Letter Queue (DLQ), và build lại `app-release.apk` (4,369,457 bytes, ký số APK Signature Scheme v2).
+
+**Đóng các Gap Kỹ thuật & Hardening Sau Vòng Sửa Định dạng:**
+- **Migration `V18__seed_all_vsat_subjects_and_blueprint_links.sql` (G11 & `VF-E05`)**:
+  - Seed đủ 8 môn thi V-SAT (`MATH`, `ENG`, `PHY`, `CHEM`, `BIO`, `HIS`, `GEO`, `LIT`), backfill `scoring_profile_id` bị `NULL` từ V17 sang `VSAT_2026_DRAFT_SPEC_150`, seed blueprint mặc định cho các môn mới, và bổ sung `exams.blueprint_id`.
+- **Đưa 3 Bảng Schema V5/V6 vào Runtime (`CR-01`, `CR-24`, `CR-25`)**:
+  - `exam_sections`: Thêm entity `ExamSection`, `ExamSectionRepository`, ánh xạ `ExamQuestion.sectionId`, tự động đồng bộ 4 phần thi khi `publish()`.
+  - `question_matching_items`: Thêm entity `QuestionMatchingItem`, `QuestionMatchingItemRepository`, tự động lưu 4 tiểu mục ghép hợp khi tạo/cập nhật/import `MATCHING`.
+  - `question_short_answer_keys`: Thêm `ShortAnswerValueType`, `QuestionShortAnswerKey`, `QuestionShortAnswerKeyRepository`, lưu khóa `NUMERIC`/`TEXT` và ưu tiên tra cứu khi chấm điểm `SHORT_ANSWER`.
+- **Scoring Profiles Động & Bảo vệ Xóa Blueprint (`VF-E05`, `VF-G03`)**:
+  - Thêm `ScoringProfile`, `ScoringProfileRepository` và endpoint `GET /api/v1/admin/scoring-profiles` (`AdminScoringProfileController`).
+  - `SessionServiceImpl` đọc cấu hình điểm (`TRUE_FALSE` lũy tiến, `SINGLE_CHOICE`, `MATCHING`, `SHORT_ANSWER`) động từ `ScoringProfile` của đề thi thay cho hằng số hardcode, và ghi nhận `scoring_profile_code` trên `exam_sessions`.
+  - Chặn xóa blueprint đang được gán cho đề thi (`409 Conflict` trong `AdminBlueprintServiceImpl.deleteBlueprint`).
+- **Rà soát Đề `PUBLISHED` Cũ (Read-Only)**:
+  - Thêm `ops/scripts/audit-published-exams.sql` và `ops/scripts/audit-published-exams.mjs` kiểm tra toàn bộ đề `PUBLISHED` mà không tự ý sửa/ẩn dữ liệu.
+- **Web Admin UI Fixes & Code-Splitting (`VF-G01..G03`, `VF-D07`)**:
+  - Cập nhật đủ 8 môn (`LIT` 90 phút), dropdown scoring profile tải từ `/admin/scoring-profiles` (`Step1General`), sửa nhãn/thứ tự phần thi `9/6/5/5` (`Step2Composition`), hiển thị trạng thái `0 / 25 câu` và khóa xuất bản (`Step3Preview`), và ném lỗi khi xóa blueprint thất bại (`deleteBlueprint`).
+  - Áp dụng `React.lazy` + `<Suspense>` và Vite `manualChunks` (`vendor-react`, `vendor-katex`), đưa toàn bộ JS chunks xuống dưới 260 kB (0 cảnh báo chunk lớn).
+
+**Kiểm thử & Xác minh (`2026-11-27`):**
+- Backend JUnit: **402/402 passed** (35 suites, 0 failures, 0 skipped).
+- Android Unit Tests: **280/280 passed** (48 suites, 0 failures, 0 skipped); `assembleRelease` & `apksigner` v2 verified.
+- Web Admin: `oxlint` 0 errors/0 warnings; `tsc -b && vite build` PASS (max chunk `vendor-katex` 259.01 kB).
+- 5 ca UI thủ công (`scripts/verify-vsat-manual-ui.mjs`): **5/5 PASS** (`VF-D07`, `VF-E05`, `VF-G01`, `VF-G02`, `VF-G03`).
+- V-SAT Oracle Self-Check: `node acceptance-harness/lib/vsat-format.mjs --self-check` PASS.
+
 ## [1.2.0] / [android/v0.3.0] - 2026-11-11
 
 ### Tổng hợp Phát hành v1.2.0 (PR #26, #27, #30)

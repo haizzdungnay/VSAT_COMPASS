@@ -213,6 +213,16 @@ export interface ExamScheduleItem {
   totalSubmissions: number;
 }
 
+export interface ScoringProfileItem {
+  id: number;
+  code: string;
+  name: string;
+  maxRawScore: number;
+  scaledMethod?: string;
+  version: number;
+  isActive: boolean;
+}
+
 // -------------------------------------------------------------
 // V-SAT 2026 Core Specification Constants
 // -------------------------------------------------------------

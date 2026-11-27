@@ -424,6 +424,20 @@ class AdminBlueprintServiceTest {
     }
 
     @Test
+    @DisplayName("deleteBlueprint: throws 409 CONFLICT when blueprint is in use by an exam (VF-E05)")
+    void deleteBlueprint_inUse_throwsConflict() {
+        ExamBlueprint existing = ExamBlueprint.builder().id(10L).build();
+        when(examBlueprintRepository.findById(10L)).thenReturn(Optional.of(existing));
+        when(examRepository.existsByBlueprintId(10L)).thenReturn(true);
+
+        assertThatThrownBy(() -> blueprintService.deleteBlueprint(10L))
+                .isInstanceOf(AppException.class)
+                .satisfies(e -> assertThat(((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        verify(examBlueprintRepository, never()).delete(any());
+    }
+
+    @Test
     @DisplayName("createBlueprint: non-existent scoringProfileId throws 400 BAD_REQUEST")
     void createBlueprint_missingScoringProfile_throwsBadRequest() {
         BlueprintUpsertRequest request = BlueprintUpsertRequest.builder()

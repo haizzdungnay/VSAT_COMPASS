@@ -1,24 +1,25 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { ExamList } from './pages/ExamList';
-import { CreateExamWizard } from './pages/ExamWizard';
-import { QuestionBank } from './pages/QuestionBank';
-import { ReviewQueue } from './pages/ReviewQueue';
-import { ImportQuestions } from './pages/ImportQuestions';
-import { BlueprintsPage } from './pages/Blueprints';
-import { SchedulesPage } from './pages/Schedules';
-import { UsersPage } from './pages/Users';
-import { TicketsPage } from './pages/Tickets';
-import { Dashboard } from './pages/Dashboard';
-import { SettingsPage } from './pages/Settings';
-import { LoginPage } from './pages/Login';
-import { StudentExamLobby } from './pages/StudentCBT/StudentExamLobby';
-import { StudentCBTWorkspace } from './pages/StudentCBT/StudentCBTWorkspace';
-import { StudentScorecard } from './pages/StudentCBT/StudentScorecard';
-import { AdmissionPredictorWidget } from './pages/StudentCBT/AdmissionPredictorWidget';
 import type { BlueprintItem, ExamDetail } from './types/exam';
 import type { StudentSessionInfo } from './types/student-cbt';
+
+const CreateExamWizard = lazy(() => import('./pages/ExamWizard').then(m => ({ default: m.CreateExamWizard })));
+const QuestionBank = lazy(() => import('./pages/QuestionBank').then(m => ({ default: m.QuestionBank })));
+const ReviewQueue = lazy(() => import('./pages/ReviewQueue').then(m => ({ default: m.ReviewQueue })));
+const ImportQuestions = lazy(() => import('./pages/ImportQuestions').then(m => ({ default: m.ImportQuestions })));
+const BlueprintsPage = lazy(() => import('./pages/Blueprints').then(m => ({ default: m.BlueprintsPage })));
+const SchedulesPage = lazy(() => import('./pages/Schedules').then(m => ({ default: m.SchedulesPage })));
+const UsersPage = lazy(() => import('./pages/Users').then(m => ({ default: m.UsersPage })));
+const TicketsPage = lazy(() => import('./pages/Tickets').then(m => ({ default: m.TicketsPage })));
+const Dashboard = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.Dashboard })));
+const SettingsPage = lazy(() => import('./pages/Settings').then(m => ({ default: m.SettingsPage })));
+const LoginPage = lazy(() => import('./pages/Login').then(m => ({ default: m.LoginPage })));
+const StudentExamLobby = lazy(() => import('./pages/StudentCBT/StudentExamLobby').then(m => ({ default: m.StudentExamLobby })));
+const StudentCBTWorkspace = lazy(() => import('./pages/StudentCBT/StudentCBTWorkspace').then(m => ({ default: m.StudentCBTWorkspace })));
+const StudentScorecard = lazy(() => import('./pages/StudentCBT/StudentScorecard').then(m => ({ default: m.StudentScorecard })));
+const AdmissionPredictorWidget = lazy(() => import('./pages/StudentCBT/AdmissionPredictorWidget').then(m => ({ default: m.AdmissionPredictorWidget })));
 
 export const App: React.FC = () => {
   const [role, setRole] = useState<'ADMIN' | 'STUDENT' | 'LOGGED_OUT'>(() => {
@@ -73,11 +74,13 @@ export const App: React.FC = () => {
 
   if (role === 'LOGGED_OUT') {
     return (
-      <LoginPage
-        onLoginSuccess={(newRole) => {
-          handleSwitchRole(newRole);
-        }}
-      />
+      <Suspense fallback={<div className="p-8 text-center text-outline text-sm">Đang tải...</div>}>
+        <LoginPage
+          onLoginSuccess={(newRole) => {
+            handleSwitchRole(newRole);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -99,6 +102,7 @@ export const App: React.FC = () => {
 
         {/* Dynamic Page Views */}
         <main className="relative pt-16 w-full min-h-screen bg-background">
+          <Suspense fallback={<div className="p-8 text-center text-outline text-sm">Đang tải...</div>}>
           {/* Compact Student Navigation Bar - NO h1, h3, p */}
           {!isAdmin && (
             <div className="bg-surface-container-lowest border-b border-outline-variant/30 px-margin py-2.5 flex items-center justify-between gap-4">
@@ -275,6 +279,7 @@ export const App: React.FC = () => {
               }}
             />
           )}
+          </Suspense>
         </main>
       </div>
     </div>

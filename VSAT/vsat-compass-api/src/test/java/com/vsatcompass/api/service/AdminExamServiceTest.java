@@ -1200,6 +1200,7 @@ class AdminExamServiceTest {
                 .extracting(java.lang.reflect.Field::getName)
                 .containsExactlyInAnyOrder(
                         "id", "examCode", "title", "subjectId", "subjectCode",
+                        "scoringProfileId", "scoringProfileCode",
                         "description", "questionCount", "durationMinutes", "difficulty",
                         "pricingType", "price", "status", "tags", "publishDate",
                         "version", "lockVersion", "createdBy", "reviewedBy", "createdAt", "updatedAt");
@@ -1460,5 +1461,49 @@ class AdminExamServiceTest {
 
         assertThat(variants).hasSize(4);
         assertThat(variants.get(3).getVariantCode()).isEqualTo("104");
+    }
+
+    @Test
+    @DisplayName("publish: syncs 4 ExamSection rows and links ExamQuestion.sectionId when ExamSectionRepository is present")
+    void publish_syncsExamSectionsAndQuestionLinks() {
+        com.vsatcompass.api.repository.ExamSectionRepository sectionRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamSectionRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                adminExamService, "examSectionRepository", sectionRepo);
+
+        Exam exam = baseExam(77L, ExamStatus.PENDING_REVIEW);
+        exam.setQuestionCount(25);
+
+        when(examRepository.findById(77L)).thenReturn(Optional.of(exam));
+        when(examQuestionRepository.countByExamId(77L)).thenReturn(25L);
+        setupStandard25MockExam(77L, exam);
+
+        when(sectionRepo.findByExamIdOrderBySectionOrderAsc(77L)).thenReturn(List.of());
+        java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong(500L);
+        when(sectionRepo.save(any(com.vsatcompass.api.entity.ExamSection.class))).thenAnswer(inv -> {
+            com.vsatcompass.api.entity.ExamSection sec = inv.getArgument(0);
+            if (sec.getId() == null) sec.setId(seq.incrementAndGet());
+            return sec;
+        });
+        when(examRepository.save(any(Exam.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminExamResponse resp = adminExamService.publish(ADMIN_USER_ID, 77L);
+
+        assertThat(resp.getStatus()).isEqualTo(ExamStatus.PUBLISHED);
+        org.mockito.ArgumentCaptor<com.vsatcompass.api.entity.ExamSection> secCaptor =
+                ArgumentCaptor.forClass(com.vsatcompass.api.entity.ExamSection.class);
+        verify(sectionRepo, org.mockito.Mockito.times(4)).save(secCaptor.capture());
+        List<com.vsatcompass.api.entity.ExamSection> savedSections = secCaptor.getAllValues();
+        assertThat(savedSections).extracting(com.vsatcompass.api.entity.ExamSection::getRequiredQuestionCount)
+                .containsExactly(9, 6, 5, 5);
+        assertThat(savedSections).extracting(com.vsatcompass.api.entity.ExamSection::getMaxRawScore)
+                .usingComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .containsExactly(
+                        new BigDecimal("54.00"),
+                        new BigDecimal("36.00"),
+                        new BigDecimal("30.00"),
+                        new BigDecimal("30.00")
+                );
+        verify(examQuestionRepository).saveAll(any());
     }
 }

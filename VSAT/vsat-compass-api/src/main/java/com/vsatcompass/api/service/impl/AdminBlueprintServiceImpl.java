@@ -230,6 +230,10 @@ public class AdminBlueprintServiceImpl implements AdminBlueprintService {
         ExamBlueprint blueprint = examBlueprintRepository.findById(id)
                 .orElseThrow(() -> AppException.notFound("Blueprint", id));
 
+        if (examRepository != null && examRepository.existsByBlueprintId(id)) {
+            throw AppException.conflict("Không thể xóa ma trận đang được sử dụng bởi đề thi");
+        }
+
         examBlueprintRepository.delete(blueprint);
     }
 

@@ -18,6 +18,7 @@ import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -46,6 +47,12 @@ public class QuestionImportServiceImpl implements QuestionImportService {
     private final QuestionRepository questionRepository;
     private final QuestionOptionRepository questionOptionRepository;
     private final QuestionMatchingChoiceRepository questionMatchingChoiceRepository;
+
+    @Autowired(required = false)
+    private QuestionMatchingItemRepository questionMatchingItemRepository;
+
+    @Autowired(required = false)
+    private QuestionShortAnswerKeyRepository questionShortAnswerKeyRepository;
 
     private final DataFormatter dataFormatter = new DataFormatter();
 
@@ -919,6 +926,10 @@ public class QuestionImportServiceImpl implements QuestionImportService {
                         .isCorrect(true)
                         .displayOrder(1)
                         .build());
+                if (questionShortAnswerKeyRepository != null) {
+                    questionShortAnswerKeyRepository.save(
+                            QuestionShortAnswerKey.fromAnswerText(saved.getId(), answerText));
+                }
             }
             case MATCHING -> {
                 Map<Integer, Integer> pairMap = parseMatchingPairs(item.getCorrectAnswer());
@@ -934,6 +945,15 @@ public class QuestionImportServiceImpl implements QuestionImportService {
                             .isCorrect(true)
                             .displayOrder(n)
                             .build());
+                    if (questionMatchingItemRepository != null) {
+                        questionMatchingItemRepository.save(QuestionMatchingItem.builder()
+                                .questionId(saved.getId())
+                                .itemKey(String.valueOf(n))
+                                .itemText("Mục " + n)
+                                .correctChoiceKey(choiceKey)
+                                .displayOrder(n)
+                                .build());
+                    }
                 }
                 for (int i = 0; i < 4; i++) {
                     questionMatchingChoiceRepository.save(QuestionMatchingChoice.builder()

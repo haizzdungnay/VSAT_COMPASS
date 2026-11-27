@@ -628,4 +628,71 @@ class QuestionImportServiceTest {
         assertThat(txtPreview.getErrorCount()).isEqualTo(1);
         assertThat(txtPreview.getValidCount()).isZero();
     }
+
+    @Test
+    @DisplayName("importQuestions: commit persists QuestionMatchingItem rows for MATCHING and QuestionShortAnswerKey for SHORT_ANSWER")
+    void importQuestions_commit_persistsMatchingItemsAndShortAnswerKey() {
+        QuestionMatchingItemRepository matchingItemRepo = mock(QuestionMatchingItemRepository.class);
+        QuestionShortAnswerKeyRepository shortAnswerKeyRepo = mock(QuestionShortAnswerKeyRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                importService, "questionMatchingItemRepository", matchingItemRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                importService, "questionShortAnswerKeyRepository", shortAnswerKeyRepo);
+
+        Subject math = Subject.builder().id(1L).code("MATH").name("Toán").build();
+        Topic topic = Topic.builder().id(1L).subjectId(1L).code("MATH_ALG").name("Đại số").build();
+        when(subjectRepository.findById(1L)).thenReturn(Optional.of(math));
+        when(topicRepository.findById(1L)).thenReturn(Optional.of(topic));
+
+        java.util.concurrent.atomic.AtomicLong qIdSeq = new java.util.concurrent.atomic.AtomicLong(100L);
+        when(questionRepository.save(any(Question.class))).thenAnswer(inv -> {
+            Question q = inv.getArgument(0);
+            q.setId(qIdSeq.incrementAndGet());
+            return q;
+        });
+
+        String json = """
+                [
+                  {
+                    "subjectId": 1,
+                    "topicId": 1,
+                    "difficulty": "MEDIUM",
+                    "questionType": "MATCHING",
+                    "questionText": "Match 4 items",
+                    "options": ["Choice A", "Choice B", "Choice C", "Choice D"],
+                    "correctAnswer": "1-C,2-A,3-D,4-B"
+                  },
+                  {
+                    "subjectId": 1,
+                    "topicId": 1,
+                    "difficulty": "HARD",
+                    "questionType": "SHORT_ANSWER",
+                    "questionText": "Compute value",
+                    "options": ["12.5"],
+                    "correctAnswer": "12.5"
+                  }
+                ]
+                """;
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "vsat-items.json", "application/json", json.getBytes(StandardCharsets.UTF_8));
+
+        QuestionImportResultResponse result = importService.importQuestions(file, false, 99L);
+
+        assertThat(result.getErrorCount()).isZero();
+        assertThat(result.getImportedQuestions()).isEqualTo(2);
+
+        ArgumentCaptor<com.vsatcompass.api.entity.QuestionMatchingItem> itemCaptor =
+                ArgumentCaptor.forClass(com.vsatcompass.api.entity.QuestionMatchingItem.class);
+        verify(matchingItemRepo, times(4)).save(itemCaptor.capture());
+        assertThat(itemCaptor.getAllValues())
+                .extracting(com.vsatcompass.api.entity.QuestionMatchingItem::getCorrectChoiceKey)
+                .containsExactly("C", "A", "D", "B");
+
+        ArgumentCaptor<com.vsatcompass.api.entity.QuestionShortAnswerKey> saCaptor =
+                ArgumentCaptor.forClass(com.vsatcompass.api.entity.QuestionShortAnswerKey.class);
+        verify(shortAnswerKeyRepo).save(saCaptor.capture());
+        com.vsatcompass.api.entity.QuestionShortAnswerKey savedKey = saCaptor.getValue();
+        assertThat(savedKey.getValueType()).isEqualTo(com.vsatcompass.api.entity.enums.ShortAnswerValueType.NUMERIC);
+        assertThat(savedKey.getNumericValue()).isEqualByComparingTo("12.5");
+    }
 }

@@ -41,5 +41,10 @@ public class AdminExamUpdateRequest {
     @Size(max = 500)
     private String tags;
 
+    private Long scoringProfileId;
+
+    @Size(max = 50)
+    private String scoringProfileCode;
+
     private Integer lockVersion;
 }

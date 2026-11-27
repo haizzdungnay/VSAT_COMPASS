@@ -1,13 +1,13 @@
 # Android Release Runbook
 
-> Phiên bản hiện hành: `android/v0.3.0` (`versionCode = 3`) | Backend & Web Admin: `v1.2.0`
+> Phiên bản hiện hành: `android/v0.4.0` (`versionCode = 4`) | Backend & Web Admin: `v1.3.0`
 
 ## Scope
 
 - APK release track is **independent** from the backend runtime release track.
-- Backend & Web Admin tags use `v1.2.0` (cycle `v1.x.x`).
-- Android APK tags use `android/vX.Y.Z` (hiện tại `android/v0.3.0`, `versionCode = 3`).
-- First APK target was `android/v0.1.0`; `android/v0.2.0` added production configs & Admission/Audio UI; `android/v0.3.0` completes offline audio `.vsa` AES-128-GCM & `startLockTask()` Kiosk mode.
+- Backend & Web Admin tags use `v1.3.0` (cycle `v1.x.x`).
+- Android APK tags use `android/vX.Y.Z` (hiện tại `android/v0.4.0`, `versionCode = 4`).
+- First APK target was `android/v0.1.0`; `android/v0.2.0` added production configs & Admission/Audio UI; `android/v0.3.0` completes offline audio `.vsa` AES-128-GCM & `startLockTask()` Kiosk mode; `android/v0.4.0` removes client-side scoring in favor of server-side re-scoring, enforces V-SAT 2026 formats, and routes permanent `4xx` sync failures to DLQ.
 
 ---
 
@@ -108,7 +108,7 @@ app/build/outputs/apk/release/app-release.apk
 | Git tag | `android/vX.Y.Z`, e.g. `android/v0.3.0` |
 | Backend tags | `v1.2.0` — remain separate from Android tags |
 
-Current values: `versionCode=3`, `versionName="0.3.0"`.
+Current values: `versionCode=4`, `versionName="0.4.0"`.
 
 ---
 

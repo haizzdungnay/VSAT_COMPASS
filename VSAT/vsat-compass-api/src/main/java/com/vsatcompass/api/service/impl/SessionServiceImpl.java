@@ -9,18 +9,23 @@ import com.vsatcompass.api.dto.response.SessionAnswerKeysResponse;
 import com.vsatcompass.api.dto.response.SessionAnswerResponse;
 import com.vsatcompass.api.dto.response.SessionQuestionContentResponse;
 import com.vsatcompass.api.dto.response.SessionResponse;
+import com.vsatcompass.api.entity.Exam;
 import com.vsatcompass.api.entity.ExamQuestion;
 import com.vsatcompass.api.entity.ExamSession;
 import com.vsatcompass.api.entity.Question;
 import com.vsatcompass.api.entity.QuestionGroup;
 import com.vsatcompass.api.entity.QuestionMatchingChoice;
 import com.vsatcompass.api.entity.QuestionOption;
+import com.vsatcompass.api.entity.QuestionShortAnswerKey;
+import com.vsatcompass.api.entity.ScoringProfile;
 import com.vsatcompass.api.entity.SessionAnswer;
 import com.vsatcompass.api.entity.enums.QuestionType;
 import com.vsatcompass.api.entity.enums.SessionMode;
 import com.vsatcompass.api.entity.enums.SessionStatus;
+import com.vsatcompass.api.entity.enums.ShortAnswerValueType;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamQuestionRepository;
+import com.vsatcompass.api.repository.ExamRepository;
 import com.vsatcompass.api.repository.ExamSessionRepository;
 import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.entity.ExamWindow;
@@ -29,6 +34,8 @@ import com.vsatcompass.api.repository.ExamWindowRepository;
 import com.vsatcompass.api.repository.QuestionMatchingChoiceRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
+import com.vsatcompass.api.repository.QuestionShortAnswerKeyRepository;
+import com.vsatcompass.api.repository.ScoringProfileRepository;
 import com.vsatcompass.api.repository.SessionAnswerRepository;
 import com.vsatcompass.api.service.SessionService;
 import com.vsatcompass.api.util.VsatFormatRules;
@@ -66,6 +73,15 @@ public class SessionServiceImpl implements SessionService {
 
     @Autowired(required = false)
     private QuestionMatchingChoiceRepository questionMatchingChoiceRepository;
+
+    @Autowired(required = false)
+    private QuestionShortAnswerKeyRepository questionShortAnswerKeyRepository;
+
+    @Autowired(required = false)
+    private ExamRepository examRepository;
+
+    @Autowired(required = false)
+    private ScoringProfileRepository scoringProfileRepository;
 
     @Override
     @Transactional
@@ -303,9 +319,10 @@ public class SessionServiceImpl implements SessionService {
         Question question = questionRepository.findById(questionId).orElse(null);
         List<QuestionOption> options = questionOptionRepository
                 .findByQuestionIdOrderByDisplayOrderAscIdAsc(questionId);
+        ResolvedScoringRules scoringRules = resolveScoringRules(session.getExamId());
 
         AnswerEvaluation evaluation = evaluateAnswer(
-                sessionId, questionId, question, options, selectedOptionId, payload, true);
+                sessionId, questionId, question, options, selectedOptionId, payload, true, scoringRules);
 
         OffsetDateTime answeredAt = OffsetDateTime.now();
 
@@ -394,6 +411,8 @@ public class SessionServiceImpl implements SessionService {
             timeSpentSeconds = (int) Math.max(0, seconds);
         }
 
+        ResolvedScoringRules scoringRules = resolveScoringRules(session.getExamId());
+
         session.setStatus(SessionStatus.SUBMITTED);
         session.setSubmittedAt(OffsetDateTime.now());
         session.setTotalQuestions(totalQuestions);
@@ -405,6 +424,9 @@ public class SessionServiceImpl implements SessionService {
         session.setScorePercentage(scorePercentage);
         session.setRawScore(rawScore);
         session.setMaxRawScore(maxRawScore);
+        if (scoringRules.profileCode() != null) {
+            session.setScoringProfileCode(scoringRules.profileCode());
+        }
         session.setTimeSpentSeconds(timeSpentSeconds != null ? timeSpentSeconds : 0);
 
         session = examSessionRepository.save(session);
@@ -448,7 +470,8 @@ public class SessionServiceImpl implements SessionService {
             maxRawScore = BigDecimal.valueOf(totalQuestions * 6.0);
         }
 
-        ClientScoreSummary summary = scoreAndPersistClientAnswers(session, examQuestions, request.getAnswers());
+        ResolvedScoringRules scoringRules = resolveScoringRules(session.getExamId());
+        ClientScoreSummary summary = scoreAndPersistClientAnswers(session, examQuestions, request.getAnswers(), scoringRules);
 
         int answeredCount = summary.answeredCount();
         int correctCount = summary.correctCount();
@@ -468,6 +491,9 @@ public class SessionServiceImpl implements SessionService {
         session.setScorePercentage(scorePercentage);
         session.setRawScore(rawScore);
         session.setMaxRawScore(maxRawScore);
+        if (scoringRules.profileCode() != null) {
+            session.setScoringProfileCode(scoringRules.profileCode());
+        }
         session.setCorrectCount(correctCount);
         session.setTotalQuestions(totalQuestions);
         session.setAnsweredCount(answeredCount);
@@ -626,6 +652,88 @@ public class SessionServiceImpl implements SessionService {
             BigDecimal rawScore
     ) {}
 
+    private record ResolvedScoringRules(
+            String profileCode,
+            Map<Integer, Double> tfCorrectPoints,
+            double singleChoiceCorrect,
+            double matchingPerItem,
+            double shortAnswerCorrect
+    ) {
+        static ResolvedScoringRules defaults() {
+            return new ResolvedScoringRules(
+                    null,
+                    Map.of(0, 0.0, 1, 1.0, 2, 2.0, 3, 3.0, 4, 6.0),
+                    6.0,
+                    1.5,
+                    6.0
+            );
+        }
+
+        double tfScoreFor(int matched) {
+            if (tfCorrectPoints.containsKey(matched)) {
+                return tfCorrectPoints.get(matched);
+            }
+            return matched > 4 ? tfCorrectPoints.getOrDefault(4, 6.0) : 0.0;
+        }
+    }
+
+    private ResolvedScoringRules resolveScoringRules(Long examId) {
+        if (examId == null || examRepository == null || scoringProfileRepository == null) {
+            return ResolvedScoringRules.defaults();
+        }
+        Optional<ScoringProfile> profileOpt = examRepository.findById(examId)
+                .map(Exam::getScoringProfileId)
+                .flatMap(scoringProfileRepository::findById);
+        if (profileOpt.isEmpty()) {
+            return ResolvedScoringRules.defaults();
+        }
+        ScoringProfile profile = profileOpt.get();
+        Map<String, Object> rules = profile.getRules();
+        if (rules == null || rules.isEmpty()) {
+            return new ResolvedScoringRules(
+                    profile.getCode(),
+                    ResolvedScoringRules.defaults().tfCorrectPoints(),
+                    6.0,
+                    1.5,
+                    6.0
+            );
+        }
+
+        Map<Integer, Double> tfMap = new HashMap<>(ResolvedScoringRules.defaults().tfCorrectPoints());
+        Object tfObj = rules.get("TRUE_FALSE");
+        if (tfObj instanceof Map<?, ?> tfSection) {
+            Object ccObj = tfSection.get("correctCountPoints");
+            if (ccObj instanceof Map<?, ?> ccMap) {
+                for (Map.Entry<?, ?> entry : ccMap.entrySet()) {
+                    try {
+                        int k = Integer.parseInt(String.valueOf(entry.getKey()).trim());
+                        if (entry.getValue() instanceof Number n) {
+                            tfMap.put(k, n.doubleValue());
+                        }
+                    } catch (NumberFormatException ignored) {
+                        // ignore non-numeric keys
+                    }
+                }
+            }
+        }
+
+        double scPts = extractRuleDouble(rules, "SINGLE_CHOICE", "correct", 6.0);
+        double matchPerItem = extractRuleDouble(rules, "MATCHING", "perCorrectItem", 1.5);
+        double saPts = extractRuleDouble(rules, "SHORT_ANSWER", "correct", 6.0);
+        return new ResolvedScoringRules(profile.getCode(), Map.copyOf(tfMap), scPts, matchPerItem, saPts);
+    }
+
+    private double extractRuleDouble(Map<String, Object> rules, String sectionKey, String fieldKey, double fallback) {
+        Object sectionObj = rules.get(sectionKey);
+        if (sectionObj instanceof Map<?, ?> section) {
+            Object val = section.get(fieldKey);
+            if (val instanceof Number n) {
+                return n.doubleValue();
+            }
+        }
+        return fallback;
+    }
+
     private AnswerEvaluation evaluateAnswer(
             Long sessionId,
             Long questionId,
@@ -633,7 +741,8 @@ public class SessionServiceImpl implements SessionService {
             List<QuestionOption> options,
             Long selectedOptionId,
             Map<String, Object> payload,
-            boolean strictOptionValidation
+            boolean strictOptionValidation,
+            ResolvedScoringRules scoringRules
     ) {
         boolean isCorrect = false;
         Integer correctSubitems;
@@ -655,7 +764,6 @@ public class SessionServiceImpl implements SessionService {
 
             switch (qType) {
                 case TRUE_FALSE -> {
-                    // ponytail: scoring profile hardcoded to draft spec 150 rules; upgrade to dynamic scoring profile lookup when multi-spec enabled
                     int matched = 0;
                     int total = options.isEmpty() ? payload.size() : options.size();
                     if (total == 0) total = 4;
@@ -680,14 +788,7 @@ public class SessionServiceImpl implements SessionService {
                     correctSubitems = matched;
                     totalSubitems = total;
                     isCorrect = (matched == total && total > 0);
-                    double pts = switch (matched) {
-                        case 1 -> 1.0;
-                        case 2 -> 2.0;
-                        case 3 -> 3.0;
-                        case 4 -> 6.0;
-                        default -> matched > 4 ? 6.0 : 0.0;
-                    };
-                    rawPoints = BigDecimal.valueOf(pts);
+                    rawPoints = BigDecimal.valueOf(scoringRules.tfScoreFor(matched));
                 }
                 case MATCHING -> {
                     if (options == null || options.isEmpty()) {
@@ -716,7 +817,7 @@ public class SessionServiceImpl implements SessionService {
                         correctSubitems = matchedCount;
                         totalSubitems = total;
                         isCorrect = (matchedCount == total && total > 0);
-                        rawPoints = BigDecimal.valueOf(matchedCount * 1.5);
+                        rawPoints = BigDecimal.valueOf(matchedCount * scoringRules.matchingPerItem());
                     }
                 }
                 case SHORT_ANSWER -> {
@@ -728,18 +829,11 @@ public class SessionServiceImpl implements SessionService {
                     }
                     String userStr = val != null ? String.valueOf(val).trim() : "";
 
-                    String expected = "";
-                    for (QuestionOption opt : options) {
-                        if (Boolean.TRUE.equals(opt.getIsCorrect()) || options.size() == 1) {
-                            expected = opt.getOptionText() != null ? opt.getOptionText().trim() : "";
-                            break;
-                        }
-                    }
-                    boolean matches = isShortAnswerEqual(userStr, expected);
+                    boolean matches = evaluateShortAnswer(questionId, userStr, options);
                     correctSubitems = matches ? 1 : 0;
                     totalSubitems = 1;
                     isCorrect = matches;
-                    rawPoints = matches ? BigDecimal.valueOf(6.0) : BigDecimal.ZERO;
+                    rawPoints = matches ? BigDecimal.valueOf(scoringRules.shortAnswerCorrect()) : BigDecimal.ZERO;
                 }
                 default -> {
                     Long candidateOptId = effectiveOptionId;
@@ -769,7 +863,7 @@ public class SessionServiceImpl implements SessionService {
                     }
                     correctSubitems = isCorrect ? 1 : 0;
                     totalSubitems = 1;
-                    rawPoints = isCorrect ? BigDecimal.valueOf(6.0) : BigDecimal.ZERO;
+                    rawPoints = isCorrect ? BigDecimal.valueOf(scoringRules.singleChoiceCorrect()) : BigDecimal.ZERO;
                 }
             }
         } else {
@@ -786,10 +880,50 @@ public class SessionServiceImpl implements SessionService {
             isCorrect = Boolean.TRUE.equals(chosenOpt.get().getIsCorrect());
             correctSubitems = isCorrect ? 1 : 0;
             totalSubitems = 1;
-            rawPoints = isCorrect ? BigDecimal.valueOf(6.0) : BigDecimal.ZERO;
+            rawPoints = isCorrect ? BigDecimal.valueOf(scoringRules.singleChoiceCorrect()) : BigDecimal.ZERO;
         }
 
         return new AnswerEvaluation(effectiveOptionId, isCorrect, correctSubitems, totalSubitems, rawPoints);
+    }
+
+    private boolean evaluateShortAnswer(Long questionId, String userStr, List<QuestionOption> options) {
+        if (questionShortAnswerKeyRepository != null && questionId != null) {
+            Optional<QuestionShortAnswerKey> keyOpt = questionShortAnswerKeyRepository.findById(questionId);
+            if (keyOpt.isPresent()) {
+                QuestionShortAnswerKey key = keyOpt.get();
+                String candidate = key.isTrimWhitespace() ? (userStr == null ? "" : userStr.trim()) : (userStr == null ? "" : userStr);
+                if (key.getValueType() == ShortAnswerValueType.NUMERIC && key.getNumericValue() != null) {
+                    try {
+                        BigDecimal userNum = new BigDecimal(candidate.replace(',', '.'));
+                        BigDecimal tol = key.getNumericTolerance() != null
+                                ? key.getNumericTolerance()
+                                : new BigDecimal("0.0001");
+                        return userNum.subtract(key.getNumericValue()).abs().compareTo(tol) <= 0;
+                    } catch (NumberFormatException ignored) {
+                        return false;
+                    }
+                }
+                List<String> accepted = key.getAcceptedAnswers();
+                if (accepted != null && !accepted.isEmpty()) {
+                    for (String ans : accepted) {
+                        if (ans == null) continue;
+                        String target = key.isTrimWhitespace() ? ans.trim() : ans;
+                        if (key.isCaseSensitive() ? candidate.equals(target) : candidate.equalsIgnoreCase(target)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            }
+        }
+        String expected = "";
+        for (QuestionOption opt : options) {
+            if (Boolean.TRUE.equals(opt.getIsCorrect()) || options.size() == 1) {
+                expected = opt.getOptionText() != null ? opt.getOptionText().trim() : "";
+                break;
+            }
+        }
+        return isShortAnswerEqual(userStr, expected);
     }
 
     private Optional<QuestionOption> resolveOption(List<QuestionOption> options, Long optionId) {
@@ -802,7 +936,8 @@ public class SessionServiceImpl implements SessionService {
     private ClientScoreSummary scoreAndPersistClientAnswers(
             ExamSession session,
             List<ExamQuestion> examQuestions,
-            List<SessionRequest.ClientSubmit.ClientSubmitAnswer> answers
+            List<SessionRequest.ClientSubmit.ClientSubmitAnswer> answers,
+            ResolvedScoringRules scoringRules
     ) {
         sessionAnswerRepository.deleteBySessionId(session.getId());
         if (answers == null || answers.isEmpty()) {
@@ -858,7 +993,7 @@ public class SessionServiceImpl implements SessionService {
             List<QuestionOption> options = questionOptionRepository
                     .findByQuestionIdOrderByDisplayOrderAscIdAsc(questionId);
             AnswerEvaluation eval = evaluateAnswer(
-                    session.getId(), questionId, question, options, selectedOptionId, payload, false);
+                    session.getId(), questionId, question, options, selectedOptionId, payload, false, scoringRules);
 
             answeredCount++;
             if (Boolean.TRUE.equals(eval.isCorrect())) {

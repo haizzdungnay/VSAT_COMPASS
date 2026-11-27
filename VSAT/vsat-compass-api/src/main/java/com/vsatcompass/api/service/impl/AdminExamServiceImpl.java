@@ -12,8 +12,10 @@ import com.vsatcompass.api.dto.response.MatrixGenerateResponse;
 import com.vsatcompass.api.entity.Exam;
 import com.vsatcompass.api.entity.ExamBlueprint;
 import com.vsatcompass.api.entity.ExamQuestion;
+import com.vsatcompass.api.entity.ExamSection;
 import com.vsatcompass.api.entity.Question;
 import com.vsatcompass.api.entity.QuestionOption;
+import com.vsatcompass.api.entity.ScoringProfile;
 import com.vsatcompass.api.entity.Subject;
 import com.vsatcompass.api.entity.enums.Difficulty;
 import com.vsatcompass.api.entity.enums.ExamPricingType;
@@ -24,14 +26,17 @@ import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamBlueprintRepository;
 import com.vsatcompass.api.repository.ExamQuestionRepository;
 import com.vsatcompass.api.repository.ExamRepository;
+import com.vsatcompass.api.repository.ExamSectionRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
+import com.vsatcompass.api.repository.ScoringProfileRepository;
 import com.vsatcompass.api.repository.SubjectRepository;
 import com.vsatcompass.api.service.AdminExamService;
 import com.vsatcompass.api.util.SecurityUtils;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -69,6 +74,12 @@ public class AdminExamServiceImpl implements AdminExamService {
     private final SubjectRepository subjectRepository;
     private final QuestionOptionRepository questionOptionRepository;
     private final ExamBlueprintRepository examBlueprintRepository;
+
+    @Autowired(required = false)
+    private ExamSectionRepository examSectionRepository;
+
+    @Autowired(required = false)
+    private ScoringProfileRepository scoringProfileRepository;
 
     // ---------- LIST ----------
     @Override
@@ -114,7 +125,8 @@ public class AdminExamServiceImpl implements AdminExamService {
             throw AppException.conflict("Exam code already exists: " + req.getExamCode());
         }
 
-        Long scoringProfileId = resolveScoringProfileIdForSubject(subject.getId());
+        Long scoringProfileId = resolveRequestedScoringProfileId(
+                req.getScoringProfileId(), req.getScoringProfileCode(), subject.getId());
 
         Exam exam = Exam.builder()
                 .examCode(req.getExamCode())
@@ -172,10 +184,16 @@ public class AdminExamServiceImpl implements AdminExamService {
         Subject subject = loadActiveSubject(effectiveSubjectId);
         if (!subject.getId().equals(exam.getSubjectId())) {
             exam.setSubjectId(subject.getId());
-            Long newProfileId = resolveScoringProfileIdForSubject(subject.getId());
-            if (newProfileId != null) {
-                exam.setScoringProfileId(newProfileId);
+            if (req.getScoringProfileId() == null && (req.getScoringProfileCode() == null || req.getScoringProfileCode().isBlank())) {
+                Long newProfileId = resolveScoringProfileIdForSubject(subject.getId());
+                if (newProfileId != null) {
+                    exam.setScoringProfileId(newProfileId);
+                }
             }
+        }
+        if (req.getScoringProfileId() != null || (req.getScoringProfileCode() != null && !req.getScoringProfileCode().isBlank())) {
+            exam.setScoringProfileId(resolveRequestedScoringProfileId(
+                    req.getScoringProfileId(), req.getScoringProfileCode(), subject.getId()));
         }
 
         Integer effectiveDuration =
@@ -329,6 +347,7 @@ public class AdminExamServiceImpl implements AdminExamService {
         }
 
         validatePublishReadiness(exam);
+        syncExamSections(exam);
 
         exam.setStatus(ExamStatus.PUBLISHED);
         exam.setReviewedBy(currentUserId);
@@ -531,6 +550,10 @@ public class AdminExamServiceImpl implements AdminExamService {
             if (!VsatFormatRules.matchesVsatCounts(blueprint.getTotalQuestions(), bpCounts)) {
                 throw AppException.badRequest("Blueprint does not match standard V-SAT structure (25 questions: 9 TF, 6 MCQ, 5 MATCH, 5 SA)");
             }
+            exam.setBlueprintId(blueprint.getId());
+            if (blueprint.getScoringProfileId() != null) {
+                exam.setScoringProfileId(blueprint.getScoringProfileId());
+            }
             targetCounts.putAll(VsatFormatRules.PART_COUNTS);
         } else {
             targetCounts.putAll(VsatFormatRules.PART_COUNTS);
@@ -598,6 +621,99 @@ public class AdminExamServiceImpl implements AdminExamService {
     }
 
     // ---------- HELPERS ----------
+    private Long resolveRequestedScoringProfileId(Long requestedId, String requestedCode, Long subjectId) {
+        if (requestedId != null) {
+            if (!examRepository.existsScoringProfileById(requestedId)) {
+                throw AppException.badRequest("Scoring profile không tồn tại: " + requestedId);
+            }
+            return requestedId;
+        }
+        if (requestedCode != null && !requestedCode.isBlank()) {
+            String trimmed = requestedCode.trim();
+            if (scoringProfileRepository != null) {
+                return scoringProfileRepository.findByCode(trimmed)
+                        .map(ScoringProfile::getId)
+                        .orElseThrow(() -> AppException.badRequest("Scoring profile không tồn tại: " + trimmed));
+            }
+            Long foundId = examRepository.findScoringProfileIdByCode(trimmed);
+            if (foundId == null) {
+                throw AppException.badRequest("Scoring profile không tồn tại: " + trimmed);
+            }
+            return foundId;
+        }
+        return resolveScoringProfileIdForSubject(subjectId);
+    }
+
+    private void syncExamSections(Exam exam) {
+        if (examSectionRepository == null) {
+            return;
+        }
+        List<ExamQuestion> mappings =
+                examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(exam.getId());
+        if (mappings == null || mappings.isEmpty()) {
+            return;
+        }
+        List<Long> questionIds = mappings.stream().map(ExamQuestion::getQuestionId).toList();
+        Map<Long, Question> questionMap = questionRepository.findAllById(questionIds).stream()
+                .collect(Collectors.toMap(Question::getId, q -> q, (a, b) -> a));
+
+        Map<QuestionType, ExamSection> existingByType = new EnumMap<>(QuestionType.class);
+        for (ExamSection sec : examSectionRepository.findByExamIdOrderBySectionOrderAsc(exam.getId())) {
+            if (sec.getQuestionType() != null) {
+                existingByType.put(sec.getQuestionType(), sec);
+            }
+        }
+
+        for (int idx = 0; idx < VsatFormatRules.PARTS.size(); idx++) {
+            QuestionType partType = VsatFormatRules.PARTS.get(idx);
+            List<ExamQuestion> partMappings = mappings.stream()
+                    .filter(eq -> {
+                        Question q = questionMap.get(eq.getQuestionId());
+                        return q != null && q.getQuestionType() == partType;
+                    })
+                    .toList();
+            if (partMappings.isEmpty()) {
+                continue;
+            }
+            BigDecimal partMaxScore = BigDecimal.ZERO;
+            for (ExamQuestion eq : partMappings) {
+                BigDecimal qScore = eq.getMaxRawScore() != null
+                        ? eq.getMaxRawScore()
+                        : VsatFormatRules.pointsFor(partType);
+                if (eq.getMaxRawScore() == null) {
+                    eq.setMaxRawScore(qScore);
+                }
+                partMaxScore = partMaxScore.add(qScore);
+            }
+
+            ExamSection section = existingByType.getOrDefault(partType, ExamSection.builder()
+                    .examId(exam.getId())
+                    .questionType(partType)
+                    .build());
+            section.setSectionOrder(idx + 1);
+            section.setSectionTitle(sectionTitleFor(partType));
+            section.setRequiredQuestionCount(partMappings.size());
+            section.setMaxRawScore(partMaxScore);
+            ExamSection savedSection = examSectionRepository.save(section);
+            if (savedSection != null && savedSection.getId() != null) {
+                for (ExamQuestion eq : partMappings) {
+                    eq.setSectionId(savedSection.getId());
+                }
+            }
+        }
+        examQuestionRepository.saveAll(mappings);
+    }
+
+    private String sectionTitleFor(QuestionType type) {
+        return switch (type) {
+            case TRUE_FALSE -> "Phần I: Đúng / Sai";
+            case SINGLE_CHOICE -> "Phần II: Trắc nghiệm 4 lựa chọn";
+            case MATCHING -> "Phần III: Ghép hợp";
+            case SHORT_ANSWER -> "Phần IV: Trả lời ngắn / Điền số";
+            default -> type.name();
+        };
+    }
+
     private Long resolveScoringProfileIdForSubject(Long subjectId) {
         return examBlueprintRepository.findBySubjectId(subjectId).stream()
                 .map(ExamBlueprint::getScoringProfileId)
@@ -796,12 +912,20 @@ public class AdminExamServiceImpl implements AdminExamService {
                 .orElse(null);
         Integer composedCount = Math.toIntExact(
                 examQuestionRepository.countByExamId(exam.getId()));
+        String scoringProfileCode = null;
+        if (exam.getScoringProfileId() != null && scoringProfileRepository != null) {
+            scoringProfileCode = scoringProfileRepository.findById(exam.getScoringProfileId())
+                    .map(ScoringProfile::getCode)
+                    .orElse(null);
+        }
         return AdminExamResponse.builder()
                 .id(exam.getId())
                 .examCode(exam.getExamCode())
                 .title(exam.getTitle())
                 .subjectId(exam.getSubjectId())
                 .subjectCode(subjectCode)
+                .scoringProfileId(exam.getScoringProfileId())
+                .scoringProfileCode(scoringProfileCode)
                 .description(exam.getDescription())
                 .questionCount(composedCount)
                 .durationMinutes(exam.getDurationMinutes())

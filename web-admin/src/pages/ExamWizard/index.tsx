@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { ExamDetail, BlueprintItem } from '../../types/exam';
+import { getExpectedVsatDuration } from '../../types/exam';
 import { createExam, updateExam } from '../../services/api';
 import { Step1General } from './Step1General';
 import { Step2Composition } from './Step2Composition';
@@ -31,7 +32,11 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
         subjectId: initialBlueprint.subjectId,
         subjectName: initialBlueprint.subjectName,
         questionCount: initialBlueprint.totalQuestions || 25,
-        durationMinutes: 90,
+        durationMinutes: getExpectedVsatDuration(
+          initialBlueprint.subjectId,
+          initialBlueprint.subjectName,
+          initialBlueprint.subjectCode
+        ),
         difficulty: 'MEDIUM',
         pricingType: 'FREE',
         status: 'DRAFT',

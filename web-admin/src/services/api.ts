@@ -7,7 +7,8 @@ import type {
   ExamVariantItem,
   ExamQuestionDetail,
   QuestionImportResult,
-  ExamScheduleItem
+  ExamScheduleItem,
+  ScoringProfileItem
 } from '../types/exam';
 import type {
   PublicExamSummary,
@@ -41,7 +42,8 @@ export const SUBJECTS = [
   { id: 4, code: 'CHEM' as const, name: 'Hóa học' },
   { id: 5, code: 'BIO' as const, name: 'Sinh học' },
   { id: 6, code: 'HIS' as const, name: 'Lịch sử' },
-  { id: 7, code: 'GEO' as const, name: 'Địa lí' }
+  { id: 7, code: 'GEO' as const, name: 'Địa lí' },
+  { id: 8, code: 'LIT' as const, name: 'Ngữ văn' }
 ];
 
 export function getSubjectNameById(id: number): string {
@@ -436,11 +438,12 @@ export async function createExam(exam: Partial<ExamDetail>): Promise<ExamDetail>
     title: exam.title || 'Đề thi thử V-SAT 2026',
     subjectId: exam.subjectId || 1,
     description: exam.description || 'Đề thi chuẩn hóa V-SAT 2026',
-    durationMinutes: exam.durationMinutes || (exam.subjectId === 1 ? 90 : 60),
+    durationMinutes: exam.durationMinutes || (exam.subjectId === 1 || exam.subjectId === 8 ? 90 : 60),
     difficulty: exam.difficulty || 'HARD',
     pricingType: 'FREE',
     price: 0,
-    tags: exam.tags || 'vsat,2026'
+    tags: exam.tags || 'vsat,2026',
+    scoringProfileCode: exam.scoringProfileCode
   };
 
   try {
@@ -457,7 +460,8 @@ export async function createExam(exam: Partial<ExamDetail>): Promise<ExamDetail>
         examCode: created.examCode,
         title: created.title,
         status: created.status || 'DRAFT',
-        questionCount: created.questionCount || 0
+        questionCount: created.questionCount || 0,
+        scoringProfileCode: created.scoringProfileCode || exam.scoringProfileCode
       } as ExamDetail;
     }
     const errorJson = await res.json().catch(() => ({}));
@@ -484,6 +488,7 @@ export async function updateExam(id: number, exam: Partial<ExamDetail>): Promise
         durationMinutes: exam.durationMinutes,
         difficulty: exam.difficulty,
         tags: exam.tags,
+        scoringProfileCode: exam.scoringProfileCode,
         lockVersion: exam.lockVersion
       })
     });
@@ -1108,15 +1113,15 @@ export async function updateBlueprint(id: number, payload: Partial<BlueprintItem
 }
 
 export async function deleteBlueprint(id: number): Promise<boolean> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/blueprints/${id}`, {
-      method: 'DELETE'
-    });
-    return res.ok;
-  } catch (err) {
-    console.warn(`deleteBlueprint(${id}) failed:`, err);
-    return true;
+  const res = await authenticatedFetch(`${BASE_URL}/admin/blueprints/${id}`, {
+    method: 'DELETE'
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    const message = errJson?.error?.message || errJson?.message || `Không thể xóa ma trận (HTTP ${res.status})`;
+    throw new Error(message);
   }
+  return true;
 }
 
 export async function generateByMatrix(examId: number, blueprintId = 1, variantCount = 4, maxExposureRate = 0.3): Promise<any> {
@@ -1196,7 +1201,7 @@ export async function fetchSubjects(): Promise<Array<{ id: number; code: string;
     const res = await fetch(`${BASE_URL}/subjects`);
     if (res.ok) {
       const json = await res.json();
-      if (Array.isArray(json.data)) {
+      if (Array.isArray(json.data) && json.data.length > 0) {
         return json.data;
       }
     }
@@ -1210,7 +1215,32 @@ export async function fetchSubjects(): Promise<Array<{ id: number; code: string;
     { id: 4, code: 'CHEM', name: 'Hóa học' },
     { id: 5, code: 'BIO', name: 'Sinh học' },
     { id: 6, code: 'HIS', name: 'Lịch sử' },
-    { id: 7, code: 'GEO', name: 'Địa lí' }
+    { id: 7, code: 'GEO', name: 'Địa lí' },
+    { id: 8, code: 'LIT', name: 'Ngữ văn' }
+  ];
+}
+
+export async function fetchScoringProfiles(): Promise<ScoringProfileItem[]> {
+  try {
+    const res = await authenticatedFetch(`${BASE_URL}/admin/scoring-profiles`);
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json.data) && json.data.length > 0) {
+        return json.data;
+      }
+    }
+  } catch (err) {
+    console.warn('fetchScoringProfiles failed, using fallback:', err);
+  }
+  return [
+    {
+      id: 1,
+      code: 'VSAT_2026_DRAFT_SPEC_150',
+      name: 'Quy chuẩn khảo sát V-SAT 2026 (Tham chiếu đặc tả nháp)',
+      maxRawScore: 150,
+      version: 1,
+      isActive: true
+    }
   ];
 }
 

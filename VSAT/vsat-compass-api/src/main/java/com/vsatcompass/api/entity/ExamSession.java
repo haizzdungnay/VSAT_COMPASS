@@ -85,6 +85,9 @@ public class ExamSession {
     @Column(name = "max_raw_score", precision = 7, scale = 2)
     private BigDecimal maxRawScore;
 
+    @Column(name = "scoring_profile_code", length = 50)
+    private String scoringProfileCode;
+
     @Column(name = "device_type", length = 20)
     @Builder.Default
     private String deviceType = "ANDROID";

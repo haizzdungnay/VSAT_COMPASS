@@ -310,7 +310,7 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
             <div className="bg-surface-container-lowest p-5 rounded-2xl border border-outline-variant/30 shadow-sm">
               <span className="font-label-sm uppercase text-outline">Thời gian làm bài</span>
               <div className="font-headline-lg font-bold text-emerald-700 mt-1 flex items-baseline gap-1">
-                {currentBlueprint.subjectCode === 'MATH' ? '90' : '60'}
+                {(currentBlueprint.subjectCode === 'MATH' || currentBlueprint.subjectCode === 'LIT') ? '90' : '60'}
                 <span className="text-body-sm font-normal text-outline">phút</span>
               </div>
             </div>

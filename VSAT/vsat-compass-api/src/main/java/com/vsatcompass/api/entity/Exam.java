@@ -50,6 +50,9 @@ public class Exam {
     @Column(name = "scoring_profile_id")
     private Long scoringProfileId;
 
+    @Column(name = "blueprint_id")
+    private Long blueprintId;
+
     @Column(name = "description", columnDefinition = "TEXT")
     private String description;
 

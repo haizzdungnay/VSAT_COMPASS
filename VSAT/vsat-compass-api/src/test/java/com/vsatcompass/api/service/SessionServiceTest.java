@@ -1442,6 +1442,70 @@ class SessionServiceTest {
         assertThat(info.getScorePercentage()).isEqualByComparingTo("33.33");
     }
 
+    @Test
+    @DisplayName("clientSubmit: uses dynamic ScoringProfile rules and QuestionShortAnswerKey numeric tolerance")
+    void clientSubmit_usesDynamicScoringProfileAndShortAnswerKey() {
+        com.vsatcompass.api.repository.ExamRepository examRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamRepository.class);
+        com.vsatcompass.api.repository.ScoringProfileRepository spRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ScoringProfileRepository.class);
+        com.vsatcompass.api.repository.QuestionShortAnswerKeyRepository saRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.QuestionShortAnswerKeyRepository.class);
+        ReflectionTestUtils.setField(sessionService, "examRepository", examRepo);
+        ReflectionTestUtils.setField(sessionService, "scoringProfileRepository", spRepo);
+        ReflectionTestUtils.setField(sessionService, "questionShortAnswerKeyRepository", saRepo);
+
+        com.vsatcompass.api.entity.Exam exam = com.vsatcompass.api.entity.Exam.builder()
+                .id(EXAM_ID)
+                .scoringProfileId(88L)
+                .build();
+        com.vsatcompass.api.entity.ScoringProfile customProfile = com.vsatcompass.api.entity.ScoringProfile.builder()
+                .id(88L)
+                .code("CUSTOM_SPEC")
+                .rules(Map.of(
+                        "TRUE_FALSE", Map.of("correctCountPoints", Map.of("0", 0, "1", 0.5, "2", 1.5, "3", 3.0, "4", 8.0)),
+                        "SHORT_ANSWER", Map.of("correct", 10.0)
+                ))
+                .build();
+
+        Question saQ = Question.builder()
+                .id(SECOND_QUESTION_ID)
+                .questionType(QuestionType.SHORT_ANSWER)
+                .build();
+        com.vsatcompass.api.entity.QuestionShortAnswerKey saKey = com.vsatcompass.api.entity.QuestionShortAnswerKey.builder()
+                .questionId(SECOND_QUESTION_ID)
+                .valueType(com.vsatcompass.api.entity.enums.ShortAnswerValueType.NUMERIC)
+                .acceptedAnswers(List.of("12.5"))
+                .numericValue(new BigDecimal("12.5"))
+                .numericTolerance(new BigDecimal("0.1"))
+                .trimWhitespace(true)
+                .build();
+
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(SECOND_QUESTION_ID, 1)));
+        when(examRepo.findById(EXAM_ID)).thenReturn(Optional.of(exam));
+        when(spRepo.findById(88L)).thenReturn(Optional.of(customProfile));
+        when(questionRepository.findById(SECOND_QUESTION_ID)).thenReturn(Optional.of(saQ));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(SECOND_QUESTION_ID))
+                .thenReturn(List.of());
+        when(saRepo.findById(SECOND_QUESTION_ID)).thenReturn(Optional.of(saKey));
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SessionRequest.ClientSubmit req = new SessionRequest.ClientSubmit();
+        SessionRequest.ClientSubmit.ClientSubmitAnswer ans = new SessionRequest.ClientSubmit.ClientSubmitAnswer();
+        ans.setQuestionId(SECOND_QUESTION_ID);
+        ans.setAnswerPayload(Map.of("value", "12.55"));
+        req.setAnswers(List.of(ans));
+        req.setTimeSpentSeconds(45);
+
+        SessionResponse.SessionInfo info = sessionService.clientSubmit(USER_ID, SESSION_ID, req);
+
+        assertThat(info.getCorrectCount()).isEqualTo(1);
+        assertThat(info.getRawScore()).isEqualByComparingTo("10.0");
+        assertThat(inProgressSession.getScoringProfileCode()).isEqualTo("CUSTOM_SPEC");
+    }
+
     private void assertQuestionContentStatusRejected(SessionStatus status) {
         inProgressSession.setStatus(status);
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));

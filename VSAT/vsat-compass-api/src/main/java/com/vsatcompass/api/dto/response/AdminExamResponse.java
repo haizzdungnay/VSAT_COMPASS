@@ -24,6 +24,8 @@ public class AdminExamResponse {
     private String title;
     private Long subjectId;
     private String subjectCode;
+    private Long scoringProfileId;
+    private String scoringProfileCode;
     private String description;
     private Integer questionCount;
     private Integer durationMinutes;

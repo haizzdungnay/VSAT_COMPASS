@@ -113,8 +113,16 @@ export const Step3Preview: React.FC<Step3Props> = ({ exam, onPublish }) => {
             <h2 className="font-headline-sm text-on-surface">Xem trước đề thi (WYSIWYG Preview)</h2>
           </div>
           <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">
-              {hasRealQuestions ? `Đã nạp ${questions.length} câu thật` : 'Đầy đủ 25 câu · 150 điểm'}
+            <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold ${
+              hasRealQuestions
+                ? isCountValid
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-amber-100 text-amber-800'
+                : 'bg-amber-100 text-amber-800'
+            }`}>
+              {hasRealQuestions
+                ? `Đã nạp ${questions.length}/25 câu thật`
+                : '0 / 25 câu · Chưa có câu hỏi'}
             </span>
           </div>
         </div>
@@ -153,8 +161,12 @@ export const Step3Preview: React.FC<Step3Props> = ({ exam, onPublish }) => {
             ))}
           </div>
         ) : (
-          /* Default 4 Parts Demo */
+          /* Default 4 Parts Structural Sample (0 real questions yet) */
           <>
+            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-body-sm flex items-center gap-2">
+              <span className="material-symbols-outlined text-[20px] text-amber-600">warning</span>
+              <span>Đề thi hiện có 0/25 câu hỏi. Dưới đây chỉ là khung minh họa cấu trúc 4 phần — không thể xuất bản khi chưa nạp đủ 25 câu chuẩn.</span>
+            </div>
             {/* Section 1: Đúng Sai Demo */}
             <div className="space-y-3">
               <div className="p-2.5 rounded-lg bg-cyan-50 border border-cyan-200 flex justify-between items-center text-cyan-900 font-bold text-body-sm">
