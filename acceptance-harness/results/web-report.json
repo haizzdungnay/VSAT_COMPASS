@@ -1,6 +1,6 @@
 {
   "suite": "web-report",
-  "generatedAt": "2026-11-16T04:12:25.010Z",
+  "generatedAt": "2026-11-30T03:51:36.660Z",
   "totalCases": 10,
   "passedCount": 10,
   "failedCount": 0,
@@ -10,7 +10,7 @@
       "description": "Login & Dashboard Overview (KPI Metrics, Executive Summary)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 11026,
+      "durationMs": 6819,
       "assertions": [
         {
           "name": "assertTrue",
@@ -48,7 +48,7 @@
       "description": "Exam Management List (Search Filters, Status Badges, Discard Draft)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 847,
+      "durationMs": 857,
       "assertions": [
         {
           "name": "assertTrue",
@@ -93,7 +93,7 @@
       "description": "Create Exam Wizard (4 Steps: General -> Composition -> Preview -> Variants & Publish)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 839,
+      "durationMs": 834,
       "assertions": [
         {
           "name": "assertTrue",
@@ -138,7 +138,7 @@
       "description": "Exam Matrix Blueprints (GDPT 2018 Specs, 4 Formats, Matrix Cells)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 429,
+      "durationMs": 427,
       "assertions": [
         {
           "name": "assertTrue",
@@ -183,7 +183,7 @@
       "description": "Examination Schedules & Windows (Create, Status Lifecycle, Delete Window)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 860,
+      "durationMs": 831,
       "assertions": [
         {
           "name": "assertTrue",
@@ -221,7 +221,7 @@
       "description": "Question Bank & Authoring (Subject Filters, Question Types, KaTeX Math Engine)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 429,
+      "durationMs": 420,
       "assertions": [
         {
           "name": "assertTrue",
@@ -267,7 +267,7 @@
       "description": "Question Review Queue (Triage Collaborator Submissions, Approve, Revision, Reject)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 419,
+      "durationMs": 421,
       "assertions": [
         {
           "name": "assertTrue",
@@ -305,7 +305,7 @@
       "description": "Excel Question Import (Template Download, Valid XLSX Buffer In-Memory, Import Result)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 830,
+      "durationMs": 835,
       "assertions": [
         {
           "name": "assertTrue",

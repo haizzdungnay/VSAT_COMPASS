@@ -1,6 +1,6 @@
 {
   "suite": "backend-psc-report",
-  "generatedAt": "2026-11-16T04:12:08.830Z",
+  "generatedAt": "2026-11-30T03:51:24.721Z",
   "totalCases": 36,
   "passedCount": 36,
   "failedCount": 0,
@@ -10,7 +10,7 @@
       "description": "GET / - Public API system status and entry info",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 55,
+      "durationMs": 38,
       "assertions": [
         {
           "name": "assertStatus",
@@ -67,7 +67,7 @@
       "description": "POST /auth/register - Register new student account",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 160,
+      "durationMs": 87,
       "assertions": [
         {
           "name": "assertStatus",
@@ -114,7 +114,7 @@
       "description": "POST /auth/login - Authenticate user and issue JWT token pair",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 168,
+      "durationMs": 88,
       "assertions": [
         {
           "name": "assertStatus",
@@ -161,7 +161,7 @@
       "description": "POST /auth/refresh - Refresh access token using valid refresh token",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 64,
+      "durationMs": 30,
       "assertions": [
         {
           "name": "assertStatus",
@@ -207,7 +207,7 @@
       "description": "POST /auth/logout - Revoke refresh token and terminate session",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 63,
+      "durationMs": 11,
       "assertions": [
         {
           "name": "assertStatus",
@@ -232,7 +232,7 @@
       "description": "GET /auth/me - Authenticated user profile and RBAC enforcement",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 441,
+      "durationMs": 88,
       "assertions": [
         {
           "name": "assertStatus",
@@ -301,7 +301,7 @@
       "description": "PUT /auth/me - Update authenticated user personal profile",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 366,
+      "durationMs": 98,
       "assertions": [
         {
           "name": "assertStatus",
@@ -333,7 +333,7 @@
       "description": "PUT /auth/me/password - Change user password and verify credentials",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 409,
+      "durationMs": 236,
       "assertions": [
         {
           "name": "assertStatus",
@@ -365,7 +365,7 @@
       "description": "GET /auth/me/leaderboard - Get leaderboard opt-in state",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 32,
+      "durationMs": 16,
       "assertions": [
         {
           "name": "assertStatus",
@@ -397,7 +397,7 @@
       "description": "PATCH /auth/me/leaderboard - Update leaderboard opt-in preference",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 29,
+      "durationMs": 15,
       "assertions": [
         {
           "name": "assertStatus",
@@ -429,7 +429,7 @@
       "description": "POST /collaborator/questions - Create authoring question draft and enforce RBAC",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1545,
+      "durationMs": 1008,
       "assertions": [
         {
           "name": "assertStatus",
@@ -496,7 +496,7 @@
       "description": "GET /collaborator/questions - List collaborator questions and RBAC",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 18,
+      "durationMs": 19,
       "assertions": [
         {
           "name": "assertStatus",
@@ -535,7 +535,7 @@
       "description": "GET /collaborator/questions/{id} - Get collaborator question detail and RBAC",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 20,
+      "durationMs": 21,
       "assertions": [
         {
           "name": "assertTrue",
@@ -581,7 +581,7 @@
       "description": "PUT /collaborator/questions/{id} - Update draft question and RBAC",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 68,
+      "durationMs": 66,
       "assertions": [
         {
           "name": "assertStatus",
@@ -613,7 +613,7 @@
       "description": "POST /collaborator/questions/{id}/submit-for-review - Submit question for admin review",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 44,
+      "durationMs": 17,
       "assertions": [
         {
           "name": "assertStatus",
@@ -652,7 +652,7 @@
       "description": "GET /exams - Browse published exams catalog",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 41,
+      "durationMs": 15,
       "assertions": [
         {
           "name": "assertStatus",
@@ -691,7 +691,7 @@
       "description": "GET /exams/{id} - Get public overview of published exam",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 18,
+      "durationMs": 10,
       "assertions": [
         {
           "name": "assertStatus",
@@ -746,7 +746,7 @@
       "description": "POST /ai/explain - Generate AI pedagogical explanation with LaTeX",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 277,
+      "durationMs": 57,
       "assertions": [
         {
           "name": "assertStatus",
@@ -806,7 +806,7 @@
       "description": "GET /exams/{id}/download-bundle - Download offline exam bundle and enforce RBAC",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 47,
+      "durationMs": 33,
       "assertions": [
         {
           "name": "assertStatus",
@@ -883,7 +883,7 @@
       "description": "GET /leaderboard - Get top ranked students and enforce RBAC",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 17,
+      "durationMs": 13,
       "assertions": [
         {
           "name": "assertStatus",
@@ -922,7 +922,7 @@
       "description": "GET /my-stats/topics - Student performance metrics by syllabus topic",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 24,
+      "durationMs": 16,
       "assertions": [
         {
           "name": "assertStatus",
@@ -954,7 +954,7 @@
       "description": "GET /my-stats/weak-topics - Weakest syllabus topics identification",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 17,
+      "durationMs": 10,
       "assertions": [
         {
           "name": "assertStatus",
@@ -986,7 +986,7 @@
       "description": "GET /practice/questions - Fetch randomized practice questions and RBAC",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 63,
+      "durationMs": 24,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1025,7 +1025,7 @@
       "description": "POST /practice/grade - Instantly grade submitted practice answer",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 47,
+      "durationMs": 22,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1080,7 +1080,7 @@
       "description": "POST /sessions/start - Start official exam attempt session",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 30,
+      "durationMs": 19,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1107,7 +1107,9 @@
             "correctCount",
             "totalQuestions",
             "startedAt",
-            "orderedQuestionIds"
+            "orderedQuestionIds",
+            "scoreReleased",
+            "answersReleased"
           ],
           "expected": [
             "id",
@@ -1132,7 +1134,7 @@
       "description": "POST /sessions/{sessionId}/client-submit - Submit offline-completed session batch",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 80,
+      "durationMs": 43,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1164,7 +1166,7 @@
       "description": "POST /sessions/{sessionId}/answers - Save individual answer in live session",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 45,
+      "durationMs": 26,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1189,7 +1191,7 @@
       "description": "POST /sessions/{sessionId}/submit - Finalize live exam session and score",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 27,
+      "durationMs": 17,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1228,7 +1230,7 @@
       "description": "GET /sessions/{sessionId}/questions/{questionId} - Fetch in-session question content",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 45,
+      "durationMs": 22,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1267,7 +1269,7 @@
       "description": "GET /sessions/{sessionId}/answer-keys - Retrieve answer keys after submission",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 48,
+      "durationMs": 23,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1313,7 +1315,7 @@
       "description": "POST /tickets - Submit student feedback / error report ticket and enforce RBAC",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 22,
+      "durationMs": 14,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1371,7 +1373,7 @@
       "description": "GET /subjects - List active examination subjects",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 9,
+      "durationMs": 7,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1417,7 +1419,7 @@
       "description": "GET /subjects/{subjectId}/topics - List curriculum topics under a subject",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 13,
+      "durationMs": 8,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1456,7 +1458,7 @@
       "description": "GET /subjects/{subjectId}/topics/{topicId}/subtopics - List subtopics under topic",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 17,
+      "durationMs": 11,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1495,7 +1497,7 @@
       "description": "RefreshTokenCleanupService - Purge expired tokens via clean-room JVM trigger",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1577,
+      "durationMs": 1200,
       "assertions": [
         {
           "name": "assertEqual",
@@ -1516,7 +1518,7 @@
           "passed": true,
           "actual": 0,
           "expected": 0,
-          "message": "JVM Trigger exited with status 0 (stdout: ============================================================\r\n[JOB-001] TriggerRefreshTokenCleanup JVM Runner Starting\r\n============================================================\r\n[TriggerRefreshTokenCleanup] Notice: service inspection note: org/slf4j/LoggerFactory\r\n[TriggerRefreshTokenCleanup] Notice: repo inspection note: org/springframework/data/jpa/repository/JpaRepository\r\n[TriggerRefreshTokenCleanup] Target DB URL: jdbc:postgresql://127.0.0.1:55432/vsat_compass_acceptance\r\n[TriggerRefreshTokenCleanup] Cleaned via JVM JDBC: 1 expired/revoked tokens purged.\r\n[TriggerRefreshTokenCleanup] Complete.\r\n, stderr: )"
+          "message": "JVM Trigger exited with status 0 (stdout: ============================================================\r\n[JOB-001] TriggerRefreshTokenCleanup JVM Runner Starting\r\n============================================================\r\n[TriggerRefreshTokenCleanup] Notice: service inspection note: org/slf4j/LoggerFactory\r\n[TriggerRefreshTokenCleanup] Notice: repo inspection note: org/springframework/data/jpa/repository/JpaRepository\r\n[TriggerRefreshTokenCleanup] Target DB URL: jdbc:postgresql://127.0.0.1:55432/vsat_compass_acceptance\r\n[TriggerRefreshTokenCleanup] JDBC direct socket connect failed (Connection to 127.0.0.1:55432 refused. Check that the hostname and port are correct and that the postmaster is accepting TCP/IP connections.), attempting container execution...\r\nDELETE 1\n[TriggerRefreshTokenCleanup] Cleaned via containerized psql successfully.\r\n[TriggerRefreshTokenCleanup] Complete.\r\n, stderr: )"
         },
         {
           "name": "assertEqual",
@@ -1541,7 +1543,7 @@
       "description": "OpenAiCompatibleLlmClient - AI explanation integration and error fallback handling",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 54,
+      "durationMs": 47,
       "assertions": [
         {
           "name": "assertStatus",

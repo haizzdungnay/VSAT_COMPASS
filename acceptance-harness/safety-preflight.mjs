@@ -5,6 +5,17 @@ import net from 'node:net';
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost']);
 const FORBIDDEN_SUBSTRINGS = ['onrender.com', 'supabase', 'neon.tech', 'host.docker.internal'];
 
+function resolveCleanPgPort() {
+  const raw = String(process.env.CLEAN_PG_PORT || '55432').trim();
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 5432) {
+    throw new Error(
+      `[SECURITY] CLEAN_PG_PORT "${raw}" is invalid or forbidden (port 5432 is reserved for dev DB; must be an integer 1024-65535 and != 5432).`
+    );
+  }
+  return port;
+}
+
 function parseSafeUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
   let normalized = rawUrl.trim();
@@ -43,7 +54,7 @@ function assertSafeHost(parsedUrl, expectedPort, contextName) {
 function validateDatabaseUrl(rawUrl, varName) {
   if (!rawUrl) return;
   const parsed = parseSafeUrl(rawUrl);
-  assertSafeHost(parsed, 55432, varName);
+  assertSafeHost(parsed, resolveCleanPgPort(), varName);
 
   const cleanPath = parsed.pathname.replace(/\/+$/, '');
   if (cleanPath !== '/vsat_compass_acceptance') {
@@ -116,7 +127,7 @@ function probePort(port, host = '127.0.0.1', timeoutMs = 1000) {
 
 async function checkPorts() {
   const ports = [
-    { name: 'Clean PostgreSQL', port: 55432 },
+    { name: 'Clean PostgreSQL', port: resolveCleanPgPort() },
     { name: 'Clean Backend API', port: 18080 },
     { name: 'Clean Mock LLM', port: 18081 }
   ];
@@ -131,6 +142,7 @@ async function checkPorts() {
 export async function runSafetyPreflight(options = {}) {
   try {
     scanGitPushProtection();
+    resolveCleanPgPort();
 
     const dbUrls = [
       { name: 'DATABASE_URL', val: process.env.DATABASE_URL },

@@ -422,7 +422,8 @@ export async function bootstrapDatabase() {
     'VSAT/vsat-compass-api/src/main/resources/db/migration/V15__add_proctoring_columns.sql',
     'VSAT/vsat-compass-api/docs/sql/0016_add_session_audio_play_counts.sql',
     'VSAT/vsat-compass-api/docs/sql/0017_add_blueprint_cells_json.sql',
-    'VSAT/vsat-compass-api/src/main/resources/db/migration/V18__seed_all_vsat_subjects_and_blueprint_links.sql'
+    'VSAT/vsat-compass-api/src/main/resources/db/migration/V18__seed_all_vsat_subjects_and_blueprint_links.sql',
+    'VSAT/vsat-compass-api/src/main/resources/db/migration/V19__release_policy_and_session_variant.sql'
   ];
 
   for (const mig of migrations) {

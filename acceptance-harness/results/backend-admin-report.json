@@ -1,6 +1,6 @@
 {
   "suite": "backend-admin-report",
-  "generatedAt": "2026-11-16T04:12:02.258Z",
+  "generatedAt": "2026-11-30T03:51:20.845Z",
   "totalCases": 42,
   "passedCount": 42,
   "failedCount": 0,
@@ -10,7 +10,7 @@
       "description": "AdminBlueprintController GET /api/v1/admin/blueprints",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1632,
+      "durationMs": 750,
       "assertions": [
         {
           "name": "assertStatus",
@@ -63,7 +63,7 @@
       "description": "AdminBlueprintController GET /api/v1/admin/blueprints/{id}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 343,
+      "durationMs": 174,
       "assertions": [
         {
           "name": "assertStatus",
@@ -116,7 +116,7 @@
       "description": "AdminDashboardController GET /api/v1/admin/stats",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 448,
+      "durationMs": 192,
       "assertions": [
         {
           "name": "assertStatus",
@@ -169,7 +169,7 @@
       "description": "AdminExamController GET /api/v1/admin/exams",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 128,
+      "durationMs": 57,
       "assertions": [
         {
           "name": "assertStatus",
@@ -222,7 +222,7 @@
       "description": "AdminExamController GET /api/v1/admin/exams/{id}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 587,
+      "durationMs": 165,
       "assertions": [
         {
           "name": "assertStatus",
@@ -275,7 +275,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1178,
+      "durationMs": 308,
       "assertions": [
         {
           "name": "assertStatus",
@@ -308,8 +308,8 @@
         {
           "name": "assertEqual",
           "passed": true,
-          "actual": "ADM_CR_EX_297591",
-          "expected": "ADM_CR_EX_297591",
+          "actual": "ADM_CR_EX_665411",
+          "expected": "ADM_CR_EX_665411",
           "message": ""
         },
         {
@@ -335,7 +335,7 @@
       "description": "AdminExamController PUT /api/v1/admin/exams/{id}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 378,
+      "durationMs": 168,
       "assertions": [
         {
           "name": "assertStatus",
@@ -388,7 +388,7 @@
       "description": "AdminExamController DELETE /api/v1/admin/exams/{examId}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 629,
+      "durationMs": 313,
       "assertions": [
         {
           "name": "assertStatus",
@@ -441,7 +441,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/{examId}/questions",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 937,
+      "durationMs": 512,
       "assertions": [
         {
           "name": "assertStatus",
@@ -494,7 +494,7 @@
       "description": "AdminExamController DELETE /api/v1/admin/exams/{examId}/questions/{questionId}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1335,
+      "durationMs": 649,
       "assertions": [
         {
           "name": "assertStatus",
@@ -547,7 +547,7 @@
       "description": "AdminExamController PUT /api/v1/admin/exams/{examId}/questions/reorder",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1697,
+      "durationMs": 843,
       "assertions": [
         {
           "name": "assertStatus",
@@ -593,7 +593,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/{examId}/submit-review",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 340,
+      "durationMs": 166,
       "assertions": [
         {
           "name": "assertStatus",
@@ -646,7 +646,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/{examId}/publish",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1303,
+      "durationMs": 723,
       "assertions": [
         {
           "name": "assertStatus",
@@ -699,7 +699,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/{examId}/hide",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 840,
+      "durationMs": 656,
       "assertions": [
         {
           "name": "assertStatus",
@@ -752,7 +752,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/{examId}/archive",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 857,
+      "durationMs": 522,
       "assertions": [
         {
           "name": "assertStatus",
@@ -805,7 +805,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/{examId}/reject-review",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1153,
+      "durationMs": 610,
       "assertions": [
         {
           "name": "assertStatus",
@@ -858,7 +858,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/{examId}/return-to-draft",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 805,
+      "durationMs": 666,
       "assertions": [
         {
           "name": "assertStatus",
@@ -911,7 +911,7 @@
       "description": "AdminExamController GET /api/v1/admin/exams/{examId}/questions",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 830,
+      "durationMs": 658,
       "assertions": [
         {
           "name": "assertStatus",
@@ -964,7 +964,7 @@
       "description": "AdminExamController GET /api/v1/admin/exams/{examId}/variants",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 214,
+      "durationMs": 179,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1017,7 +1017,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/{examId}/variants/generate",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 218,
+      "durationMs": 212,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1070,7 +1070,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/generate-by-matrix",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 738,
+      "durationMs": 510,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1123,7 +1123,7 @@
       "description": "AdminExamController POST /api/v1/admin/exams/{examId}/generate-by-matrix",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 570,
+      "durationMs": 337,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1176,7 +1176,7 @@
       "description": "AdminExamWindowController GET /api/v1/admin/exam-windows",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 529,
+      "durationMs": 302,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1222,7 +1222,7 @@
       "description": "AdminExamWindowController GET /api/v1/admin/exam-windows/{id}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 410,
+      "durationMs": 403,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1275,7 +1275,7 @@
       "description": "AdminExamWindowController POST /api/v1/admin/exam-windows",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 593,
+      "durationMs": 336,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1308,8 +1308,8 @@
         {
           "name": "assertEqual",
           "passed": true,
-          "actual": "WIN_CR_312117",
-          "expected": "WIN_CR_312117",
+          "actual": "WIN_CR_674168",
+          "expected": "WIN_CR_674168",
           "message": ""
         },
         {
@@ -1335,7 +1335,7 @@
       "description": "AdminExamWindowController PUT /api/v1/admin/exam-windows/{id}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 545,
+      "durationMs": 309,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1388,7 +1388,7 @@
       "description": "AdminExamWindowController PATCH /api/v1/admin/exam-windows/{id}/status",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 449,
+      "durationMs": 339,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1441,7 +1441,7 @@
       "description": "AdminExamWindowController DELETE /api/v1/admin/exam-windows/{id}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1044,
+      "durationMs": 450,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1494,7 +1494,7 @@
       "description": "AdminQuestionController GET /api/v1/admin/questions",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 45,
+      "durationMs": 33,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1547,7 +1547,7 @@
       "description": "AdminQuestionController GET /api/v1/admin/questions/picker",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 54,
+      "durationMs": 39,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1600,7 +1600,7 @@
       "description": "AdminQuestionController GET /api/v1/admin/questions/{id}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 562,
+      "durationMs": 296,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1653,7 +1653,7 @@
       "description": "AdminQuestionController POST /api/v1/admin/questions/{id}/approve",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 814,
+      "durationMs": 323,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1706,7 +1706,7 @@
       "description": "AdminQuestionController POST /api/v1/admin/questions/{id}/request-revision",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 1350,
+      "durationMs": 607,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1759,7 +1759,7 @@
       "description": "AdminQuestionController POST /api/v1/admin/questions/{id}/reject",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 809,
+      "durationMs": 631,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1812,7 +1812,7 @@
       "description": "AdminQuestionController GET /api/v1/admin/questions/import/template",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 921,
+      "durationMs": 723,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1865,7 +1865,7 @@
       "description": "AdminQuestionController POST /api/v1/admin/questions/import",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 268,
+      "durationMs": 305,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1918,7 +1918,7 @@
       "description": "AdminTicketController GET /api/v1/admin/tickets",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 459,
+      "durationMs": 469,
       "assertions": [
         {
           "name": "assertStatus",
@@ -1971,7 +1971,7 @@
       "description": "AdminTicketController PATCH /api/v1/admin/tickets/{id}",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 612,
+      "durationMs": 524,
       "assertions": [
         {
           "name": "assertStatus",
@@ -2031,7 +2031,7 @@
       "description": "AdminUserController GET /api/v1/admin/users",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 184,
+      "durationMs": 214,
       "assertions": [
         {
           "name": "assertStatus",
@@ -2091,7 +2091,7 @@
       "description": "AdminUserController PATCH /api/v1/admin/users/{id}/role",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 468,
+      "durationMs": 392,
       "assertions": [
         {
           "name": "assertStatus",
@@ -2158,7 +2158,7 @@
       "description": "AdminUserController PATCH /api/v1/admin/users/{id}/lock",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 440,
+      "durationMs": 379,
       "assertions": [
         {
           "name": "assertStatus",
@@ -2218,7 +2218,7 @@
       "description": "AdminUserController PATCH /api/v1/admin/users/{id}/unlock",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 721,
+      "durationMs": 438,
       "assertions": [
         {
           "name": "assertStatus",

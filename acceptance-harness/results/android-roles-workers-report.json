@@ -1,6 +1,6 @@
 {
   "suite": "android-roles-workers-report",
-  "generatedAt": "2026-11-16T04:12:25.848Z",
+  "generatedAt": "2026-11-30T03:51:39.374Z",
   "totalCases": 18,
   "passedCount": 18,
   "failedCount": 0,
@@ -10,7 +10,7 @@
       "description": "Admin KPI statistics on Android (users, exams, question approval rates)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 156,
+      "durationMs": 141,
       "assertions": [
         {
           "name": "assertTrue",
@@ -88,7 +88,7 @@
       "description": "Exam administration list with status filters and create exam launcher",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 73,
+      "durationMs": 46,
       "assertions": [
         {
           "name": "assertTrue",
@@ -148,7 +148,7 @@
       "description": "Native Android form to create new draft exam",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 5,
+      "durationMs": 3,
       "assertions": [
         {
           "name": "assertTrue",
@@ -189,7 +189,7 @@
       "description": "Admin exam question configuration, publish, and discard actions",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 5,
+      "durationMs": 2,
       "assertions": [
         {
           "name": "assertTrue",
@@ -242,7 +242,7 @@
       "description": "Select approved questions from bank to attach to draft exam",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 5,
+      "durationMs": 2,
       "assertions": [
         {
           "name": "assertTrue",
@@ -288,7 +288,7 @@
       "description": "Question bank browser with review status tabs on Android",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 5,
+      "durationMs": 1,
       "assertions": [
         {
           "name": "assertTrue",
@@ -327,7 +327,7 @@
       "description": "Admin question review interface with KaTeX math preview",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 5,
+      "durationMs": 2,
       "assertions": [
         {
           "name": "assertTrue",
@@ -366,7 +366,7 @@
       "description": "User role change dialog (STUDENT, COLLABORATOR, CONTENT_ADMIN, SUPER_ADMIN)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 6,
+      "durationMs": 2,
       "assertions": [
         {
           "name": "assertTrue",
@@ -433,7 +433,7 @@
       "description": "Triage and resolve question error reports from students",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 4,
+      "durationMs": 1,
       "assertions": [
         {
           "name": "assertTrue",
@@ -479,7 +479,7 @@
       "description": "Collaborator workspace shell hosting question submissions list and authoring actions",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 4,
+      "durationMs": 1,
       "assertions": [
         {
           "name": "assertTrue",
@@ -518,7 +518,7 @@
       "description": "Collaborator drafted, pending, and approved questions list",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 110,
+      "durationMs": 98,
       "assertions": [
         {
           "name": "assertTrue",
@@ -571,7 +571,7 @@
       "description": "Collaborator question creation form with format selectors (MCQ, True/False, Matching, Short Answer)",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 6,
+      "durationMs": 3,
       "assertions": [
         {
           "name": "assertTrue",
@@ -624,7 +624,7 @@
       "description": "Collaborator question detail viewer, edit draft, submit for review, review feedback comments history",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 5,
+      "durationMs": 2,
       "assertions": [
         {
           "name": "assertTrue",
@@ -663,7 +663,7 @@
       "description": "KaTeX math equation detection and rendering via embedded WebView",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 2,
+      "durationMs": 1,
       "assertions": [
         {
           "name": "assertTrue",
@@ -806,7 +806,7 @@
       "description": "Sends customized study streak and daily practice challenge notification to student",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 5,
+      "durationMs": 2,
       "assertions": [
         {
           "name": "assertTrue",
@@ -873,7 +873,7 @@
       "description": "Automatically synchronizes pending offline exam submissions when internet connection is restored",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 3,
+      "durationMs": 1,
       "assertions": [
         {
           "name": "assertTrue",
@@ -933,7 +933,7 @@
       "description": "System notification channel for daily study reminder and streak alert notifications",
       "status": "PASSED",
       "attempts": 1,
-      "durationMs": 2,
+      "durationMs": 1,
       "assertions": [
         {
           "name": "assertTrue",

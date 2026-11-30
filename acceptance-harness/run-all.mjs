@@ -10,6 +10,7 @@ const HARNESS_DIR = import.meta.dirname;
 const REPO_ROOT = resolve(HARNESS_DIR, '..');
 const BACKEND_DIR = resolve(REPO_ROOT, 'VSAT/vsat-compass-api');
 const IS_WIN = process.platform === 'win32';
+const CLEAN_PG_PORT = String(process.env.CLEAN_PG_PORT || '55432').trim();
 
 let llmProcess = null;
 let backendProcess = null;
@@ -88,14 +89,15 @@ async function startCleanDatabase() {
   const composeFile = resolve(HARNESS_DIR, 'docker-compose.clean.yml');
 
   const upResult = spawnSync('docker', ['compose', '-f', composeFile, 'up', '-d'], {
-    stdio: 'inherit'
+    stdio: 'inherit',
+    env: { ...process.env, CLEAN_PG_PORT }
   });
   if (upResult.status !== 0) {
     throw new Error('Failed to start docker compose clean postgres container');
   }
 
   // Poll pg_isready
-  console.log('[RUN-ALL] Waiting for PostgreSQL readiness on 127.0.0.1:55432...');
+  console.log(`[RUN-ALL] Waiting for PostgreSQL readiness on 127.0.0.1:${CLEAN_PG_PORT}...`);
   let ready = false;
   for (let i = 0; i < 30; i++) {
     const probe = spawnSync(
@@ -140,7 +142,7 @@ async function ensureBackendRunning() {
       : {}),
     SERVER_PORT: '18080',
     SPRING_PROFILES_ACTIVE: 'dev',
-    DATABASE_URL: 'jdbc:postgresql://127.0.0.1:55432/vsat_compass_acceptance',
+    DATABASE_URL: `jdbc:postgresql://127.0.0.1:${CLEAN_PG_PORT}/vsat_compass_acceptance`,
     DATABASE_USERNAME: 'vsat_clean',
     DATABASE_PASSWORD: 'vsat_clean_pass',
     JWT_SECRET: 'dnNhdGNvbXBhc3Mtc3VwZXItc2VjcmV0LWp3dC1rZXktMjU2Yml0LXByb2R1Y3Rpb24tMjAyNC12c2F0',
@@ -154,7 +156,7 @@ async function ensureBackendRunning() {
     '--no-daemon',
     '-Dspring.profiles.active=dev',
     '-Dserver.port=18080',
-    '-Dspring.datasource.url=jdbc:postgresql://127.0.0.1:55432/vsat_compass_acceptance',
+    `-Dspring.datasource.url=jdbc:postgresql://127.0.0.1:${CLEAN_PG_PORT}/vsat_compass_acceptance`,
     '-Dspring.datasource.username=vsat_clean',
     '-Dspring.datasource.password=vsat_clean_pass',
     '-Dapp.jwt.secret=dnNhdGNvbXBhc3Mtc3VwZXItc2VjcmV0LWp3dC1rZXktMjU2Yml0LXByb2R1Y3Rpb24tMjAyNC12c2F0',
@@ -225,7 +227,11 @@ async function cleanup(options = {}) {
 
   if (backendProcess) {
     try {
-      backendProcess.kill();
+      if (IS_WIN && backendProcess.pid) {
+        spawnSync('taskkill', ['/F', '/T', '/PID', String(backendProcess.pid)], { stdio: 'ignore' });
+      } else {
+        backendProcess.kill();
+      }
       console.log(' - Spawned Backend process terminated.');
     } catch (e) {
       console.warn(` - Warning killing Backend process: ${e.message}`);
@@ -234,7 +240,10 @@ async function cleanup(options = {}) {
 
   if (options.teardownDocker || process.argv.includes('--teardown-docker')) {
     const composeFile = resolve(HARNESS_DIR, 'docker-compose.clean.yml');
-    spawnSync('docker', ['compose', '-f', composeFile, 'down', '-v'], { stdio: 'inherit' });
+    spawnSync('docker', ['compose', '-f', composeFile, 'down', '-v'], {
+      stdio: 'inherit',
+      env: { ...process.env, CLEAN_PG_PORT }
+    });
     console.log(' - Clean PostgreSQL container removed.');
   }
 }
@@ -301,6 +310,15 @@ async function main() {
       const phase2Result = await runSuiteFile('suites/phase2-features-check.mjs');
       if (phase2Result && phase2Result.exitCode && phase2Result.exitCode !== 0) {
         throw new Error(`Phase 2 features check failed with exit code ${phase2Result.exitCode}`);
+      }
+    }
+
+    // Step 6c: v1.4.0 Features E2E Check (Variants, Release Policy, Admin Sessions & Export)
+    if (suiteArgIdx === -1 || suites.includes('suites/v14-features-check.mjs')) {
+      console.log('\n[RUN-ALL] Step 6c: Executing v1.4.0 Features E2E check...');
+      const v14Result = await runSuiteFile('suites/v14-features-check.mjs');
+      if (v14Result && v14Result.exitCode && v14Result.exitCode !== 0) {
+        throw new Error(`v1.4.0 features check failed with exit code ${v14Result.exitCode}`);
       }
     }
 
