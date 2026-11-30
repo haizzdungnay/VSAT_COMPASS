@@ -8,6 +8,7 @@ import com.vsatcompass.api.entity.enums.Difficulty;
 import com.vsatcompass.api.entity.enums.QuestionStatus;
 import com.vsatcompass.api.entity.enums.QuestionType;
 import com.vsatcompass.api.exception.AppException;
+import com.vsatcompass.api.repository.ExamSessionRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.service.impl.AiExplanationServiceImpl;
@@ -19,6 +20,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -27,8 +30,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -79,6 +84,27 @@ class AiExplanationServiceTest {
         assertThatThrownBy(() -> service.explain(99L, new AiExplainRequest(1L, null)))
                 .isInstanceOf(AppException.class)
                 .satisfies(ex -> assertThat(((AppException) ex).getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    @DisplayName("SEC-4: explain blocks question belonging to active/unreleased exam session")
+    void explain_lockedQuestion_throwsForbidden() {
+        ExamSessionRepository sessionRepo = mock(ExamSessionRepository.class);
+        ReflectionTestUtils.setField(service, "examSessionRepository", sessionRepo);
+        when(sessionRepo.isQuestionLockedForUser(99L, 1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.explain(99L, new AiExplainRequest(1L, 10L)))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        verifyNoInteractions(questionRepository, llmClient);
+    }
+
+    @Test
+    @DisplayName("SEC-4: explain is NOT @Transactional so DB connections are not held during LLM HTTP calls")
+    void explain_hasNoTransactionalAnnotation() throws NoSuchMethodException {
+        var method = AiExplanationServiceImpl.class.getMethod("explain", Long.class, AiExplainRequest.class);
+        assertThat(method.isAnnotationPresent(Transactional.class)).isFalse();
     }
 
     private Question question(QuestionStatus status) {

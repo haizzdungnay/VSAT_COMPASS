@@ -256,7 +256,21 @@ async function runCheck() {
       window.__pageErrors = [];
       window.addEventListener('error', e => window.__pageErrors.push(e.message || String(e)));
       window.addEventListener('unhandledrejection', e => window.__pageErrors.push(e.reason?.message || String(e.reason)));
-      try { localStorage.setItem('vsat_admin_access_token', 'test_admin_jwt_token_acceptance'); } catch {}
+    })()`);
+
+    await browser.waitForSelector('input[type="email"]', 10000);
+    await browser.evaluate(`(() => {
+      const setVal = (sel, val) => {
+        const el = document.querySelector(sel);
+        if (!el) return;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      setVal('input[type="email"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.email)});
+      setVal('input[type="password"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.password)});
+      const btn = document.querySelector('button[type="submit"]');
+      if (btn) btn.click();
     })()`);
 
     await browser.waitForSelector('aside nav button', 10000);

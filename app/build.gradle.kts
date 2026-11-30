@@ -102,6 +102,8 @@ dependencies {
     implementation(libs.circleimageview)
     // WorkManager — F8 local reminder
     implementation(libs.work.runtime)
+    // Security Crypto
+    implementation(libs.security.crypto)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockitoCore)

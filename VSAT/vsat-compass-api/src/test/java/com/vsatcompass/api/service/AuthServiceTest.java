@@ -92,7 +92,7 @@ class AuthServiceTest {
     @Test
     @DisplayName("register: happy path persists user with normalized email and returns token pair")
     void register_happyPath_persistsUserAndReturnsTokens() {
-        when(userRepository.existsByEmail("New@vsat.com")).thenReturn(false);
+        when(userRepository.existsByEmail("new@vsat.com")).thenReturn(false);
         when(passwordEncoder.encode("Passw0rd!")).thenReturn("$2a$10$encoded");
         when(userRepository.save(any(User.class))).thenAnswer(inv -> {
             User u = inv.getArgument(0);
@@ -120,13 +120,15 @@ class AuthServiceTest {
         assertThat(saved.getEmailVerified()).isFalse();
         assertThat(saved.getPasswordHash()).isEqualTo("$2a$10$encoded");
 
-        verify(refreshTokenRepository).save(any(RefreshToken.class));
+        ArgumentCaptor<RefreshToken> rtCap = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenRepository).save(rtCap.capture());
+        assertThat(rtCap.getValue().getToken()).isEqualTo(AuthServiceImpl.hashRefreshToken("REFRESH_T"));
     }
 
     @Test
     @DisplayName("register: duplicate email throws AUTH_EMAIL_TAKEN with 409 and does not save user")
     void register_duplicateEmail_throwsConflict() {
-        when(userRepository.existsByEmail("New@vsat.com")).thenReturn(true);
+        when(userRepository.existsByEmail("new@vsat.com")).thenReturn(true);
 
         assertThatThrownBy(() -> authService.register(registerReq()))
                 .isInstanceOfSatisfying(AppException.class, ex -> {
@@ -211,14 +213,15 @@ class AuthServiceTest {
     @Test
     @DisplayName("refresh: valid token rotates pair and revokes the old token")
     void refresh_validToken_rotatesAndRevokesOld() {
+        String oldHash = AuthServiceImpl.hashRefreshToken("OLD_REFRESH");
         RefreshToken stored = RefreshToken.builder()
                 .id(99L)
                 .user(existingUser)
-                .token("OLD_REFRESH")
+                .token(oldHash)
                 .expiresAt(OffsetDateTime.now().plusDays(7))
                 .revoked(false)
                 .build();
-        when(refreshTokenRepository.findByTokenAndRevokedFalse("OLD_REFRESH"))
+        when(refreshTokenRepository.findByToken(oldHash))
                 .thenReturn(Optional.of(stored));
         when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
         when(jwtUtils.generateAccessToken(eq(1L), eq("student@vsat.com"), eq("STUDENT"))).thenReturn("NEW_ACCESS");
@@ -235,11 +238,12 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("refresh: revoked or unknown token throws AUTH_REFRESH_INVALID with 401")
+    @DisplayName("refresh: unknown token throws AUTH_REFRESH_INVALID with 401")
     void refresh_revokedOrUnknownToken_throwsUnauthorized() {
-        when(refreshTokenRepository.findByTokenAndRevokedFalse("REVOKED")).thenReturn(Optional.empty());
+        String unknownHash = AuthServiceImpl.hashRefreshToken("UNKNOWN");
+        when(refreshTokenRepository.findByToken(unknownHash)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> authService.refreshToken(refreshReq("REVOKED")))
+        assertThatThrownBy(() -> authService.refreshToken(refreshReq("UNKNOWN")))
                 .isInstanceOfSatisfying(AppException.class, ex -> {
                     assertThat(ex.getCode()).isEqualTo("AUTH_REFRESH_INVALID");
                     assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -250,16 +254,63 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("refresh: replaying revoked token revokes all user tokens and throws AUTH_REFRESH_INVALID")
+    void refresh_replayedRevokedToken_revokesAllAndThrows() {
+        String revokedHash = AuthServiceImpl.hashRefreshToken("REVOKED");
+        RefreshToken stored = RefreshToken.builder()
+                .id(98L)
+                .user(existingUser)
+                .token(revokedHash)
+                .expiresAt(OffsetDateTime.now().plusDays(7))
+                .revoked(true)
+                .build();
+        when(refreshTokenRepository.findByToken(revokedHash)).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> authService.refreshToken(refreshReq("REVOKED")))
+                .isInstanceOfSatisfying(AppException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo("AUTH_REFRESH_INVALID");
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
+                });
+
+        verify(refreshTokenRepository).revokeAllByUserId(1L);
+        verify(jwtUtils, never()).generateAccessToken(anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("refresh: locked user cannot refresh and all tokens are revoked")
+    void refresh_lockedUser_revokesAllAndThrowsForbidden() {
+        existingUser.setStatus(UserStatus.LOCKED);
+        String tokenHash = AuthServiceImpl.hashRefreshToken("VALID_BUT_LOCKED");
+        RefreshToken stored = RefreshToken.builder()
+                .id(97L)
+                .user(existingUser)
+                .token(tokenHash)
+                .expiresAt(OffsetDateTime.now().plusDays(7))
+                .revoked(false)
+                .build();
+        when(refreshTokenRepository.findByToken(tokenHash)).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> authService.refreshToken(refreshReq("VALID_BUT_LOCKED")))
+                .isInstanceOfSatisfying(AppException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                });
+
+        verify(refreshTokenRepository).revokeAllByUserId(1L);
+        verify(jwtUtils, never()).generateAccessToken(anyLong(), anyString(), anyString());
+    }
+
+    @Test
     @DisplayName("refresh: expired token is revoked via revokeByToken and throws AUTH_REFRESH_INVALID")
     void refresh_expiredToken_revokesAndThrows() {
+        String expiredHash = AuthServiceImpl.hashRefreshToken("EXPIRED");
         RefreshToken expired = RefreshToken.builder()
                 .id(50L)
                 .user(existingUser)
-                .token("EXPIRED")
+                .token(expiredHash)
                 .expiresAt(OffsetDateTime.now().minusMinutes(1))
                 .revoked(false)
                 .build();
-        when(refreshTokenRepository.findByTokenAndRevokedFalse("EXPIRED"))
+        when(refreshTokenRepository.findByToken(expiredHash))
                 .thenReturn(Optional.of(expired));
 
         assertThatThrownBy(() -> authService.refreshToken(refreshReq("EXPIRED")))
@@ -267,17 +318,17 @@ class AuthServiceTest {
                     assertThat(ex.getCode()).isEqualTo("AUTH_REFRESH_INVALID");
                 });
 
-        verify(refreshTokenRepository).revokeByToken("EXPIRED");
+        verify(refreshTokenRepository).revokeByToken(expiredHash);
         verify(jwtUtils, never()).generateAccessToken(anyLong(), anyString(), anyString());
     }
 
     // ===== logout =====
 
     @Test
-    @DisplayName("logout: revokes the refresh token via revokeByToken")
+    @DisplayName("logout: revokes the hashed refresh token via revokeByToken")
     void logout_revokesToken() {
         authService.logout(refreshReq("SOME_REFRESH"));
 
-        verify(refreshTokenRepository).revokeByToken("SOME_REFRESH");
+        verify(refreshTokenRepository).revokeByToken(AuthServiceImpl.hashRefreshToken("SOME_REFRESH"));
     }
 }

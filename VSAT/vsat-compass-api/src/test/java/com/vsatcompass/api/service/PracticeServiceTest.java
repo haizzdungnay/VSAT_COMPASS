@@ -9,6 +9,7 @@ import com.vsatcompass.api.entity.enums.Difficulty;
 import com.vsatcompass.api.entity.enums.QuestionStatus;
 import com.vsatcompass.api.entity.enums.QuestionType;
 import com.vsatcompass.api.exception.AppException;
+import com.vsatcompass.api.repository.ExamSessionRepository;
 import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
@@ -21,6 +22,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Optional;
@@ -29,7 +31,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -131,6 +135,20 @@ class PracticeServiceTest {
         assertThat(result.get(0).getOptions()).extracting("content")
                 .containsExactly("Mục 1", "Mục 2");
         assertThat(result.get(1).getOptions().get(0).getContent()).isNull();
+    }
+
+    @Test
+    @DisplayName("SEC-4: grade(userId, request) blocks answer-oracle access for active/unreleased exam questions")
+    void grade_lockedQuestion_throwsForbidden() {
+        ExamSessionRepository sessionRepo = mock(ExamSessionRepository.class);
+        ReflectionTestUtils.setField(practiceService, "examSessionRepository", sessionRepo);
+        when(sessionRepo.isQuestionLockedForUser(55L, 1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> practiceService.grade(55L, new PracticeGradeRequest(1L, 10L)))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        verifyNoInteractions(questionRepository, questionOptionRepository);
     }
 
     private Question question(Long id, QuestionStatus status, Difficulty difficulty) {

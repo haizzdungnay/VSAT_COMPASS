@@ -1,6 +1,5 @@
 package com.example.v_sat_compass.util;
 
-import android.content.Context;
 import android.content.SharedPreferences;
 
 import com.example.v_sat_compass.VsatApp;
@@ -28,7 +27,7 @@ public class UserRoleHelper {
     private static final String KEY_USER_ID = "user_id";
 
     private static SharedPreferences prefs() {
-        return VsatApp.getInstance().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        return SecurePreferencesHelper.getPrefs(VsatApp.getInstance());
     }
 
     // ─── Save ────────────────────────────────────────────────────────────────

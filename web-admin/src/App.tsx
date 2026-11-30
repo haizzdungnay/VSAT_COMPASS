@@ -1,7 +1,17 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { ExamList } from './pages/ExamList';
+import {
+  clearAuthSession,
+  fetchCurrentUser,
+  getStoredToken,
+  getStoredUser,
+  logoutSession,
+  mapBackendRoleToWebRole,
+  type AuthUser,
+  type WebRole
+} from './services/api';
 import type { BlueprintItem, ExamDetail } from './types/exam';
 import type { StudentSessionInfo } from './types/student-cbt';
 
@@ -23,16 +33,20 @@ const StudentScorecard = lazy(() => import('./pages/StudentCBT/StudentScorecard'
 const AdmissionPredictorWidget = lazy(() => import('./pages/StudentCBT/AdmissionPredictorWidget').then(m => ({ default: m.AdmissionPredictorWidget })));
 
 export const App: React.FC = () => {
-  const [role, setRole] = useState<'ADMIN' | 'STUDENT' | 'LOGGED_OUT'>(() => {
-    // ponytail: default to ADMIN for clean-room E2E harness; switchable via Header/Login
-    const saved = localStorage.getItem('vsat_web_role');
-    if (saved === 'STUDENT' || saved === 'LOGGED_OUT') return saved;
-    return 'ADMIN';
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
+    return getStoredToken() ? getStoredUser() : null;
+  });
+  const [checkingAuth, setCheckingAuth] = useState<boolean>(() => {
+    return Boolean(getStoredToken());
   });
 
-  const [currentTab, setCurrentTab] = useState<string>(() =>
-    role === 'STUDENT' ? 'student-lobby' : 'exams'
-  );
+  const role: WebRole | 'LOGGED_OUT' = currentUser ? mapBackendRoleToWebRole(currentUser.role) : 'LOGGED_OUT';
+
+  const [currentTab, setCurrentTab] = useState<string>(() => {
+    const initialUser = getStoredToken() ? getStoredUser() : null;
+    if (!initialUser) return 'student-lobby';
+    return mapBackendRoleToWebRole(initialUser.role) === 'ADMIN' ? 'exams' : 'student-lobby';
+  });
   const [selectedBlueprintForWizard, setSelectedBlueprintForWizard] = useState<BlueprintItem | null>(null);
   const [editingExam, setEditingExam] = useState<ExamDetail | null>(null);
   const [selectedSessionWindowId, setSelectedSessionWindowId] = useState<number | null>(null);
@@ -40,17 +54,70 @@ export const App: React.FC = () => {
   const [cbtExamTitle, setCbtExamTitle] = useState<string>('Đề thi V-SAT 2026');
   const [cbtDurationMinutes, setCbtDurationMinutes] = useState<number>(90);
 
-  const handleSwitchRole = (newRole: 'ADMIN' | 'STUDENT' | 'LOGGED_OUT') => {
-    localStorage.setItem('vsat_web_role', newRole);
-    setRole(newRole);
-    if (newRole === 'STUDENT') {
-      setCurrentTab('student-lobby');
-    } else if (newRole === 'ADMIN') {
-      setCurrentTab('exams');
+  const resetSessionState = () => {
+    setCurrentUser(null);
+    setActiveCbtSession(null);
+    setSelectedBlueprintForWizard(null);
+    setEditingExam(null);
+    setSelectedSessionWindowId(null);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const token = getStoredToken();
+    if (!token) {
+      return;
     }
+
+    fetchCurrentUser()
+      .then((verifiedUser) => {
+        if (cancelled) return;
+        if (verifiedUser) {
+          setCurrentUser(verifiedUser);
+          const verifiedRole = mapBackendRoleToWebRole(verifiedUser.role);
+          setCurrentTab((prev) => {
+            if (verifiedRole !== 'ADMIN' && !prev.startsWith('student-')) {
+              return 'student-lobby';
+            }
+            return prev;
+          });
+        } else {
+          clearAuthSession();
+          resetSessionState();
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingAuth(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      resetSessionState();
+    };
+    window.addEventListener('vsat:auth-expired', handleAuthExpired);
+    return () => window.removeEventListener('vsat:auth-expired', handleAuthExpired);
+  }, []);
+
+  const handleLoginSuccess = (user: AuthUser) => {
+    setCurrentUser(user);
+    const nextRole = mapBackendRoleToWebRole(user.role);
+    setCurrentTab(nextRole === 'ADMIN' ? 'exams' : 'student-lobby');
+  };
+
+  const handleLogout = async () => {
+    await logoutSession();
+    resetSessionState();
   };
 
   const handleSelectTab = (tab: string) => {
+    if (role !== 'ADMIN' && !tab.startsWith('student-')) {
+      return;
+    }
     if (tab !== 'create-exam') {
       setSelectedBlueprintForWizard(null);
       setEditingExam(null);
@@ -80,14 +147,18 @@ export const App: React.FC = () => {
     'student-admission': 'Dự đoán trúng tuyển Đại học'
   };
 
+  if (checkingAuth && !currentUser) {
+    return (
+      <div className="min-h-screen bg-surface flex items-center justify-center text-outline text-sm">
+        Đang xác thực phiên đăng nhập...
+      </div>
+    );
+  }
+
   if (role === 'LOGGED_OUT') {
     return (
       <Suspense fallback={<div className="p-8 text-center text-outline text-sm">Đang tải...</div>}>
-        <LoginPage
-          onLoginSuccess={(newRole) => {
-            handleSwitchRole(newRole);
-          }}
-        />
+        <LoginPage onLoginSuccess={handleLoginSuccess} />
       </Suspense>
     );
   }
@@ -103,9 +174,10 @@ export const App: React.FC = () => {
       <div className={isAdmin ? 'pl-[260px]' : 'pl-0'}>
         {/* Fixed Header */}
         <Header
-          currentTabName={tabTitles[currentTab] || 'Quản lý đề thi'}
+          currentTabName={tabTitles[currentTab] || 'V-SAT Compass'}
           role={role}
-          onSwitchRole={handleSwitchRole}
+          currentUser={currentUser}
+          onLogout={handleLogout}
         />
 
         {/* Dynamic Page Views */}
@@ -143,15 +215,7 @@ export const App: React.FC = () => {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleSwitchRole('ADMIN')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-primary hover:bg-primary/10 transition-colors flex items-center gap-1"
-                >
-                  <span className="material-symbols-outlined text-[16px]">admin_panel_settings</span>
-                  <span>Chuyển sang Quản trị (Admin)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchRole('LOGGED_OUT')}
+                  onClick={handleLogout}
                   className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 transition-colors flex items-center gap-1"
                 >
                   <span className="material-symbols-outlined text-[16px]">logout</span>
@@ -161,7 +225,7 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {currentTab === 'exams' && (
+          {isAdmin && currentTab === 'exams' && (
             <ExamList
               onCreateClick={() => {
                 setSelectedBlueprintForWizard(null);
@@ -190,7 +254,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'create-exam' && (
+          {isAdmin && currentTab === 'create-exam' && (
             <CreateExamWizard
               key={editingExam ? `edit-${editingExam.id}` : selectedBlueprintForWizard ? `bp-${selectedBlueprintForWizard.id}` : 'new-exam'}
               initialBlueprint={selectedBlueprintForWizard}
@@ -203,19 +267,19 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'question-bank' && (
+          {isAdmin && currentTab === 'question-bank' && (
             <QuestionBank />
           )}
 
-          {currentTab === 'review-queue' && (
+          {isAdmin && currentTab === 'review-queue' && (
             <ReviewQueue />
           )}
 
-          {currentTab === 'import-questions' && (
+          {isAdmin && currentTab === 'import-questions' && (
             <ImportQuestions />
           )}
 
-          {currentTab === 'blueprints' && (
+          {isAdmin && currentTab === 'blueprints' && (
             <BlueprintsPage onCreateExamClick={(bp) => {
               setSelectedBlueprintForWizard(bp || null);
               setEditingExam(null);
@@ -223,7 +287,7 @@ export const App: React.FC = () => {
             }} />
           )}
 
-          {currentTab === 'schedules' && (
+          {isAdmin && currentTab === 'schedules' && (
             <SchedulesPage
               onViewSessions={(windowId) => {
                 setSelectedSessionWindowId(windowId);
@@ -232,28 +296,28 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'sessions' && (
+          {isAdmin && currentTab === 'sessions' && (
             <ExamSessionsPage
               key={selectedSessionWindowId ?? 'all'}
               initialWindowId={selectedSessionWindowId}
             />
           )}
 
-          {currentTab === 'users' && (
+          {isAdmin && currentTab === 'users' && (
             <UsersPage />
           )}
 
-          {currentTab === 'tickets' && (
+          {isAdmin && currentTab === 'tickets' && (
             <TicketsPage />
           )}
 
-          {currentTab === 'dashboard' && (
+          {isAdmin && currentTab === 'dashboard' && (
             <div className="p-margin">
               <Dashboard onNavigate={handleSelectTab} />
             </div>
           )}
 
-          {currentTab === 'settings' && (
+          {isAdmin && currentTab === 'settings' && (
             <div className="p-margin">
               <SettingsPage />
             </div>

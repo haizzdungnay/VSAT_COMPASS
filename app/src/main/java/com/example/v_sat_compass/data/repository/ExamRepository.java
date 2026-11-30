@@ -126,10 +126,16 @@ public class ExamRepository {
     }
 
     public Exam getLocalExamDetail(Context context, long examId) {
+        if (!com.example.v_sat_compass.BuildConfig.DEBUG) {
+            return null;
+        }
         return LocalExamDataSource.getInstance().getExamDetail(context, examId);
     }
 
     public List<Exam> getLocalPublishedExams(Context context) {
+        if (!com.example.v_sat_compass.BuildConfig.DEBUG) {
+            return java.util.Collections.emptyList();
+        }
         return LocalExamDataSource.getInstance().getPublishedExams(context);
     }
 

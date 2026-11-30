@@ -1,0 +1,149 @@
+package com.example.v_sat_compass.data.repository;
+
+import android.content.SharedPreferences;
+
+import androidx.arch.core.executor.testing.InstantTaskExecutorRule;
+import androidx.lifecycle.LiveData;
+
+import com.example.v_sat_compass.data.api.ApiClient;
+import com.example.v_sat_compass.data.api.AuthApi;
+import com.example.v_sat_compass.data.model.AuthResponse;
+import com.example.v_sat_compass.util.SecurePreferencesHelper;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import retrofit2.Retrofit;
+import retrofit2.converter.gson.GsonConverterFactory;
+
+import static org.junit.Assert.*;
+
+public class AuthRepositoryTest {
+
+    @Rule
+    public InstantTaskExecutorRule instantExecutorRule = new InstantTaskExecutorRule();
+
+    private MockWebServer server;
+    private InMemorySharedPreferences prefs;
+    private AuthRepository repo;
+
+    @Before
+    public void setUp() throws Exception {
+        server = new MockWebServer();
+        server.start();
+        prefs = new InMemorySharedPreferences();
+        SecurePreferencesHelper.setOverrideForTest(prefs);
+        ApiClient.setBaseUrlOverrideForTest(server.url("/api/v1/").toString());
+
+        AuthApi directAuthApi = new Retrofit.Builder()
+                .baseUrl(server.url("/api/v1/"))
+                .client(new OkHttpClient.Builder().build())
+                .callbackExecutor(Runnable::run)
+                .addConverterFactory(GsonConverterFactory.create())
+                .build()
+                .create(AuthApi.class);
+        repo = new AuthRepository(directAuthApi);
+    }
+
+    @After
+    public void tearDown() throws Exception {
+        ApiClient.setBaseUrlOverrideForTest(null);
+        SecurePreferencesHelper.setOverrideForTest(null);
+        server.shutdown();
+    }
+
+    @Test
+    public void login_http401_emitsErrorAndDoesNotStoreOfflineToken() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(401)
+                .setBody("{\"success\":false,\"error\":{\"code\":\"AUTH_INVALID_CREDENTIALS\",\"message\":\"Sai mật khẩu\"}}"));
+
+        Resource<AuthResponse> result = awaitTerminal(repo.login("user@vsat.com", "wrong"));
+
+        assertNotNull(result);
+        assertEquals(Resource.Status.ERROR, result.getStatus());
+        assertFalse(ApiClient.isLoggedIn());
+        assertNull(prefs.getString("access_token", null));
+    }
+
+    @Test
+    public void login_networkError_emitsErrorAndDoesNotBypass() throws Exception {
+        server.shutdown();
+
+        Resource<AuthResponse> result = awaitTerminal(repo.login("user@vsat.com", "pass"));
+
+        assertNotNull(result);
+        assertEquals(Resource.Status.ERROR, result.getStatus());
+        assertFalse(ApiClient.isLoggedIn());
+    }
+
+    private static <T> Resource<T> awaitTerminal(LiveData<Resource<T>> liveData) throws InterruptedException {
+        CountDownLatch latch = new CountDownLatch(1);
+        final Resource<T>[] holder = new Resource[1];
+        liveData.observeForever(res -> {
+            if (res != null && res.getStatus() != Resource.Status.LOADING) {
+                holder[0] = res;
+                latch.countDown();
+            }
+        });
+        assertTrue("LiveData did not emit terminal state in time", latch.await(5, TimeUnit.SECONDS));
+        return holder[0];
+    }
+
+    private static final class InMemorySharedPreferences implements SharedPreferences {
+        private final Map<String, Object> map = new HashMap<>();
+
+        @Override public Map<String, ?> getAll() { return new HashMap<>(map); }
+        @Override public String getString(String key, String defValue) {
+            Object v = map.get(key);
+            return v instanceof String ? (String) v : defValue;
+        }
+        @Override public Set<String> getStringSet(String key, Set<String> defValues) { return defValues; }
+        @Override public int getInt(String key, int defValue) { return defValue; }
+        @Override public long getLong(String key, long defValue) {
+            Object v = map.get(key);
+            return v instanceof Long ? (Long) v : defValue;
+        }
+        @Override public float getFloat(String key, float defValue) { return defValue; }
+        @Override public boolean getBoolean(String key, boolean defValue) { return defValue; }
+        @Override public boolean contains(String key) { return map.containsKey(key); }
+        @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {}
+        @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {}
+
+        @Override
+        public Editor edit() {
+            return new Editor() {
+                private boolean clearRequested = false;
+                private final Map<String, Object> pending = new HashMap<>();
+
+                @Override public Editor putString(String key, String value) { pending.put(key, value); return this; }
+                @Override public Editor putStringSet(String key, Set<String> values) { return this; }
+                @Override public Editor putInt(String key, int value) { pending.put(key, value); return this; }
+                @Override public Editor putLong(String key, long value) { pending.put(key, value); return this; }
+                @Override public Editor putFloat(String key, float value) { pending.put(key, value); return this; }
+                @Override public Editor putBoolean(String key, boolean value) { pending.put(key, value); return this; }
+                @Override public Editor remove(String key) { pending.put(key, null); return this; }
+                @Override public Editor clear() { clearRequested = true; return this; }
+                @Override public boolean commit() { apply(); return true; }
+                @Override public void apply() {
+                    if (clearRequested) map.clear();
+                    for (Map.Entry<String, Object> e : pending.entrySet()) {
+                        if (e.getValue() == null) map.remove(e.getKey());
+                        else map.put(e.getKey(), e.getValue());
+                    }
+                }
+            };
+        }
+    }
+}

@@ -59,6 +59,10 @@ public class ExamDetailActivity extends AppCompatActivity {
             intent.putExtra("exam_subject", subject != null ? subject : "");
             intent.putExtra("duration_minutes", durationMinutes);
             intent.putExtra("total_questions", totalQuestions);
+            String examMode = getIntent().getStringExtra("exam_mode");
+            if (examMode != null) {
+                intent.putExtra("exam_mode", examMode);
+            }
             startActivity(intent);
             finish();
         });

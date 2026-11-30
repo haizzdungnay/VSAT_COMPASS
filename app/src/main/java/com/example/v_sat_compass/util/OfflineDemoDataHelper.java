@@ -1,5 +1,6 @@
 package com.example.v_sat_compass.util;
 
+import com.example.v_sat_compass.BuildConfig;
 import com.example.v_sat_compass.data.model.AdminStats;
 import com.example.v_sat_compass.data.model.TopicStatsResponse;
 import com.example.v_sat_compass.data.model.UserItem;
@@ -9,10 +10,11 @@ import com.google.gson.JsonObject;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
- * Dữ liệu demo khi thiết bị offline — không ghi đè dữ liệu server khi online.
+ * Dữ liệu demo khi thiết bị offline — chỉ khả dụng ở BuildConfig.DEBUG.
  */
 public final class OfflineDemoDataHelper {
 
@@ -22,6 +24,9 @@ public final class OfflineDemoDataHelper {
     }
 
     public static List<UserItem> getDemoUsers(String roleFilter) {
+        if (!BuildConfig.DEBUG) {
+            return Collections.emptyList();
+        }
         List<UserItem> list = new ArrayList<>();
         list.add(makeUser(1L, "Nguyễn Văn A", "a@test.vn", "SUPER_ADMIN", "ACTIVE"));
         list.add(makeUser(2L, "Trần Thị B", "b@test.vn", "CONTENT_ADMIN", "ACTIVE"));
@@ -43,6 +48,9 @@ public final class OfflineDemoDataHelper {
     }
 
     public static AdminStats getDemoAdminStats() {
+        if (!BuildConfig.DEBUG) {
+            return null;
+        }
         JsonObject json = new JsonObject();
         json.addProperty("pending_questions", 24);
         json.addProperty("revenue_today", 2_500_000L);
@@ -52,6 +60,9 @@ public final class OfflineDemoDataHelper {
     }
 
     public static List<TopicStatsResponse> getDemoTopicStats() {
+        if (!BuildConfig.DEBUG) {
+            return Collections.emptyList();
+        }
         List<TopicStatsResponse> topics = new ArrayList<>();
         topics.add(topic("Hình học không gian", 45));
         topics.add(topic("Logarit & Hàm số mũ", 62));

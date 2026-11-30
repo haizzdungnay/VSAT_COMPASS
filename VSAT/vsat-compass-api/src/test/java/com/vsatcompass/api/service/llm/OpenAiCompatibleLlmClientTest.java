@@ -34,9 +34,11 @@ class OpenAiCompatibleLlmClientTest {
     }
 
     @Test
-    @DisplayName("complete parses text/event-stream chunks from router")
+    @DisplayName("complete parses text/event-stream chunks from router and sends max_tokens")
     void complete_streamingResponse_success() {
+        StringBuilder capturedRequestBody = new StringBuilder();
         server.createContext("/v1/chat/completions", exchange -> {
+            capturedRequestBody.append(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] body = ("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
                     + "data: {\"choices\":[{\"delta\":{\"content\":\"pong\"}}]}\n\n"
                     + "data: [DONE]\n").getBytes(StandardCharsets.UTF_8);
@@ -49,6 +51,7 @@ class OpenAiCompatibleLlmClientTest {
         OpenAiCompatibleLlmClient client = new OpenAiCompatibleLlmClient(baseUrl(), "test-key", "test-model");
 
         assertThat(client.complete("ping")).isEqualTo("pong");
+        assertThat(capturedRequestBody.toString()).contains("\"max_tokens\":600");
     }
 
     @Test

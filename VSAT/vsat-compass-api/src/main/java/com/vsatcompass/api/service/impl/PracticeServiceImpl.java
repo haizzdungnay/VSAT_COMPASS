@@ -11,12 +11,14 @@ import com.vsatcompass.api.entity.QuestionOption;
 import com.vsatcompass.api.entity.enums.Difficulty;
 import com.vsatcompass.api.entity.enums.QuestionStatus;
 import com.vsatcompass.api.exception.AppException;
+import com.vsatcompass.api.repository.ExamSessionRepository;
 import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.service.PracticeService;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +38,9 @@ public class PracticeServiceImpl implements PracticeService {
     private final QuestionRepository questionRepository;
     private final QuestionOptionRepository questionOptionRepository;
     private final QuestionGroupRepository questionGroupRepository;
+
+    @Autowired(required = false)
+    private ExamSessionRepository examSessionRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -58,6 +63,18 @@ public class PracticeServiceImpl implements PracticeService {
     @Override
     @Transactional(readOnly = true)
     public PracticeGradeResponse grade(PracticeGradeRequest request) {
+        return grade(null, request);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PracticeGradeResponse grade(Long userId, PracticeGradeRequest request) {
+        if (userId != null && examSessionRepository != null
+                && examSessionRepository.isQuestionLockedForUser(userId, request.getQuestionId())) {
+            throw AppException.forbidden(
+                    "Không thể chấm câu hỏi thuộc bài thi đang diễn ra hoặc chưa công bố đáp án");
+        }
+
         Question question = questionRepository.findById(request.getQuestionId())
                 .orElseThrow(() -> AppException.notFound("Question", request.getQuestionId()));
         if (!VISIBLE_STATUSES.contains(question.getStatus())) {

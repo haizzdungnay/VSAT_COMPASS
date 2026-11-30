@@ -145,7 +145,7 @@ public class ExamSessionActivity extends AppCompatActivity {
         boolean isScheduledMock = "SCHEDULED_MOCK".equalsIgnoreCase(examMode)
                 || (examTitle != null && examTitle.toUpperCase().contains("SCHEDULED_MOCK"));
         proctoringMonitor = new ProctoringMonitor(isScheduledMock);
-        if (isScheduledMock && getWindow() != null) {
+        if ((isScheduledMock || !com.example.v_sat_compass.BuildConfig.DEBUG) && getWindow() != null) {
             getWindow().setFlags(
                     android.view.WindowManager.LayoutParams.FLAG_SECURE,
                     android.view.WindowManager.LayoutParams.FLAG_SECURE
@@ -2058,6 +2058,9 @@ public class ExamSessionActivity extends AppCompatActivity {
                 audioPlayer.release();
             } catch (Exception ignored) {}
             audioPlayer = null;
+        }
+        if (offlineExamRepository != null) {
+            offlineExamRepository.clearDecryptedAudioCache(this, examId);
         }
     }
 }

@@ -100,7 +100,7 @@ public class ProfileFragment extends Fragment {
         setupDevMenu();
 
         binding.btnLogout.setOnClickListener(v -> {
-            ApiClient.clearTokens();
+            new com.example.v_sat_compass.data.repository.AuthRepository().logout();
             startActivity(new Intent(requireActivity(), LoginActivity.class));
             requireActivity().finishAffinity();
         });

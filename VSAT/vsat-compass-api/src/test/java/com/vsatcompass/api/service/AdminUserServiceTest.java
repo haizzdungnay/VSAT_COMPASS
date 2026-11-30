@@ -6,6 +6,7 @@ import com.vsatcompass.api.entity.User;
 import com.vsatcompass.api.entity.enums.UserRole;
 import com.vsatcompass.api.entity.enums.UserStatus;
 import com.vsatcompass.api.exception.AppException;
+import com.vsatcompass.api.repository.RefreshTokenRepository;
 import com.vsatcompass.api.repository.UserRepository;
 import com.vsatcompass.api.service.impl.AdminUserServiceImpl;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.when;
 class AdminUserServiceTest {
 
     @Mock UserRepository userRepository;
+    @Mock RefreshTokenRepository refreshTokenRepository;
 
     @InjectMocks AdminUserServiceImpl adminUserService;
 
@@ -105,5 +107,26 @@ class AdminUserServiceTest {
 
         assertThat(user.getStatus()).isEqualTo(UserStatus.ACTIVE);
         verify(userRepository).save(user);
+    }
+
+    @Test
+    @DisplayName("lockUser sets LOCKED and revokes all refresh tokens")
+    void lockUser_setsLockedAndRevokesTokens() {
+        User user = User.builder()
+                .id(2L)
+                .email("b@test.vn")
+                .fullName("User B")
+                .role(UserRole.STUDENT)
+                .status(UserStatus.ACTIVE)
+                .passwordHash("hash")
+                .build();
+        when(userRepository.findById(2L)).thenReturn(Optional.of(user));
+        when(userRepository.save(user)).thenReturn(user);
+
+        adminUserService.lockUser(2L, 1L);
+
+        assertThat(user.getStatus()).isEqualTo(UserStatus.LOCKED);
+        verify(userRepository).save(user);
+        verify(refreshTokenRepository).revokeAllByUserId(2L);
     }
 }

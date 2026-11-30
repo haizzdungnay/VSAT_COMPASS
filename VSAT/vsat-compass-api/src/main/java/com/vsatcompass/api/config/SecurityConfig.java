@@ -9,10 +9,12 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -20,6 +22,7 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -39,6 +42,9 @@ public class SecurityConfig {
 
     @Value("${app.cors.allowed-origins}")
     private String allowedOrigins;
+
+    @Value("${springdoc.swagger-ui.enabled:true}")
+    private boolean swaggerEnabled = true;
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -82,47 +88,54 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // HSTS — instruct browsers to always use HTTPS
+            // Security headers: HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy
             .headers(headers -> headers
+                .frameOptions(HeadersConfigurer.FrameOptionsConfig::deny)
+                .contentTypeOptions(Customizer.withDefaults())
+                .referrerPolicy(ref -> ref.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
                 .httpStrictTransportSecurity(hsts -> hsts
                     .includeSubDomains(true)
                     .maxAgeInSeconds(31536000) // 1 year
                 )
             )
-            .authorizeHttpRequests(auth -> auth
+            .authorizeHttpRequests(auth -> {
                 // Public endpoints — only truly unauthenticated endpoints; /auth/me and /auth/me/password require Bearer
-                .requestMatchers(HttpMethod.GET, "/").permitAll()
-                .requestMatchers("/auth/login", "/auth/register", "/auth/refresh", "/auth/logout").permitAll()
-                .requestMatchers("/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                .requestMatchers(HttpMethod.GET, "/subjects/**").permitAll()
-                .requestMatchers("/admissions/**").permitAll()
-                .requestMatchers(HttpMethod.GET, "/exams/*/download-bundle").hasRole("STUDENT")
-                .requestMatchers(HttpMethod.GET, "/exams", "/exams/**").permitAll()
-                .requestMatchers(HttpMethod.GET, "/exam-windows").permitAll()
-                .requestMatchers("/practice/**").hasRole("STUDENT")
-                .requestMatchers("/ai/**").hasAnyRole("STUDENT", "CONTENT_ADMIN", "SUPER_ADMIN")
-                .requestMatchers(HttpMethod.POST, "/tickets").hasRole("STUDENT")
-                .requestMatchers("/leaderboard/**").hasRole("STUDENT")
+                auth.requestMatchers(HttpMethod.GET, "/").permitAll()
+                    .requestMatchers("/auth/login", "/auth/register", "/auth/refresh", "/auth/logout").permitAll();
+                if (swaggerEnabled) {
+                    auth.requestMatchers("/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
+                } else {
+                    auth.requestMatchers("/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").denyAll();
+                }
+                auth.requestMatchers(HttpMethod.GET, "/subjects/**").permitAll()
+                    .requestMatchers("/admissions/**").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/exams/*/download-bundle").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.GET, "/exams", "/exams/**").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/exam-windows").permitAll()
+                    .requestMatchers("/practice/**").hasRole("STUDENT")
+                    .requestMatchers("/ai/**").hasAnyRole("STUDENT", "CONTENT_ADMIN", "SUPER_ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/tickets").hasRole("STUDENT")
+                    .requestMatchers("/leaderboard/**").hasRole("STUDENT")
 
-                // Actuator — health only (restricted by management.endpoints config)
-                .requestMatchers("/actuator/health").permitAll()
+                    // Actuator — health only (restricted by management.endpoints config)
+                    .requestMatchers("/actuator/health").permitAll()
 
-                // Admin endpoints
-                .requestMatchers("/admin/tickets/**").hasAnyRole("CONTENT_ADMIN", "SUPER_ADMIN")
-                .requestMatchers("/admin/users/**").hasRole("SUPER_ADMIN")
-                .requestMatchers("/admin/audit-logs/**").hasRole("SUPER_ADMIN")
-                .requestMatchers("/admin/configs/**").hasRole("SUPER_ADMIN")
-                .requestMatchers("/admin/**").hasAnyRole("CONTENT_ADMIN", "SUPER_ADMIN")
+                    // Admin endpoints
+                    .requestMatchers("/admin/tickets/**").hasAnyRole("CONTENT_ADMIN", "SUPER_ADMIN")
+                    .requestMatchers("/admin/users/**").hasRole("SUPER_ADMIN")
+                    .requestMatchers("/admin/audit-logs/**").hasRole("SUPER_ADMIN")
+                    .requestMatchers("/admin/configs/**").hasRole("SUPER_ADMIN")
+                    .requestMatchers("/admin/**").hasAnyRole("CONTENT_ADMIN", "SUPER_ADMIN")
 
-                // Collaborator endpoints
-                .requestMatchers("/collaborator/**").hasAnyRole("COLLABORATOR", "CONTENT_ADMIN", "SUPER_ADMIN")
+                    // Collaborator endpoints
+                    .requestMatchers("/collaborator/**").hasAnyRole("COLLABORATOR", "CONTENT_ADMIN", "SUPER_ADMIN")
 
-                // Import endpoints
-                .requestMatchers("/import/**").hasAnyRole("COLLABORATOR", "CONTENT_ADMIN", "SUPER_ADMIN")
+                    // Import endpoints
+                    .requestMatchers("/import/**").hasAnyRole("COLLABORATOR", "CONTENT_ADMIN", "SUPER_ADMIN")
 
-                // Everything else requires authentication
-                .anyRequest().authenticated()
-            )
+                    // Everything else requires authentication
+                    .anyRequest().authenticated();
+            })
             .exceptionHandling(ex -> ex
                 .authenticationEntryPoint(restAuthenticationEntryPoint())
                 .accessDeniedHandler(restAccessDeniedHandler())
@@ -136,10 +149,13 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        List<String> origins = Arrays.asList(allowedOrigins.split(","));
+        List<String> origins = Arrays.stream(allowedOrigins.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
         configuration.setAllowedOrigins(origins);
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
 

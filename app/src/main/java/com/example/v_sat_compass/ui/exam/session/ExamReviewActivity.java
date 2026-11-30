@@ -931,6 +931,9 @@ public class ExamReviewActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         releaseReviewMediaPlayer();
+        if (offlineExamRepository != null) {
+            offlineExamRepository.clearDecryptedAudioCache(this, examId);
+        }
     }
 
     private int dpToPx(int dp) {

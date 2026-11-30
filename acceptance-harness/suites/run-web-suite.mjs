@@ -23,8 +23,19 @@ async function getSharedBrowserContext() {
   if (!sharedPage) {
     sharedPage = await launchBrowser();
     await sharedPage.navigate(sharedVite.url);
+    await sharedPage.waitForSelector('input[type="email"]', 10000);
     await sharedPage.evaluate(`(() => {
-      try { localStorage.setItem('vsat_admin_access_token', 'test_admin_jwt_token_acceptance'); } catch {}
+      const setVal = (sel, val) => {
+        const el = document.querySelector(sel);
+        if (!el) return;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      setVal('input[type="email"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.email)});
+      setVal('input[type="password"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.password)});
+      const btn = document.querySelector('button[type="submit"]');
+      if (btn) btn.click();
     })()`);
     await sharedPage.waitForSelector('aside nav button', 12000);
   }

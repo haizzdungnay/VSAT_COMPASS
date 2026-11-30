@@ -48,6 +48,9 @@ public class ExamSession {
     @Builder.Default
     private OffsetDateTime startedAt = OffsetDateTime.now();
 
+    @Column(name = "deadline_at")
+    private OffsetDateTime deadlineAt;
+
     @Column(name = "submitted_at")
     private OffsetDateTime submittedAt;
 
@@ -115,4 +118,9 @@ public class ExamSession {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
+
+    @Version
+    @Column(name = "lock_version", nullable = false)
+    @Builder.Default
+    private Long lockVersion = 0L;
 }

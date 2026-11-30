@@ -97,9 +97,17 @@ public class AdminUserManagementFragment extends Fragment {
     }
 
     private void showDemoUsers() {
-        demoMode = true;
         binding.swipeRefresh.setRefreshing(false);
         java.util.List<UserItem> users = OfflineDemoDataHelper.getDemoUsers(activeRoleFilter);
+        if (users.isEmpty()) {
+            demoMode = false;
+            adapter.setUsers(java.util.Collections.emptyList());
+            binding.rvUsers.setVisibility(View.GONE);
+            binding.tvEmpty.setVisibility(View.VISIBLE);
+            binding.tvEmpty.setText("Không có kết nối mạng");
+            return;
+        }
+        demoMode = true;
         adapter.setUsers(users);
         binding.rvUsers.setVisibility(View.VISIBLE);
         binding.tvEmpty.setVisibility(View.GONE);

@@ -19,8 +19,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.HexFormat;
 
 @Slf4j
 @Service
@@ -36,14 +40,15 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public AuthResponse.TokenPair register(AuthRequest.Register request) {
+        String normalizedEmail = request.getEmail().trim().toLowerCase();
         // Check email exists
-        if (userRepository.existsByEmail(request.getEmail())) {
+        if (userRepository.existsByEmail(normalizedEmail)) {
             throw AppException.authEmailTaken();
         }
 
         // Create user
         User user = User.builder()
-                .email(request.getEmail().toLowerCase().trim())
+                .email(normalizedEmail)
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
                 .fullName(request.getFullName().trim())
                 .phone(request.getPhone())
@@ -69,8 +74,8 @@ public class AuthServiceImpl implements AuthService {
         if (user.getStatus() == UserStatus.LOCKED) {
             throw AppException.forbidden("Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.");
         }
-        if (user.getStatus() == UserStatus.DEACTIVATED) {
-            throw AppException.forbidden("Tài khoản đã bị vô hiệu hóa.");
+        if (user.getStatus() == UserStatus.DEACTIVATED || user.getStatus() == UserStatus.SUSPENDED) {
+            throw AppException.forbidden("Tài khoản đã bị vô hiệu hóa hoặc tạm ngưng.");
         }
 
         // Verify password
@@ -89,15 +94,31 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public AuthResponse.TokenPair refreshToken(AuthRequest.RefreshToken request) {
+        String tokenHash = hashRefreshToken(request.getRefreshToken());
         // Validate refresh token in DB
         RefreshToken storedToken = refreshTokenRepository
-                .findByTokenAndRevokedFalse(request.getRefreshToken())
+                .findByToken(tokenHash)
                 .orElseThrow(() -> AppException.authRefreshInvalid());
+
+        User user = storedToken.getUser();
+
+        // Reuse detection: if an already-revoked token is replayed, revoke the user's entire token family
+        if (Boolean.TRUE.equals(storedToken.getRevoked())) {
+            refreshTokenRepository.revokeAllByUserId(user.getId());
+            log.warn("Refresh token replay detected for userId={}; revoked all tokens", user.getId());
+            throw AppException.authRefreshInvalid();
+        }
 
         // Check expiration
         if (storedToken.getExpiresAt().isBefore(OffsetDateTime.now())) {
-            refreshTokenRepository.revokeByToken(request.getRefreshToken());
+            refreshTokenRepository.revokeByToken(tokenHash);
             throw AppException.authRefreshInvalid();
+        }
+
+        // Enforce account status on refresh
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            refreshTokenRepository.revokeAllByUserId(user.getId());
+            throw AppException.forbidden("Tài khoản đã bị khóa hoặc vô hiệu hóa.");
         }
 
         // Revoke old token
@@ -105,14 +126,13 @@ public class AuthServiceImpl implements AuthService {
         refreshTokenRepository.save(storedToken);
 
         // Generate new pair
-        User user = storedToken.getUser();
         return generateTokenPair(user, storedToken.getDeviceInfo());
     }
 
     @Override
     @Transactional
     public void logout(AuthRequest.RefreshToken request) {
-        refreshTokenRepository.revokeByToken(request.getRefreshToken());
+        refreshTokenRepository.revokeByToken(hashRefreshToken(request.getRefreshToken()));
         log.info("User logged out, token revoked");
     }
 
@@ -186,10 +206,10 @@ public class AuthServiceImpl implements AuthService {
         String accessToken = jwtUtils.generateAccessToken(user.getId(), user.getEmail(), user.getRole().name());
         String refreshTokenStr = jwtUtils.generateRefreshToken(user.getId());
 
-        // Save refresh token to DB
+        // Save hashed refresh token to DB
         RefreshToken refreshToken = RefreshToken.builder()
                 .user(user)
-                .token(refreshTokenStr)
+                .token(hashRefreshToken(refreshTokenStr))
                 .deviceInfo(deviceInfo)
                 .expiresAt(OffsetDateTime.now().plusSeconds(jwtUtils.getRefreshTokenExpirationMs() / 1000))
                 .revoked(false)
@@ -201,6 +221,19 @@ public class AuthServiceImpl implements AuthService {
                 .refreshToken(refreshTokenStr)
                 .user(userMapper.toUserInfo(user))
                 .build();
+    }
+
+    public static String hashRefreshToken(String rawToken) {
+        if (rawToken == null) {
+            return "";
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(rawToken.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
     }
 
     private User findUserById(Long userId) {

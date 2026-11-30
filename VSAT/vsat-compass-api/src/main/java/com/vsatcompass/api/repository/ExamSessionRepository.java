@@ -91,4 +91,30 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>,
             @Param("subjectId") Long subjectId,
             Pageable pageable
     );
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM exam_sessions es
+                JOIN exam_questions eq ON eq.exam_id = es.exam_id AND eq.question_id = :questionId
+                LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
+                WHERE es.user_id = :userId
+                  AND (
+                      es.status = 'IN_PROGRESS'
+                      OR (
+                          es.status IN ('SUBMITTED', 'TIMED_OUT')
+                          AND ew.id IS NOT NULL
+                          AND (
+                              ew.result_policy IN ('IMMEDIATE_SCORE', 'AFTER_WINDOW_SCORE')
+                              OR (ew.result_policy = 'MANUAL' AND ew.results_released = FALSE)
+                              OR (ew.result_policy = 'AFTER_WINDOW_FULL' AND ew.end_at IS NOT NULL AND NOW() < ew.end_at)
+                          )
+                      )
+                  )
+            )
+            """, nativeQuery = true)
+    boolean isQuestionLockedForUser(
+            @Param("userId") Long userId,
+            @Param("questionId") Long questionId
+    );
 }

@@ -166,7 +166,7 @@ public class PracticeFragment extends Fragment {
                 row.setPercentage(total > 0 ? (int) Math.round(correct * 100.0 / total) : 0);
                 result.add(row);
             }
-            if (result.isEmpty() && !NetworkUtils.isOnline(requireContext())) {
+            if (result.isEmpty() && !NetworkUtils.isOnline(requireContext()) && com.example.v_sat_compass.BuildConfig.DEBUG) {
                 renderTopics(OfflineDemoDataHelper.getDemoTopicStats());
             } else {
                 renderTopics(result);

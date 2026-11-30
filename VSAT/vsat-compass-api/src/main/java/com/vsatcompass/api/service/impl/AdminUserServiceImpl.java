@@ -6,6 +6,7 @@ import com.vsatcompass.api.entity.User;
 import com.vsatcompass.api.entity.enums.UserRole;
 import com.vsatcompass.api.entity.enums.UserStatus;
 import com.vsatcompass.api.exception.AppException;
+import com.vsatcompass.api.repository.RefreshTokenRepository;
 import com.vsatcompass.api.repository.UserRepository;
 import com.vsatcompass.api.service.AdminUserService;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AdminUserServiceImpl implements AdminUserService {
 
     private final UserRepository userRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -69,7 +71,9 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
 
         user.setRole(newRole);
-        return toSummary(userRepository.save(user));
+        User saved = userRepository.save(user);
+        refreshTokenRepository.revokeAllByUserId(userId);
+        return toSummary(saved);
     }
 
     @Override
@@ -81,6 +85,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         User user = loadUser(userId);
         user.setStatus(UserStatus.LOCKED);
         userRepository.save(user);
+        refreshTokenRepository.revokeAllByUserId(userId);
     }
 
     @Override

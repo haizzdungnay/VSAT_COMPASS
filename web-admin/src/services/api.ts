@@ -32,8 +32,26 @@ import type {
 } from '../types/student-cbt';
 
 const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) || (import.meta.env.PROD ? 'https://vsat-compass-api.onrender.com/api/v1' : 'http://localhost:18080/api/v1');
-const ADMIN_TOKEN_KEY = 'vsat_admin_access_token';
-const STUDENT_TOKEN_KEY = 'vsat_student_access_token';
+const ACCESS_TOKEN_KEY = 'vsat_access_token';
+const REFRESH_TOKEN_KEY = 'vsat_refresh_token';
+const AUTH_USER_KEY = 'vsat_auth_user';
+const LEGACY_TOKEN_KEYS = ['vsat_admin_access_token', 'vsat_student_access_token', 'vsat_web_role'];
+
+export type WebRole = 'ADMIN' | 'STUDENT';
+
+export interface AuthUser {
+  id: number;
+  email: string;
+  fullName: string;
+  role: string;
+  avatarUrl?: string | null;
+}
+
+export interface LoginResult {
+  ok: boolean;
+  user?: AuthUser;
+  error?: string;
+}
 
 export const SUBJECTS = [
   { id: 1, code: 'MATH' as const, name: 'Toán học' },
@@ -51,44 +69,82 @@ export function getSubjectNameById(id: number): string {
   return s ? s.name : `Môn #${id}`;
 }
 
+export function mapBackendRoleToWebRole(backendRole?: string | null): WebRole {
+  const normalized = String(backendRole || '').toUpperCase();
+  return ['SUPER_ADMIN', 'CONTENT_ADMIN', 'COLLABORATOR'].includes(normalized) ? 'ADMIN' : 'STUDENT';
+}
+
 export function getStoredToken(): string | null {
   try {
-    const role = localStorage.getItem('vsat_web_role');
-    if (role === 'STUDENT') {
-      return localStorage.getItem(STUDENT_TOKEN_KEY) || localStorage.getItem(ADMIN_TOKEN_KEY);
-    }
-    return localStorage.getItem(ADMIN_TOKEN_KEY);
+    return localStorage.getItem(ACCESS_TOKEN_KEY);
   } catch {
     return null;
   }
 }
 
-export function setStoredToken(token: string, role: 'ADMIN' | 'STUDENT' = 'ADMIN'): void {
+export function getStoredRefreshToken(): string | null {
   try {
-    if (role === 'STUDENT') {
-      localStorage.setItem(STUDENT_TOKEN_KEY, token);
-    } else {
-      localStorage.setItem(ADMIN_TOKEN_KEY, token);
+    return localStorage.getItem(REFRESH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function getStoredUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(AUTH_USER_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as AuthUser;
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthSession(accessToken: string, refreshToken?: string | null, user?: AuthUser | null): void {
+  try {
+    localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+    if (refreshToken) {
+      localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+    }
+    if (user) {
+      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+    }
+    for (const legacyKey of LEGACY_TOKEN_KEYS) {
+      localStorage.removeItem(legacyKey);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearAuthSession(): void {
+  try {
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
+    for (const legacyKey of LEGACY_TOKEN_KEYS) {
+      localStorage.removeItem(legacyKey);
     }
   } catch {
     // ignore
   }
 }
 
-const inFlightLogins = new Map<string, Promise<string | null>>();
+const inFlightLogins = new Map<string, Promise<LoginResult>>();
+let inFlightRefresh: Promise<string | null> | null = null;
 
 export async function loginWithCredentials(
   email: string,
-  password: string,
-  role: 'ADMIN' | 'STUDENT' = 'ADMIN'
-): Promise<string | null> {
-  const dedupeKey = `${role}:${email.toLowerCase().trim()}`;
+  password: string
+): Promise<LoginResult> {
+  const normalizedEmail = email.toLowerCase().trim();
+  const dedupeKey = normalizedEmail;
   const existing = inFlightLogins.get(dedupeKey);
   if (existing) {
     return existing;
   }
 
-  const requestPromise = (async () => {
+  const requestPromise = (async (): Promise<LoginResult> => {
     try {
       const res = await fetch(`${BASE_URL}/auth/login`, {
         method: 'POST',
@@ -96,15 +152,24 @@ export async function loginWithCredentials(
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email: normalizedEmail, password })
       });
-      if (!res.ok) return null;
-      const json = await res.json();
-      const token = json?.data?.accessToken || json?.data?.token || null;
-      if (token) setStoredToken(token, role);
-      return token;
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        const message = json?.error?.message || json?.message || 'Email hoặc mật khẩu không đúng.';
+        return { ok: false, error: message };
+      }
+      const data = json?.data;
+      const accessToken: string | null = data?.accessToken || data?.token || null;
+      const refreshToken: string | null = data?.refreshToken || null;
+      const user: AuthUser | null = data?.user || null;
+      if (!accessToken || !user) {
+        return { ok: false, error: 'Phản hồi đăng nhập từ máy chủ không hợp lệ.' };
+      }
+      setAuthSession(accessToken, refreshToken, user);
+      return { ok: true, user };
     } catch {
-      return null;
+      return { ok: false, error: 'Không thể kết nối đến máy chủ xác thực.' };
     }
   })().finally(() => {
     inFlightLogins.delete(dedupeKey);
@@ -114,30 +179,114 @@ export async function loginWithCredentials(
   return requestPromise;
 }
 
-export async function loginAdmin(email = 'admin@vsat.com', password = 'Admin@123'): Promise<string | null> {
-  return loginWithCredentials(email, password, 'ADMIN');
+export async function refreshSession(): Promise<string | null> {
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+
+  inFlightRefresh = (async () => {
+    const refreshToken = getStoredRefreshToken();
+    if (!refreshToken) {
+      clearAuthSession();
+      return null;
+    }
+    try {
+      const res = await fetch(`${BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({ refreshToken })
+      });
+      if (!res.ok) {
+        clearAuthSession();
+        return null;
+      }
+      const json = await res.json().catch(() => null);
+      const data = json?.data;
+      const newAccess: string | null = data?.accessToken || data?.token || null;
+      const newRefresh: string | null = data?.refreshToken || null;
+      const user: AuthUser | null = data?.user || getStoredUser();
+      if (!newAccess) {
+        clearAuthSession();
+        return null;
+      }
+      setAuthSession(newAccess, newRefresh, user);
+      return newAccess;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    inFlightRefresh = null;
+  });
+
+  return inFlightRefresh;
 }
 
-async function getAuthHeaders(): Promise<HeadersInit> {
-  let token = getStoredToken();
-  if (!token) {
-    const role = (localStorage.getItem('vsat_web_role') as 'ADMIN' | 'STUDENT') || 'ADMIN';
-    if (role === 'STUDENT') {
-      token = await loginWithCredentials('student.bao@gmail.com', 'Student@123', 'STUDENT');
-    } else {
-      token = await loginAdmin();
+export async function fetchCurrentUser(): Promise<AuthUser | null> {
+  const token = getStoredToken();
+  if (!token) return null;
+  try {
+    const res = await authenticatedFetch(`${BASE_URL}/auth/me`);
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        clearAuthSession();
+      }
+      return null;
     }
+    const json = await res.json().catch(() => null);
+    const user: AuthUser | null = json?.data || null;
+    if (user) {
+      try {
+        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+      } catch {
+        // ignore
+      }
+    }
+    return user;
+  } catch {
+    return null;
   }
+}
+
+export async function logoutSession(): Promise<void> {
+  const refreshToken = getStoredRefreshToken();
+  try {
+    if (refreshToken) {
+      await fetch(`${BASE_URL}/auth/logout`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({ refreshToken })
+      });
+    }
+  } catch {
+    // Best-effort revocation; always clear client session
+  } finally {
+    clearAuthSession();
+  }
+}
+
+function getAuthHeaders(isFormData = false): Record<string, string> {
+  const token = getStoredToken();
   const headers: Record<string, string> = {
-    'Accept': 'application/json',
-    'Content-Type': 'application/json'
+    'Accept': 'application/json'
   };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (!isFormData) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
   return headers;
 }
 
 async function authenticatedFetch(url: string, init?: RequestInit): Promise<Response> {
-  const headers = await getAuthHeaders();
+  const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
+  const headers = getAuthHeaders(isFormData);
   const options: RequestInit = {
     ...init,
     headers: { ...headers, ...(init?.headers || {}) }
@@ -145,16 +294,19 @@ async function authenticatedFetch(url: string, init?: RequestInit): Promise<Resp
 
   let res = await fetch(url, options);
   if (res.status === 401) {
-    const role = (localStorage.getItem('vsat_web_role') as 'ADMIN' | 'STUDENT') || 'ADMIN';
-    const newToken = role === 'STUDENT'
-      ? await loginWithCredentials('student.bao@gmail.com', 'Student@123', 'STUDENT')
-      : await loginAdmin();
+    const newToken = await refreshSession();
     if (newToken) {
       const retryHeaders = {
         ...options.headers,
         'Authorization': `Bearer ${newToken}`
       };
       res = await fetch(url, { ...options, headers: retryHeaders });
+    }
+    if (res.status === 401) {
+      clearAuthSession();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('vsat:auth-expired'));
+      }
     }
   }
   return res;
@@ -1172,20 +1324,11 @@ export async function uploadQuestionFile(
   file: File,
   dryRun = true
 ): Promise<QuestionImportResult> {
-  let token = getStoredToken();
-  if (!token) token = await loginAdmin();
-
   const formData = new FormData();
   formData.append('file', file);
 
-  const headers: Record<string, string> = {
-    'Accept': 'application/json'
-  };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-
-  const res = await fetch(`${BASE_URL}/admin/questions/import?dryRun=${dryRun}`, {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/questions/import?dryRun=${dryRun}`, {
     method: 'POST',
-    headers,
     body: formData
   });
 
@@ -1200,15 +1343,8 @@ export async function uploadQuestionFile(
 }
 
 export async function downloadImportTemplate(): Promise<Blob> {
-  let token = getStoredToken();
-  if (!token) token = await loginAdmin();
-
-  const headers: Record<string, string> = {};
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-
-  const res = await fetch(`${BASE_URL}/admin/questions/import/template`, {
-    method: 'GET',
-    headers
+  const res = await authenticatedFetch(`${BASE_URL}/admin/questions/import/template`, {
+    method: 'GET'
   });
 
   if (!res.ok) {

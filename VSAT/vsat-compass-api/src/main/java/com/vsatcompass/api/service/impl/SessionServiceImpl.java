@@ -21,6 +21,8 @@ import com.vsatcompass.api.entity.QuestionOption;
 import com.vsatcompass.api.entity.QuestionShortAnswerKey;
 import com.vsatcompass.api.entity.ScoringProfile;
 import com.vsatcompass.api.entity.SessionAnswer;
+import com.vsatcompass.api.entity.enums.ExamPricingType;
+import com.vsatcompass.api.entity.enums.ExamStatus;
 import com.vsatcompass.api.entity.enums.QuestionType;
 import com.vsatcompass.api.entity.enums.ResultReleasePolicy;
 import com.vsatcompass.api.entity.enums.SessionMode;
@@ -94,6 +96,9 @@ public class SessionServiceImpl implements SessionService {
     @Autowired(required = false)
     private ExamVariantQuestionRepository examVariantQuestionRepository;
 
+    private static final long ANSWER_DEADLINE_GRACE_SECONDS = 60L;
+    private static final long SUBMIT_DEADLINE_GRACE_SECONDS = 120L;
+
     @Override
     @Transactional
     public SessionResponse.SessionInfo startSession(Long userId, SessionRequest.StartSession request) {
@@ -112,12 +117,25 @@ public class SessionServiceImpl implements SessionService {
             }
         }
 
+        Exam exam = null;
+        if (examRepository != null) {
+            exam = examRepository.findById(request.getExamId())
+                    .orElseThrow(() -> AppException.notFound("Exam", request.getExamId()));
+            if (exam.getStatus() != null && exam.getStatus() != ExamStatus.PUBLISHED) {
+                throw AppException.forbidden("Đề thi chưa được phát hành");
+            }
+            if (exam.getPricingType() != null && exam.getPricingType() != ExamPricingType.FREE) {
+                throw AppException.forbidden("Đề thi yêu cầu mua quyền truy cập");
+            }
+        }
+
         // Default totalQuestions to 0 if not provided (client will update via client-submit)
         int totalQuestions = request.getTotalQuestions() != null ? request.getTotalQuestions() : 0;
 
         Long examWindowId = request.getExamWindowId();
+        ExamWindow window = null;
         if (examWindowId != null) {
-            ExamWindow window = examWindowRepository.findById(examWindowId)
+            window = examWindowRepository.findById(examWindowId)
                     .orElseThrow(() -> AppException.notFound("ExamWindow", examWindowId));
             if (!Objects.equals(window.getExamId(), request.getExamId())) {
                 throw AppException.badRequest("Ca thi khong thuoc ve de thi nay");
@@ -140,7 +158,16 @@ public class SessionServiceImpl implements SessionService {
                     throw AppException.badRequest("Ban da vuot qua so lan thi cho phep (" + window.getMaxAttempts() + " lan)");
                 }
             }
+        } else if (examWindowRepository != null) {
+            List<ExamWindow> windows = examWindowRepository.findByExamIdOrderByCreatedAtDesc(request.getExamId());
+            if (windows != null && !windows.isEmpty()
+                    && windows.stream().allMatch(w -> w.getMode() == ExamDeliveryMode.SCHEDULED_MOCK)) {
+                throw AppException.badRequest("Đề thi này chỉ mở theo ca thi tập trung (bắt buộc chọn examWindowId)");
+            }
         }
+
+        OffsetDateTime startedAt = OffsetDateTime.now();
+        OffsetDateTime deadlineAt = computeSessionDeadline(startedAt, exam, window);
 
         Long assignedVariantId = assignVariantForExam(userId, request.getExamId());
 
@@ -151,14 +178,16 @@ public class SessionServiceImpl implements SessionService {
                 .variantId(assignedVariantId)
                 .mode(mode)
                 .status(SessionStatus.IN_PROGRESS)
+                .startedAt(startedAt)
+                .deadlineAt(deadlineAt)
                 .totalQuestions(totalQuestions)
                 .deviceType("ANDROID")
                 .build();
 
         session = examSessionRepository.save(session);
 
-        log.info("Session {} started by user {} for exam {} (mode={}, variantId={})",
-                session.getId(), userId, request.getExamId(), mode, assignedVariantId);
+        log.info("Session {} started by user {} for exam {} (mode={}, variantId={}, deadlineAt={})",
+                session.getId(), userId, request.getExamId(), mode, assignedVariantId, deadlineAt);
 
         return toSessionInfo(session, orderedQuestionIdsForSession(session));
     }
@@ -281,12 +310,24 @@ public class SessionServiceImpl implements SessionService {
 
     @Override
     @Transactional
+    @CacheEvict(value = "leaderboard", allEntries = true)
     public SessionResponse.ViolationResult recordViolation(
             Long userId,
             Long sessionId,
             SessionRequest.RecordViolation request
     ) {
-        ExamSession session = loadOwnedSession(sessionId, userId);
+        ExamSession session = loadOwnedSessionForUpdate(sessionId, userId);
+
+        if (session.getStatus() != SessionStatus.IN_PROGRESS) {
+            return SessionResponse.ViolationResult.builder()
+                    .sessionId(sessionId)
+                    .violationCount(session.getViolationCount() != null ? session.getViolationCount() : 0)
+                    .maxViolations(3)
+                    .autoSubmitted(false)
+                    .sessionStatus(session.getStatus().name())
+                    .score(session.getScore())
+                    .build();
+        }
 
         int newCount = (session.getViolationCount() != null ? session.getViolationCount() : 0) + 1;
         session.setViolationCount(newCount);
@@ -339,16 +380,16 @@ public class SessionServiceImpl implements SessionService {
     @Override
     @Transactional
     public void submitAnswer(Long userId, Long sessionId, SessionRequest.SubmitAnswer request) {
-        ExamSession session = examSessionRepository.findById(sessionId)
-                .orElseThrow(() -> AppException.notFound("ExamSession", sessionId));
-        if (!session.getUserId().equals(userId)) {
-            throw AppException.sessionForbidden();
-        }
+        ExamSession session = loadOwnedSessionForUpdate(sessionId, userId);
         if (session.getStatus() == SessionStatus.SUBMITTED) {
             throw AppException.sessionAlreadySubmitted();
         }
         if (session.getStatus() != SessionStatus.IN_PROGRESS) {
             throw AppException.badRequest("Phiên thi không ở trạng thái IN_PROGRESS (hiện tại: " + session.getStatus() + ")");
+        }
+        if (session.getDeadlineAt() != null
+                && OffsetDateTime.now().isAfter(session.getDeadlineAt().plusSeconds(ANSWER_DEADLINE_GRACE_SECONDS))) {
+            throw AppException.invalidState("Đã hết thời gian làm bài, không thể cập nhật đáp án");
         }
 
         Long questionId = request.getQuestionId();
@@ -415,11 +456,7 @@ public class SessionServiceImpl implements SessionService {
     @Transactional
     @CacheEvict(value = "leaderboard", allEntries = true)
     public SessionResponse.SessionInfo serverSubmit(Long userId, Long sessionId) {
-        ExamSession session = examSessionRepository.findById(sessionId)
-                .orElseThrow(() -> AppException.notFound("ExamSession", sessionId));
-        if (!session.getUserId().equals(userId)) {
-            throw AppException.sessionForbidden();
-        }
+        ExamSession session = loadOwnedSessionForUpdate(sessionId, userId);
         if (session.getStatus() == SessionStatus.SUBMITTED) {
             throw AppException.sessionAlreadySubmitted();
         }
@@ -498,17 +535,20 @@ public class SessionServiceImpl implements SessionService {
     @Transactional
     @CacheEvict(value = "leaderboard", allEntries = true)
     public SessionResponse.SessionInfo clientSubmit(Long userId, Long sessionId, SessionRequest.ClientSubmit request) {
-        ExamSession session = examSessionRepository.findById(sessionId)
-                .orElseThrow(() -> AppException.notFound("ExamSession", sessionId));
+        ExamSession session = loadOwnedSessionForUpdate(sessionId, userId);
 
-        if (!session.getUserId().equals(userId)) {
-            throw AppException.sessionForbidden();
-        }
         if (session.getStatus() == SessionStatus.SUBMITTED) {
             throw AppException.sessionAlreadySubmitted();
         }
         if (session.getStatus() != SessionStatus.IN_PROGRESS) {
             throw AppException.badRequest("Phiên thi không ở trạng thái IN_PROGRESS (hiện tại: " + session.getStatus() + ")");
+        }
+
+        boolean allowOffline = isOfflineAllowed(session);
+        OffsetDateTime now = OffsetDateTime.now();
+        if (!allowOffline && session.getDeadlineAt() != null
+                && now.isAfter(session.getDeadlineAt().plusSeconds(SUBMIT_DEADLINE_GRACE_SECONDS))) {
+            throw AppException.invalidState("Phiên thi đã quá thời hạn nộp bài");
         }
 
         List<ExamQuestion> examQuestions = examQuestionRepository
@@ -540,10 +580,10 @@ public class SessionServiceImpl implements SessionService {
                 ? rawScore.multiply(BigDecimal.valueOf(100.0)).divide(maxRawScore, 2, RoundingMode.HALF_UP)
                 : BigDecimal.ZERO;
 
-        int timeSpentSeconds = request.getTimeSpentSeconds() != null ? request.getTimeSpentSeconds() : 0;
+        int timeSpentSeconds = resolveSubmittedTimeSpent(session, request.getTimeSpentSeconds(), allowOffline, now);
 
         session.setStatus(SessionStatus.SUBMITTED);
-        session.setSubmittedAt(OffsetDateTime.now());
+        session.setSubmittedAt(now);
         session.setScore(scorePercentage);
         session.setScorePercentage(scorePercentage);
         session.setRawScore(rawScore);
@@ -1216,7 +1256,8 @@ public class SessionServiceImpl implements SessionService {
             List<Long> orderedQuestionIds
     ) {
         ResultAccess access = evaluateResultAccess(session);
-        boolean hideScore = session.getStatus() == SessionStatus.SUBMITTED && !access.scoreReleased();
+        boolean hideScore = (session.getStatus() == SessionStatus.SUBMITTED || session.getStatus() == SessionStatus.TIMED_OUT)
+                && !access.scoreReleased();
         String variantCode = null;
         if (session.getVariantId() != null && examVariantRepository != null) {
             variantCode = examVariantRepository.findById(session.getVariantId())
@@ -1356,6 +1397,71 @@ public class SessionServiceImpl implements SessionService {
             throw AppException.sessionForbidden();
         }
         return session;
+    }
+
+    private ExamSession loadOwnedSessionForUpdate(Long sessionId, Long currentUserId) {
+        Optional<ExamSession> sessionOpt = examSessionRepository.findByIdForUpdate(sessionId);
+        if (sessionOpt == null || sessionOpt.isEmpty()) {
+            sessionOpt = examSessionRepository.findById(sessionId);
+        }
+        ExamSession session = (sessionOpt != null ? sessionOpt : Optional.<ExamSession>empty())
+                .orElseThrow(() -> AppException.notFound("ExamSession", sessionId));
+        if (!session.getUserId().equals(currentUserId)) {
+            throw AppException.sessionForbidden();
+        }
+        return session;
+    }
+
+    private OffsetDateTime computeSessionDeadline(OffsetDateTime startedAt, Exam exam, ExamWindow window) {
+        OffsetDateTime examDeadline = null;
+        if (exam != null && exam.getDurationMinutes() != null && exam.getDurationMinutes() > 0) {
+            examDeadline = startedAt.plusMinutes(exam.getDurationMinutes());
+        }
+        if (window != null && Boolean.TRUE.equals(window.getHardStopAtEnd()) && window.getEndAt() != null) {
+            int grace = window.getGracePeriodMinutes() != null ? window.getGracePeriodMinutes() : 0;
+            OffsetDateTime windowCutoff = window.getEndAt().plusMinutes(grace);
+            if (examDeadline == null || windowCutoff.isBefore(examDeadline)) {
+                return windowCutoff;
+            }
+        }
+        return examDeadline;
+    }
+
+    private boolean isOfflineAllowed(ExamSession session) {
+        if (session.getExamWindowId() == null || examWindowRepository == null) {
+            return false;
+        }
+        return examWindowRepository.findById(session.getExamWindowId())
+                .map(w -> Boolean.TRUE.equals(w.getAllowOffline()))
+                .orElse(false);
+    }
+
+    private int resolveSubmittedTimeSpent(
+            ExamSession session,
+            Integer clientTimeSpentSeconds,
+            boolean allowOffline,
+            OffsetDateTime now
+    ) {
+        if (!allowOffline && session.getStartedAt() != null) {
+            long elapsed = Math.max(0L, java.time.Duration.between(session.getStartedAt(), now).getSeconds());
+            if (examRepository != null && session.getExamId() != null) {
+                Exam exam = examRepository.findById(session.getExamId()).orElse(null);
+                if (exam != null && exam.getDurationMinutes() != null && exam.getDurationMinutes() > 0) {
+                    long maxAllowed = exam.getDurationMinutes() * 60L + SUBMIT_DEADLINE_GRACE_SECONDS;
+                    elapsed = Math.min(elapsed, maxAllowed);
+                }
+            }
+            return (int) Math.min(elapsed, Integer.MAX_VALUE);
+        }
+        int requested = clientTimeSpentSeconds != null ? Math.max(0, clientTimeSpentSeconds) : 0;
+        if (examRepository != null && session.getExamId() != null) {
+            Exam exam = examRepository.findById(session.getExamId()).orElse(null);
+            if (exam != null && exam.getDurationMinutes() != null && exam.getDurationMinutes() > 0) {
+                int maxAllowed = (int) Math.min(exam.getDurationMinutes() * 60L + SUBMIT_DEADLINE_GRACE_SECONDS, Integer.MAX_VALUE);
+                return Math.min(requested, maxAllowed);
+            }
+        }
+        return requested;
     }
 
     private void requireStatus(ExamSession session, SessionStatus requiredStatus) {

@@ -1,6 +1,7 @@
 package com.example.v_sat_compass.data.repository;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -8,8 +9,10 @@ import android.util.Log;
 import com.example.v_sat_compass.data.model.ApiResponse;
 import com.example.v_sat_compass.data.model.OfflineExamBundle;
 import com.example.v_sat_compass.data.model.Question;
+import com.example.v_sat_compass.util.SecurePreferencesHelper;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.io.ByteArrayOutputStream;
@@ -17,43 +20,55 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
 /**
  * Repository for offline encrypted exam bundles.
+ * Uses AES-256-GCM with a random per-device key protected by Android Keystore (EncryptedSharedPreferences).
  */
 public class OfflineExamRepository {
 
     private static final String TAG = "OfflineExamRepo";
     private static final String DIR_NAME = "offline_exams";
     private static final String FILE_EXTENSION = ".vsat";
+    private static final String PREF_OFFLINE_AES_KEY = "offline_bundle_aes_key_v2";
+    private static final int AES_KEY_SIZE_BYTES = 32;
 
     private static final byte[] MAGIC_HEADER = new byte[]{'V', 'S', 'A', 'T', 0x02};
-    // ponytail: App-level AES-128 obfuscation per PLAN_offline_phase_f.md (2026-06-18). Prevents casual inspection of answers in local files. Upgrade to Android Keystore when commercial DRM is required.
-    private static final byte[] AES_KEY_BYTES = new byte[]{
-            0x56, 0x53, 0x41, 0x54, 0x5f, 0x43, 0x4f, 0x4d, 0x50, 0x41, 0x53, 0x53, 0x5f, 0x4b, 0x45, 0x59
-    };
+    private static final byte[] EPHEMERAL_IN_MEMORY_KEY = generateRandomKeyBytes();
 
     private static volatile OfflineExamRepository instance;
 
     private final ExecutorService executor;
     private final Handler mainHandler;
     private final Gson gson;
+    private final KeyProvider keyProvider;
+
+    public interface KeyProvider {
+        byte[] getKeyBytes(Context context);
+    }
 
     OfflineExamRepository(ExecutorService executor, Handler mainHandler, Gson gson) {
+        this(executor, mainHandler, gson, new KeystorePrefsKeyProvider());
+    }
+
+    OfflineExamRepository(ExecutorService executor, Handler mainHandler, Gson gson, KeyProvider keyProvider) {
         this.executor = executor;
         this.mainHandler = mainHandler;
         this.gson = gson;
+        this.keyProvider = keyProvider != null ? keyProvider : new KeystorePrefsKeyProvider();
     }
 
     public static OfflineExamRepository getInstance() {
@@ -63,12 +78,38 @@ public class OfflineExamRepository {
                     instance = new OfflineExamRepository(
                             Executors.newSingleThreadExecutor(),
                             new Handler(Looper.getMainLooper()),
-                            new Gson()
+                            new Gson(),
+                            new KeystorePrefsKeyProvider()
                     );
                 }
             }
         }
         return instance;
+    }
+
+    private static byte[] generateRandomKeyBytes() {
+        byte[] key = new byte[AES_KEY_SIZE_BYTES];
+        new SecureRandom().nextBytes(key);
+        return key;
+    }
+
+    private static final class KeystorePrefsKeyProvider implements KeyProvider {
+        @Override
+        public synchronized byte[] getKeyBytes(Context context) {
+            SharedPreferences prefs = SecurePreferencesHelper.getPrefs(context);
+            String encoded = prefs.getString(PREF_OFFLINE_AES_KEY, null);
+            if (encoded != null && !encoded.isEmpty()) {
+                byte[] decoded = Base64.getDecoder().decode(encoded);
+                if (decoded.length == 16 || decoded.length == 32) {
+                    return decoded;
+                }
+            }
+            byte[] newKey = generateRandomKeyBytes();
+            prefs.edit()
+                    .putString(PREF_OFFLINE_AES_KEY, Base64.getEncoder().encodeToString(newKey))
+                    .apply();
+            return newKey;
+        }
     }
 
     public interface DownloadCallback {
@@ -105,7 +146,7 @@ public class OfflineExamRepository {
                         api.downloadExamBundle(examId).execute();
 
                 if (!response.isSuccessful() || response.body() == null || response.body().getData() == null) {
-                    String err = "Loi tai de thi (HTTP " + response.code() + ")";
+                    String err = "Lỗi tải đề thi (HTTP " + response.code() + ")";
                     mainHandler.post(() -> callback.onError(err));
                     return;
                 }
@@ -141,7 +182,7 @@ public class OfflineExamRepository {
 
             } catch (Exception e) {
                 Log.e(TAG, "downloadExam failed for id " + examId, e);
-                mainHandler.post(() -> callback.onError("Loi ket noi: " + e.getMessage()));
+                mainHandler.post(() -> callback.onError("Lỗi kết nối: " + e.getMessage()));
             }
         });
     }
@@ -153,7 +194,7 @@ public class OfflineExamRepository {
             throw new IOException("Cannot create directory " + dir.getAbsolutePath());
         }
 
-        String json = gson.toJson(bundle);
+        String json = serializeWithoutAnswerKeys(bundle);
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 
         File finalFile = bundleFile(context, examId);
@@ -179,6 +220,33 @@ public class OfflineExamRepository {
             }
             throw e;
         }
+    }
+
+    private String serializeWithoutAnswerKeys(OfflineExamBundle bundle) {
+        JsonElement tree = gson.toJsonTree(bundle);
+        if (tree != null && tree.isJsonObject()) {
+            JsonObject root = tree.getAsJsonObject();
+            JsonElement questionsEl = root.get("questions");
+            if (questionsEl != null && questionsEl.isJsonArray()) {
+                for (JsonElement qEl : questionsEl.getAsJsonArray()) {
+                    if (!qEl.isJsonObject()) continue;
+                    JsonObject qObj = qEl.getAsJsonObject();
+                    qObj.remove("explanation");
+                    qObj.remove("explanationHtml");
+                    qObj.remove("correctAnswer");
+                    qObj.remove("correctOptionIds");
+                    JsonElement optsEl = qObj.get("options");
+                    if (optsEl != null && optsEl.isJsonArray()) {
+                        for (JsonElement oEl : optsEl.getAsJsonArray()) {
+                            if (oEl.isJsonObject()) {
+                                oEl.getAsJsonObject().remove("isCorrect");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return gson.toJson(tree);
     }
 
     public Question loadQuestion(Context context, long examId, long questionId) {
@@ -241,34 +309,15 @@ public class OfflineExamRepository {
         void onResult(List<Long> downloadedIds);
     }
 
-    private static class DecryptedResult {
-        final byte[] bytes;
-        final boolean isLegacy;
-
-        DecryptedResult(byte[] bytes, boolean isLegacy) {
-            this.bytes = bytes;
-            this.isLegacy = isLegacy;
-        }
-    }
-
     public synchronized OfflineExamBundle loadBundle(Context context, long examId) {
         File file = bundleFile(context, examId);
         if (!file.exists()) {
             return null;
         }
         try {
-            DecryptedResult result = readEncryptedFile(context, file);
-            String json = new String(result.bytes, StandardCharsets.UTF_8);
-            OfflineExamBundle bundle = gson.fromJson(json, OfflineExamBundle.class);
-            // Auto-migrate legacy XOR files to AES-GCM on read without reading disk twice
-            if (bundle != null && result.isLegacy) {
-                try {
-                    saveBundle(context, examId, bundle);
-                } catch (Exception e) {
-                    Log.w(TAG, "Failed to auto-migrate legacy bundle " + examId + " to AES-GCM", e);
-                }
-            }
-            return bundle;
+            byte[] decryptedBytes = readEncryptedFile(context, file);
+            String json = new String(decryptedBytes, StandardCharsets.UTF_8);
+            return gson.fromJson(json, OfflineExamBundle.class);
         } catch (Exception e) {
             Log.e(TAG, "loadBundle failed for id " + examId, e);
             return null;
@@ -295,7 +344,21 @@ public class OfflineExamRepository {
             }
             audioDir.delete();
         }
+        clearDecryptedAudioCache(context, examId);
         return deleted;
+    }
+
+    public synchronized void clearDecryptedAudioCache(Context context, long examId) {
+        if (context == null) return;
+        File cacheDir = context.getCacheDir();
+        if (cacheDir == null || !cacheDir.exists()) return;
+        String prefix = "vsat_audio_" + examId + "_";
+        File[] tempFiles = cacheDir.listFiles((dir, name) -> name.startsWith(prefix) && name.endsWith(".mp3"));
+        if (tempFiles != null) {
+            for (File f : tempFiles) {
+                f.delete();
+            }
+        }
     }
 
     public synchronized File saveEncryptedAudio(Context ctx, long examId, long groupId, byte[] plainAudioBytes)
@@ -305,9 +368,9 @@ public class OfflineExamRepository {
         }
         byte[] encrypted;
         try {
-            encrypted = encryptMediaBytes(plainAudioBytes);
+            encrypted = encryptMediaBytes(plainAudioBytes, keyProvider.getKeyBytes(ctx));
         } catch (GeneralSecurityException e) {
-            throw new IOException("Failed to encrypt audio with AES-128-GCM", e);
+            throw new IOException("Failed to encrypt audio with AES-GCM", e);
         }
 
         File targetFile = new File(ctx.getFilesDir(), "offline_exams/audio/" + examId + "/" + groupId + ".vsa");
@@ -331,18 +394,8 @@ public class OfflineExamRepository {
         }
 
         try {
-            byte[] fileBytes;
-            try (FileInputStream fis = new FileInputStream(audioFile);
-                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[4096];
-                int read;
-                while ((read = fis.read(buf)) != -1) {
-                    bos.write(buf, 0, read);
-                }
-                fileBytes = bos.toByteArray();
-            }
-
-            byte[] decryptedBytes = decryptMediaBytes(fileBytes);
+            byte[] fileBytes = readAllBytes(audioFile);
+            byte[] decryptedBytes = decryptMediaBytes(fileBytes, keyProvider.getKeyBytes(ctx));
             File cacheDir = ctx.getCacheDir();
             if (cacheDir != null && !cacheDir.exists()) {
                 cacheDir.mkdirs();
@@ -427,7 +480,7 @@ public class OfflineExamRepository {
                                 totalBytes += file.length();
                                 result.add(new DownloadedExam(
                                         examId,
-                                        bundle.getTitle() != null ? bundle.getTitle() : "De thi #" + examId,
+                                        bundle.getTitle() != null ? bundle.getTitle() : "Đề thi #" + examId,
                                         bundle.getQuestionCount() != null ? bundle.getQuestionCount() : 0,
                                         bundle.getDurationMinutes() != null ? bundle.getDurationMinutes() : 0,
                                         file.length()));
@@ -442,12 +495,20 @@ public class OfflineExamRepository {
     }
 
     public static byte[] encryptMediaBytes(byte[] data) throws IOException, GeneralSecurityException {
+        return encryptMediaBytes(data, EPHEMERAL_IN_MEMORY_KEY);
+    }
+
+    public static byte[] decryptMediaBytes(byte[] encryptedBytes) throws IOException, GeneralSecurityException {
+        return decryptMediaBytes(encryptedBytes, EPHEMERAL_IN_MEMORY_KEY);
+    }
+
+    public static byte[] encryptMediaBytes(byte[] data, byte[] keyBytes) throws IOException, GeneralSecurityException {
         if (data == null) return new byte[0];
         byte[] iv = new byte[12];
         new SecureRandom().nextBytes(iv);
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        SecretKeySpec keySpec = new SecretKeySpec(AES_KEY_BYTES, "AES");
+        SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
         GCMParameterSpec gcmSpec = new GCMParameterSpec(128, iv);
         cipher.init(Cipher.ENCRYPT_MODE, keySpec, gcmSpec);
 
@@ -460,7 +521,8 @@ public class OfflineExamRepository {
         return result;
     }
 
-    public static byte[] decryptMediaBytes(byte[] encryptedBytes) throws IOException, GeneralSecurityException {
+    public static byte[] decryptMediaBytes(byte[] encryptedBytes, byte[] keyBytes)
+            throws IOException, GeneralSecurityException {
         if (encryptedBytes == null || encryptedBytes.length == 0) return new byte[0];
 
         if (!startsWith(encryptedBytes, MAGIC_HEADER)) {
@@ -476,7 +538,7 @@ public class OfflineExamRepository {
         int cipherLen = encryptedBytes.length - cipherOffset;
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        SecretKeySpec keySpec = new SecretKeySpec(AES_KEY_BYTES, "AES");
+        SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
         GCMParameterSpec gcmSpec = new GCMParameterSpec(128, iv);
         cipher.init(Cipher.DECRYPT_MODE, keySpec, gcmSpec);
 
@@ -493,7 +555,7 @@ public class OfflineExamRepository {
 
     private void writeEncryptedFile(Context context, File file, byte[] data) throws IOException {
         try {
-            byte[] encrypted = encryptMediaBytes(data);
+            byte[] encrypted = encryptMediaBytes(data, keyProvider.getKeyBytes(context));
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(encrypted);
                 fos.flush();
@@ -503,8 +565,19 @@ public class OfflineExamRepository {
         }
     }
 
-    private DecryptedResult readEncryptedFile(Context context, File file) throws IOException {
-        byte[] fileBytes;
+    private byte[] readEncryptedFile(Context context, File file) throws IOException {
+        byte[] fileBytes = readAllBytes(file);
+        if (!startsWith(fileBytes, MAGIC_HEADER)) {
+            throw new IOException("Unsupported or legacy unencrypted bundle format");
+        }
+        try {
+            return decryptMediaBytes(fileBytes, keyProvider.getKeyBytes(context));
+        } catch (GeneralSecurityException e) {
+            throw new IOException("Failed to decrypt AES-GCM bundle: auth tag verification failed", e);
+        }
+    }
+
+    private static byte[] readAllBytes(File file) throws IOException {
         try (FileInputStream fis = new FileInputStream(file);
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             byte[] buf = new byte[4096];
@@ -512,23 +585,8 @@ public class OfflineExamRepository {
             while ((read = fis.read(buf)) != -1) {
                 bos.write(buf, 0, read);
             }
-            fileBytes = bos.toByteArray();
+            return bos.toByteArray();
         }
-
-        if (startsWith(fileBytes, MAGIC_HEADER)) {
-            try {
-                return new DecryptedResult(decryptMediaBytes(fileBytes), false);
-            } catch (GeneralSecurityException e) {
-                throw new IOException("Failed to decrypt AES-GCM bundle: auth tag verification failed", e);
-            }
-        }
-
-        // Fallback for legacy XOR-masked bundles (backward compatibility)
-        byte[] unmasked = new byte[fileBytes.length];
-        for (int i = 0; i < fileBytes.length; i++) {
-            unmasked[i] = (byte) (fileBytes[i] ^ 0x5A);
-        }
-        return new DecryptedResult(unmasked, true);
     }
 
     private static boolean startsWith(byte[] data, byte[] prefix) {
@@ -560,7 +618,7 @@ public class OfflineExamRepository {
                 opt.addProperty("id", option.getId());
                 opt.addProperty("option_label", option.getOptionLabel());
                 opt.addProperty("option_text", option.getOptionText());
-                opt.addProperty("display_order", option.getDisplayOrder() != null ? option.getDisplayOrder() : 0);
+                opt.addProperty("display_order", option.getDisplayOrder());
                 options.add(opt);
             }
         }

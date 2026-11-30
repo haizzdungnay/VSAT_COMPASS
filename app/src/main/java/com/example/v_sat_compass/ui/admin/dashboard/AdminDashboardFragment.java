@@ -77,8 +77,13 @@ public class AdminDashboardFragment extends Fragment {
 
     private void loadStats() {
         if (getContext() != null && !NetworkUtils.isOnline(requireContext())) {
-            bindStats(OfflineDemoDataHelper.getDemoAdminStats());
-            Toast.makeText(requireContext(), R.string.offline_demo_mode, Toast.LENGTH_SHORT).show();
+            AdminStats demo = OfflineDemoDataHelper.getDemoAdminStats();
+            if (demo != null) {
+                bindStats(demo);
+                Toast.makeText(requireContext(), R.string.offline_demo_mode, Toast.LENGTH_SHORT).show();
+            } else {
+                showStatsUnavailable();
+            }
             return;
         }
         AdminApi api = ApiClient.getClient().create(AdminApi.class);

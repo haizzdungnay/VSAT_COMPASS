@@ -29,6 +29,7 @@ import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.repository.SessionAnswerRepository;
 import com.vsatcompass.api.entity.SessionAnswer;
 import com.vsatcompass.api.service.impl.SessionServiceImpl;
+import java.time.OffsetDateTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -268,6 +269,7 @@ class SessionServiceTest {
     @Test
     @DisplayName("clientSubmit: ignores forged client score and recomputes V-SAT 2026 scores server-side")
     void clientSubmit_happyPath_recomputesScoreServerSide() {
+        inProgressSession.setStartedAt(OffsetDateTime.now().minusSeconds(1800));
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
         when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
         when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
@@ -310,7 +312,7 @@ class SessionServiceTest {
         assertThat(info.getScore()).isEqualByComparingTo(new BigDecimal("25.00"));
         assertThat(info.getCorrectCount()).isEqualTo(0);
         assertThat(info.getTotalQuestions()).isEqualTo(2);
-        assertThat(info.getTimeSpentSeconds()).isEqualTo(1800);
+        assertThat(info.getTimeSpentSeconds()).isBetween(1800, 1805);
 
         ArgumentCaptor<ExamSession> cap = ArgumentCaptor.forClass(ExamSession.class);
         verify(examSessionRepository).save(cap.capture());
@@ -1743,6 +1745,137 @@ class SessionServiceTest {
                 .containsExactly(14L, 12L, 11L, 13L);
         assertThat(content.getOptions()).extracting(QuestionOptionContentResponse::getOptionLabel)
                 .containsExactly("A", "B", "C", "D");
+    }
+
+    // ===== SEC-3: Access Control, Server Timer & Violation Guard =====
+
+    @Test
+    @DisplayName("SEC-3: startSession rejects DRAFT or PAID exam when examRepository is present")
+    void startSession_draftOrPaidExam_throwsForbidden() {
+        com.vsatcompass.api.repository.ExamRepository examRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamRepository.class);
+        ReflectionTestUtils.setField(sessionService, "examRepository", examRepo);
+
+        com.vsatcompass.api.entity.Exam draftExam = com.vsatcompass.api.entity.Exam.builder()
+                .id(EXAM_ID)
+                .status(com.vsatcompass.api.entity.enums.ExamStatus.DRAFT)
+                .pricingType(com.vsatcompass.api.entity.enums.ExamPricingType.FREE)
+                .durationMinutes(90)
+                .build();
+        when(examRepo.findById(EXAM_ID)).thenReturn(Optional.of(draftExam));
+
+        assertThatThrownBy(() -> sessionService.startSession(USER_ID, startReq(EXAM_ID, "MOCK_EXAM", 10)))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        com.vsatcompass.api.entity.Exam paidExam = com.vsatcompass.api.entity.Exam.builder()
+                .id(EXAM_ID)
+                .status(com.vsatcompass.api.entity.enums.ExamStatus.PUBLISHED)
+                .pricingType(com.vsatcompass.api.entity.enums.ExamPricingType.PAID)
+                .durationMinutes(90)
+                .build();
+        when(examRepo.findById(EXAM_ID)).thenReturn(Optional.of(paidExam));
+
+        assertThatThrownBy(() -> sessionService.startSession(USER_ID, startReq(EXAM_ID, "MOCK_EXAM", 10)))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        verify(examSessionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("SEC-3: startSession rejects missing examWindowId when exam only has SCHEDULED_MOCK windows")
+    void startSession_scheduledOnlyExamWithoutWindowId_throwsBadRequest() {
+        com.vsatcompass.api.entity.ExamWindow scheduledWindow = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(501L)
+                .examId(EXAM_ID)
+                .mode(com.vsatcompass.api.entity.enums.ExamDeliveryMode.SCHEDULED_MOCK)
+                .build();
+        when(examWindowRepository.findByExamIdOrderByCreatedAtDesc(EXAM_ID))
+                .thenReturn(List.of(scheduledWindow));
+
+        assertThatThrownBy(() -> sessionService.startSession(USER_ID, startReq(EXAM_ID, "MOCK_EXAM", 10)))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        verify(examSessionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("SEC-3: startSession computes and stores deadlineAt from exam durationMinutes")
+    void startSession_computesDeadlineAtFromExamDuration() {
+        com.vsatcompass.api.repository.ExamRepository examRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamRepository.class);
+        ReflectionTestUtils.setField(sessionService, "examRepository", examRepo);
+
+        com.vsatcompass.api.entity.Exam exam = com.vsatcompass.api.entity.Exam.builder()
+                .id(EXAM_ID)
+                .status(com.vsatcompass.api.entity.enums.ExamStatus.PUBLISHED)
+                .pricingType(com.vsatcompass.api.entity.enums.ExamPricingType.FREE)
+                .durationMinutes(60)
+                .build();
+        when(examRepo.findById(EXAM_ID)).thenReturn(Optional.of(exam));
+        mockStartSessionSave();
+        mockOrderedExamQuestions(Collections.emptyList());
+
+        sessionService.startSession(USER_ID, startReq(EXAM_ID, "MOCK_EXAM", 10));
+
+        ArgumentCaptor<ExamSession> cap = ArgumentCaptor.forClass(ExamSession.class);
+        verify(examSessionRepository).save(cap.capture());
+        ExamSession saved = cap.getValue();
+        assertThat(saved.getDeadlineAt()).isNotNull();
+        long diffMin = java.time.Duration.between(saved.getStartedAt(), saved.getDeadlineAt()).toMinutes();
+        assertThat(diffMin).isEqualTo(60L);
+    }
+
+    @Test
+    @DisplayName("SEC-3: submitAnswer rejects updates past deadlineAt + grace")
+    void submitAnswer_pastDeadline_throwsConflict() {
+        inProgressSession.setDeadlineAt(OffsetDateTime.now().minusMinutes(5));
+        when(examSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+
+        SessionRequest.SubmitAnswer req = new SessionRequest.SubmitAnswer();
+        req.setQuestionId(QUESTION_ID);
+        req.setSelectedOptionId(301L);
+
+        assertThatThrownBy(() -> sessionService.submitAnswer(USER_ID, SESSION_ID, req))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getCode()).isEqualTo("INVALID_STATE"));
+
+        verify(sessionAnswerRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("SEC-3: clientSubmit ignores spoofed client timeSpentSeconds and rejects late submission")
+    void clientSubmit_usesServerElapsedTimeAndRejectsLate() {
+        inProgressSession.setStartedAt(OffsetDateTime.now().minusSeconds(600));
+        inProgressSession.setDeadlineAt(OffsetDateTime.now().plusMinutes(30));
+        when(examSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SessionRequest.ClientSubmit req = submitReq(0.0, 0, 1, 5); // spoofed 5s
+        req.setAnswers(List.of());
+        SessionResponse.SessionInfo info = sessionService.clientSubmit(USER_ID, SESSION_ID, req);
+        assertThat(info.getTimeSpentSeconds()).isBetween(600, 605);
+
+        inProgressSession.setStatus(SessionStatus.IN_PROGRESS);
+        inProgressSession.setDeadlineAt(OffsetDateTime.now().minusMinutes(5));
+        assertThatThrownBy(() -> sessionService.clientSubmit(USER_ID, SESSION_ID, req))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getCode()).isEqualTo("INVALID_STATE"));
+    }
+
+    @Test
+    @DisplayName("SEC-3: recordViolation does not increment violationCount when session already SUBMITTED")
+    void recordViolation_afterSubmitted_doesNotIncrement() {
+        inProgressSession.setStatus(SessionStatus.SUBMITTED);
+        inProgressSession.setViolationCount(1);
+        when(examSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+
+        SessionRequest.RecordViolation req = new SessionRequest.RecordViolation();
+        req.setViolationType("TAB_SWITCH");
+        SessionResponse.ViolationResult res = sessionService.recordViolation(USER_ID, SESSION_ID, req);
+
+        assertThat(res.getViolationCount()).isEqualTo(1);
+        assertThat(res.getAutoSubmitted()).isFalse();
+        verify(examSessionRepository, never()).save(any());
     }
 
     private void assertQuestionContentStatusRejected(SessionStatus status) {

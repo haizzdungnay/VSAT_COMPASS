@@ -9,6 +9,9 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -20,24 +23,32 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * In-memory rate limiting filter for auth endpoints.
- * Limits per client IP:
- * - /auth/login:    10 requests per minute
- * - /auth/register: 5 requests per hour
- * - /auth/refresh:  30 requests per minute
- *
- * Uses X-Forwarded-For (first IP) for client identification behind Render proxy.
- * Single-instance only (in-memory). For horizontal scaling, swap for Redis-backed.
+ * Rate limiting filter for auth, AI, exam start, practice grading, admissions, and ticket endpoints.
+ * Uses bounded in-memory Bucket4j buckets with TTL eviction, or Redis counters when CACHE_TYPE=redis.
  */
 @Slf4j
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
 
-    private final Map<String, Bucket> loginBuckets = new ConcurrentHashMap<>();
-    private final Map<String, Bucket> registerBuckets = new ConcurrentHashMap<>();
-    private final Map<String, Bucket> refreshBuckets = new ConcurrentHashMap<>();
+    private static final int MAX_BUCKET_ENTRIES = 10_000;
+    private static final long BUCKET_IDLE_TTL_MS = Duration.ofHours(2).toMillis();
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final Map<String, BucketEntry> buckets = new ConcurrentHashMap<>();
+    private final ObjectMapper objectMapper;
+
+    @Value("${app.security.trust-proxy-headers:false}")
+    private boolean trustProxyHeaders = false;
+
+    @Value("${spring.cache.type:simple}")
+    private String cacheType = "simple";
+
+    @Autowired(required = false)
+    private StringRedisTemplate redisTemplate;
+
+    public RateLimitFilter() {
+        this.objectMapper = new ObjectMapper();
+        this.objectMapper.findAndRegisterModules();
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -46,25 +57,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String path = request.getServletPath();
         String method = request.getMethod();
 
-        // Only rate-limit POST on auth endpoints
-        if (!"POST".equalsIgnoreCase(method)) {
+        RatePolicy policy = resolvePolicy(method, path);
+        if (policy == null) {
             filterChain.doFilter(request, response);
             return;
         }
 
         String clientIp = resolveClientIp(request);
-        Bucket bucket = null;
-
-        if (path.equals("/auth/login")) {
-            bucket = loginBuckets.computeIfAbsent(clientIp, k -> createLoginBucket());
-        } else if (path.equals("/auth/register")) {
-            bucket = registerBuckets.computeIfAbsent(clientIp, k -> createRegisterBucket());
-        } else if (path.equals("/auth/refresh")) {
-            bucket = refreshBuckets.computeIfAbsent(clientIp, k -> createRefreshBucket());
-        }
-
-        if (bucket != null && !bucket.tryConsume(1)) {
-            log.warn("Rate limit exceeded for IP {} on path {}", clientIp, path);
+        if (!allowRequest(policy, clientIp)) {
+            log.warn("Rate limit exceeded for IP {} on {} {}", clientIp, method, path);
             response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             response.setCharacterEncoding("UTF-8");
@@ -73,7 +74,6 @@ public class RateLimitFilter extends OncePerRequestFilter {
                     "RATE_LIMIT_EXCEEDED",
                     "Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau."
             );
-            objectMapper.findAndRegisterModules();
             objectMapper.writeValue(response.getOutputStream(), errorResponse);
             return;
         }
@@ -84,43 +84,107 @@ public class RateLimitFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getServletPath();
-        return !path.startsWith("/auth/");
+        return !(path.startsWith("/auth/")
+                || path.startsWith("/ai/")
+                || path.equals("/practice/grade")
+                || path.equals("/sessions/start")
+                || path.startsWith("/admissions/")
+                || path.equals("/tickets"));
+    }
+
+    private RatePolicy resolvePolicy(String method, String path) {
+        if ("POST".equalsIgnoreCase(method)) {
+            if ("/auth/login".equals(path)) return new RatePolicy("login", 10, Duration.ofMinutes(1));
+            if ("/auth/register".equals(path)) return new RatePolicy("register", 5, Duration.ofHours(1));
+            if ("/auth/refresh".equals(path)) return new RatePolicy("refresh", 30, Duration.ofMinutes(1));
+            if ("/ai/explain".equals(path)) return new RatePolicy("ai_explain", 15, Duration.ofMinutes(1));
+            if ("/practice/grade".equals(path)) return new RatePolicy("practice_grade", 60, Duration.ofMinutes(1));
+            if ("/sessions/start".equals(path)) return new RatePolicy("session_start", 30, Duration.ofMinutes(1));
+            if ("/tickets".equals(path)) return new RatePolicy("tickets_post", 15, Duration.ofMinutes(1));
+            return null;
+        }
+        if ("GET".equalsIgnoreCase(method) && path.startsWith("/admissions/")) {
+            return new RatePolicy("admissions_get", 60, Duration.ofMinutes(1));
+        }
+        return null;
+    }
+
+    private boolean allowRequest(RatePolicy policy, String clientIp) {
+        if (redisTemplate != null && "redis".equalsIgnoreCase(cacheType)) {
+            try {
+                String redisKey = "vsat:rl:" + policy.key() + ":" + clientIp;
+                Long count = redisTemplate.opsForValue().increment(redisKey);
+                if (count != null && count == 1L) {
+                    redisTemplate.expire(redisKey, policy.window());
+                }
+                return count == null || count <= policy.capacity();
+            } catch (Exception ex) {
+                log.warn("Redis rate limit fallback to in-memory: {}", ex.getMessage());
+            }
+        }
+
+        long nowMs = System.currentTimeMillis();
+        if (buckets.size() >= MAX_BUCKET_ENTRIES) {
+            buckets.entrySet().removeIf(e -> nowMs - e.getValue().lastAccessMs() > BUCKET_IDLE_TTL_MS);
+            if (buckets.size() >= MAX_BUCKET_ENTRIES) {
+                buckets.keySet().stream().findFirst().ifPresent(buckets::remove);
+            }
+        }
+
+        String mapKey = policy.key() + ":" + clientIp;
+        BucketEntry entry = buckets.compute(mapKey, (k, existing) -> {
+            if (existing == null || (nowMs - existing.lastAccessMs() > BUCKET_IDLE_TTL_MS)) {
+                return new BucketEntry(createBucket(policy), nowMs);
+            }
+            existing.setLastAccessMs(nowMs);
+            return existing;
+        });
+        return entry.bucket().tryConsume(1);
     }
 
     /**
-     * Resolve client IP from X-Forwarded-For header (first IP = real client behind Render proxy).
-     * Falls back to remoteAddr if header is absent.
+     * Resolve client IP safely.
+     * By default uses request.getRemoteAddr() (normalized by server.forward-headers-strategy=native).
+     * When trustProxyHeaders=true, reads the rightmost hop from X-Forwarded-For to prevent client spoofing.
      */
-    private String resolveClientIp(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        if (xff != null && !xff.isEmpty()) {
-            // First IP in the chain is the client's real IP
-            String firstIp = xff.split(",")[0].trim();
-            if (!firstIp.isEmpty()) {
-                return firstIp;
+    String resolveClientIp(HttpServletRequest request) {
+        if (trustProxyHeaders) {
+            String xff = request.getHeader("X-Forwarded-For");
+            if (xff != null && !xff.isBlank()) {
+                String[] parts = xff.split(",");
+                for (int i = parts.length - 1; i >= 0; i--) {
+                    String candidate = parts[i].trim();
+                    if (!candidate.isEmpty()) {
+                        return candidate;
+                    }
+                }
             }
         }
         return request.getRemoteAddr();
     }
 
-    // 10 requests per minute
-    private Bucket createLoginBucket() {
+    private Bucket createBucket(RatePolicy policy) {
         return Bucket.builder()
-                .addLimit(Bandwidth.builder().capacity(10).refillIntervally(10, Duration.ofMinutes(1)).build())
+                .addLimit(Bandwidth.builder()
+                        .capacity(policy.capacity())
+                        .refillIntervally(policy.capacity(), policy.window())
+                        .build())
                 .build();
     }
 
-    // 5 requests per hour
-    private Bucket createRegisterBucket() {
-        return Bucket.builder()
-                .addLimit(Bandwidth.builder().capacity(5).refillIntervally(5, Duration.ofHours(1)).build())
-                .build();
-    }
+    private record RatePolicy(String key, long capacity, Duration window) {}
 
-    // 30 requests per minute
-    private Bucket createRefreshBucket() {
-        return Bucket.builder()
-                .addLimit(Bandwidth.builder().capacity(30).refillIntervally(30, Duration.ofMinutes(1)).build())
-                .build();
+    private static final class BucketEntry {
+        private final Bucket bucket;
+        private volatile long lastAccessMs;
+
+        BucketEntry(Bucket bucket, long lastAccessMs) {
+            this.bucket = bucket;
+            this.lastAccessMs = lastAccessMs;
+        }
+
+        Bucket bucket() { return bucket; }
+        long lastAccessMs() { return lastAccessMs; }
+        void setLastAccessMs(long lastAccessMs) { this.lastAccessMs = lastAccessMs; }
     }
 }

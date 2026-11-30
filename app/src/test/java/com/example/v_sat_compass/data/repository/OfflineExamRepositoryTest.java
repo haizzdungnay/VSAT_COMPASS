@@ -16,6 +16,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.List;
 import java.util.concurrent.Executors;
 
@@ -31,11 +32,14 @@ public class OfflineExamRepositoryTest {
     private Context fakeContext;
     private OfflineExamRepository repository;
     private final Gson gson = new Gson();
+    private byte[] testKeyBytes;
 
     @Before
     public void setUp() throws Exception {
         fakeFilesDir = tempFolder.newFolder("files");
         fakeCacheDir = tempFolder.newFolder("cache");
+        testKeyBytes = new byte[32];
+        new SecureRandom().nextBytes(testKeyBytes);
         fakeContext = new ContextWrapper(null) {
             @Override
             public File getFilesDir() {
@@ -52,7 +56,12 @@ public class OfflineExamRepositoryTest {
                 return this;
             }
         };
-        repository = new OfflineExamRepository(Executors.newSingleThreadExecutor(), null, gson);
+        repository = new OfflineExamRepository(
+                Executors.newSingleThreadExecutor(),
+                null,
+                gson,
+                ctx -> testKeyBytes
+        );
     }
 
     private OfflineExamBundle createMockBundle(long examId, String title) {
@@ -160,7 +169,7 @@ public class OfflineExamRepositoryTest {
     }
 
     @Test
-    public void loadBundle_legacyXorMaskedFile_loadsSuccessfully() throws Exception {
+    public void loadBundle_legacyXorMaskedFile_isRejected() throws Exception {
         long examId = 202L;
         OfflineExamBundle bundle = createMockBundle(examId, "Legacy XOR De Thi");
 
@@ -178,23 +187,46 @@ public class OfflineExamRepositoryTest {
             fos.write(xorBytes);
         }
 
-        // Load via repository
         OfflineExamBundle loaded = repository.loadBundle(fakeContext, examId);
-        assertNotNull("Legacy XOR bundle must load successfully", loaded);
-        assertEquals(examId, (long) loaded.getId());
-        assertEquals("Legacy XOR De Thi", loaded.getTitle());
-        assertEquals(60, (int) loaded.getDurationMinutes());
+        assertNull("Legacy XOR bundle must be rejected for security", loaded);
+    }
 
-        // Verify auto-migration to AES-GCM on disk
-        byte[] migratedBytes = new byte[(int) legacyFile.length()];
-        try (FileInputStream fis = new FileInputStream(legacyFile)) {
-            fis.read(migratedBytes);
-        }
-        assertEquals('V', (char) migratedBytes[0]);
-        assertEquals('S', (char) migratedBytes[1]);
-        assertEquals('A', (char) migratedBytes[2]);
-        assertEquals('T', (char) migratedBytes[3]);
-        assertEquals(0x02, migratedBytes[4]);
+    @Test
+    public void saveBundle_stripsAnswerKeysAndExplanations() throws Exception {
+        long examId = 250L;
+        String jsonWithAnswers = "{\n" +
+                "  \"id\": 250,\n" +
+                "  \"title\": \"Sec Test\",\n" +
+                "  \"questions\": [{\n" +
+                "    \"id\": 10,\n" +
+                "    \"questionText\": \"1+1?\",\n" +
+                "    \"questionType\": \"SINGLE_CHOICE\",\n" +
+                "    \"explanation\": \"SECRET_EXP\",\n" +
+                "    \"correctAnswer\": \"2\",\n" +
+                "    \"correctOptionIds\": [101],\n" +
+                "    \"options\": [{\"id\": 101, \"optionLabel\": \"A\", \"optionText\": \"2\", \"isCorrect\": true}]\n" +
+                "  }]\n" +
+                "}";
+        OfflineExamBundle bundle = gson.fromJson(jsonWithAnswers, OfflineExamBundle.class);
+        repository.saveBundle(fakeContext, examId, bundle);
+
+        OfflineExamBundle loaded = repository.loadBundle(fakeContext, examId);
+        assertNotNull(loaded);
+        assertNull(loaded.getQuestions().get(0).getExplanation());
+        assertNull(loaded.getQuestions().get(0).getCorrectOptionIds());
+        assertNull(loaded.getQuestions().get(0).getOptions().get(0).getIsCorrect());
+    }
+
+    @Test
+    public void clearDecryptedAudioCache_removesTempMp3Files() throws Exception {
+        long examId = 710L;
+        repository.saveEncryptedAudio(fakeContext, examId, 71L, "MP3_BYTES".getBytes(StandardCharsets.UTF_8));
+        File decrypted = repository.getDecryptedAudioFile(fakeContext, examId, 71L);
+        assertNotNull(decrypted);
+        assertTrue(decrypted.exists());
+
+        repository.clearDecryptedAudioCache(fakeContext, examId);
+        assertFalse("Decrypted mp3 cache must be wiped", decrypted.exists());
     }
 
     @Test

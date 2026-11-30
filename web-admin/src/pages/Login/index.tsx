@@ -1,45 +1,31 @@
 import React, { useState } from 'react';
-import { loginAdmin, loginWithCredentials } from '../../services/api';
+import { loginWithCredentials, type AuthUser } from '../../services/api';
 
 interface LoginPageProps {
-  onLoginSuccess: (role: 'ADMIN' | 'STUDENT') => void;
+  onLoginSuccess: (user: AuthUser) => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
-  const [email, setEmail] = useState('admin@vsat.com');
-  const [password, setPassword] = useState('Admin@123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const handleAdminLogin = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    setLoading(true);
-    setErrorMsg('');
-    try {
-      await loginAdmin(email, password);
-      // ponytail: default to ADMIN for clean-room E2E harness; switchable via Header/Login
-      localStorage.setItem('vsat_web_role', 'ADMIN');
-      onLoginSuccess('ADMIN');
-    } catch {
-      localStorage.setItem('vsat_web_role', 'ADMIN');
-      onLoginSuccess('ADMIN');
-    } finally {
-      setLoading(false);
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || !password) {
+      setErrorMsg('Vui lòng nhập đầy đủ email và mật khẩu.');
+      return;
     }
-  };
-
-  const handleStudentLogin = async () => {
     setLoading(true);
     setErrorMsg('');
     try {
-      const studentEmail = email.includes('admin') ? 'student.bao@gmail.com' : email;
-      const studentPassword = email.includes('admin') ? 'Student@123' : password;
-      await loginWithCredentials(studentEmail, studentPassword, 'STUDENT');
-      localStorage.setItem('vsat_web_role', 'STUDENT');
-      onLoginSuccess('STUDENT');
-    } catch {
-      localStorage.setItem('vsat_web_role', 'STUDENT');
-      onLoginSuccess('STUDENT');
+      const result = await loginWithCredentials(email, password);
+      if (result.ok && result.user) {
+        onLoginSuccess(result.user);
+      } else {
+        setErrorMsg(result.error || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.');
+      }
     } finally {
       setLoading(false);
     }
@@ -53,7 +39,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             <span className="material-symbols-outlined text-3xl">compass_calibration</span>
           </div>
           <h2 className="text-2xl font-black text-on-surface tracking-tight">V-SAT Compass</h2>
-          <div className="text-sm text-on-surface-variant font-medium">Hệ thống Khảo thí & Dự đoán Tuyển sinh 2026</div>
+          <div className="text-sm text-on-surface-variant font-medium">Hệ thống Khảo thí &amp; Dự đoán Tuyển sinh 2026</div>
         </div>
 
         {errorMsg && (
@@ -62,13 +48,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           </div>
         )}
 
-        <form onSubmit={handleAdminLogin} className="space-y-4">
+        <form onSubmit={handleLogin} className="space-y-4">
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-on-surface">Email / Tên đăng nhập</label>
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@domain.com"
+              autoComplete="email"
               className="w-full px-3.5 py-2.5 rounded-xl border border-outline-variant/50 bg-surface-container-lowest text-on-surface text-sm focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all"
               required
             />
@@ -80,6 +68,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              autoComplete="current-password"
               className="w-full px-3.5 py-2.5 rounded-xl border border-outline-variant/50 bg-surface-container-lowest text-on-surface text-sm focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all"
               required
             />
@@ -95,35 +85,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             ) : (
               <span className="material-symbols-outlined text-lg">login</span>
             )}
-            <span>Đăng nhập Quản trị viên (ADMIN)</span>
+            <span>Đăng nhập</span>
           </button>
         </form>
-
-        <div className="relative my-4">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-outline-variant/30"></div>
-          </div>
-          <div className="relative flex justify-center text-xs">
-            <span className="bg-surface px-3 text-outline font-semibold">hoặc trải nghiệm nhanh</span>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => handleAdminLogin()}
-            className="py-2.5 px-3 rounded-xl border border-primary/40 bg-primary/5 hover:bg-primary/10 text-primary text-xs font-bold transition-all text-center"
-          >
-            Vào vai Quản trị (Admin)
-          </button>
-          <button
-            type="button"
-            onClick={handleStudentLogin}
-            className="py-2.5 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-700 text-xs font-bold transition-all text-center"
-          >
-            Vào vai Thí sinh (CBT)
-          </button>
-        </div>
       </div>
     </div>
   );

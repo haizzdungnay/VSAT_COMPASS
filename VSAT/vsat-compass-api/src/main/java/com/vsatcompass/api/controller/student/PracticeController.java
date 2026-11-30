@@ -6,6 +6,7 @@ import com.vsatcompass.api.dto.response.PracticeGradeResponse;
 import com.vsatcompass.api.dto.response.SessionQuestionContentResponse;
 import com.vsatcompass.api.entity.enums.Difficulty;
 import com.vsatcompass.api.service.PracticeService;
+import com.vsatcompass.api.util.SecurityUtils;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -43,6 +44,7 @@ public class PracticeController {
     public ResponseEntity<ApiResponse<PracticeGradeResponse>> grade(
             @Valid @RequestBody PracticeGradeRequest request
     ) {
-        return ResponseEntity.ok(ApiResponse.success(practiceService.grade(request)));
+        return ResponseEntity.ok(ApiResponse.success(
+                practiceService.grade(SecurityUtils.getCurrentUserId(), request)));
     }
 }

@@ -6,14 +6,15 @@ import com.vsatcompass.api.entity.Question;
 import com.vsatcompass.api.entity.QuestionOption;
 import com.vsatcompass.api.entity.enums.QuestionStatus;
 import com.vsatcompass.api.exception.AppException;
+import com.vsatcompass.api.repository.ExamSessionRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.service.AiExplanationService;
 import com.vsatcompass.api.service.llm.LlmClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -30,6 +31,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AiExplanationServiceImpl implements AiExplanationService {
 
     private static final int MAX_REQUESTS_PER_MINUTE = 10;
+    private static final int MAX_REQUESTS_PER_DAY = 30;
+    private static final int MAX_CACHE_ENTRIES = 1000;
+    private static final int MAX_TRACKED_USERS = 10_000;
+    private static final Duration CACHE_TTL = Duration.ofHours(24);
     private static final List<QuestionStatus> VISIBLE_STATUSES = List.of(
             QuestionStatus.APPROVED,
             QuestionStatus.PUBLISHED
@@ -38,20 +43,29 @@ public class AiExplanationServiceImpl implements AiExplanationService {
     private final QuestionRepository questionRepository;
     private final QuestionOptionRepository questionOptionRepository;
     private final LlmClient llmClient;
-    private final Map<String, String> cache = new ConcurrentHashMap<>();
-    private final Map<Long, Deque<Instant>> requestTimesByUser = new ConcurrentHashMap<>();
+
+    @Autowired(required = false)
+    private ExamSessionRepository examSessionRepository;
+
+    private final Map<String, CachedExplanation> cache = new ConcurrentHashMap<>();
+    private final Map<Long, UserRateState> requestTimesByUser = new ConcurrentHashMap<>();
 
     @Override
-    @Transactional(readOnly = true)
     public AiExplainResponse explain(Long userId, AiExplainRequest request) {
+        if (userId != null && examSessionRepository != null
+                && examSessionRepository.isQuestionLockedForUser(userId, request.getQuestionId())) {
+            throw AppException.forbidden(
+                    "Không thể xem giải thích AI cho câu hỏi thuộc bài thi đang diễn ra hoặc chưa công bố đáp án");
+        }
+
         enforceRateLimit(userId);
 
         String cacheKey = buildCacheKey(request.getQuestionId(), request.getSelectedOptionId());
-        String cached = cache.get(cacheKey);
+        CachedExplanation cached = getCachedIfValid(cacheKey);
         if (cached != null) {
             return AiExplainResponse.builder()
                     .questionId(request.getQuestionId())
-                    .explanation(cached)
+                    .explanation(cached.explanation())
                     .cached(true)
                     .build();
         }
@@ -66,13 +80,36 @@ public class AiExplanationServiceImpl implements AiExplanationService {
 
         String prompt = buildPrompt(question, options, request.getSelectedOptionId());
         String explanation = llmClient.complete(prompt);
-        cache.put(cacheKey, explanation);
+        putCacheEntry(cacheKey, explanation);
 
         return AiExplainResponse.builder()
                 .questionId(question.getId())
                 .explanation(explanation)
                 .cached(false)
                 .build();
+    }
+
+    private CachedExplanation getCachedIfValid(String cacheKey) {
+        CachedExplanation entry = cache.get(cacheKey);
+        if (entry == null) {
+            return null;
+        }
+        if (entry.expiresAt().isBefore(Instant.now())) {
+            cache.remove(cacheKey, entry);
+            return null;
+        }
+        return entry;
+    }
+
+    private void putCacheEntry(String cacheKey, String explanation) {
+        Instant now = Instant.now();
+        if (cache.size() >= MAX_CACHE_ENTRIES) {
+            cache.entrySet().removeIf(e -> e.getValue().expiresAt().isBefore(now));
+            if (cache.size() >= MAX_CACHE_ENTRIES) {
+                cache.keySet().stream().findFirst().ifPresent(cache::remove);
+            }
+        }
+        cache.put(cacheKey, new CachedExplanation(explanation, now.plus(CACHE_TTL)));
     }
 
     private static String buildCacheKey(Long questionId, Long selectedOptionId) {
@@ -82,15 +119,26 @@ public class AiExplanationServiceImpl implements AiExplanationService {
     private void enforceRateLimit(Long userId) {
         if (userId == null) return;
         Instant now = Instant.now();
-        Deque<Instant> times = requestTimesByUser.computeIfAbsent(userId, ignored -> new ArrayDeque<>());
-        synchronized (times) {
-            while (!times.isEmpty() && Duration.between(times.peekFirst(), now).toSeconds() >= 60) {
-                times.removeFirst();
+        if (requestTimesByUser.size() >= MAX_TRACKED_USERS) {
+            requestTimesByUser.entrySet().removeIf(e -> e.getValue().lastSeen().plus(Duration.ofDays(1)).isBefore(now));
+        }
+        UserRateState state = requestTimesByUser.computeIfAbsent(userId, ignored -> new UserRateState());
+        synchronized (state) {
+            while (!state.minuteWindow().isEmpty()
+                    && Duration.between(state.minuteWindow().peekFirst(), now).toSeconds() >= 60) {
+                state.minuteWindow().removeFirst();
             }
-            if (times.size() >= MAX_REQUESTS_PER_MINUTE) {
+            while (!state.dayWindow().isEmpty()
+                    && Duration.between(state.dayWindow().peekFirst(), now).toHours() >= 24) {
+                state.dayWindow().removeFirst();
+            }
+            if (state.minuteWindow().size() >= MAX_REQUESTS_PER_MINUTE
+                    || state.dayWindow().size() >= MAX_REQUESTS_PER_DAY) {
                 throw AppException.rateLimitExceeded();
             }
-            times.addLast(now);
+            state.minuteWindow().addLast(now);
+            state.dayWindow().addLast(now);
+            state.setLastSeen(now);
         }
     }
 
@@ -117,5 +165,18 @@ public class AiExplanationServiceImpl implements AiExplanationService {
             prompt.append("\nGiai thich goc:\n").append(question.getExplanation()).append("\n");
         }
         return prompt.toString();
+    }
+
+    private record CachedExplanation(String explanation, Instant expiresAt) {}
+
+    private static final class UserRateState {
+        private final Deque<Instant> minuteWindow = new ArrayDeque<>();
+        private final Deque<Instant> dayWindow = new ArrayDeque<>();
+        private Instant lastSeen = Instant.now();
+
+        Deque<Instant> minuteWindow() { return minuteWindow; }
+        Deque<Instant> dayWindow() { return dayWindow; }
+        Instant lastSeen() { return lastSeen; }
+        void setLastSeen(Instant lastSeen) { this.lastSeen = lastSeen; }
     }
 }
