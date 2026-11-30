@@ -6,6 +6,7 @@ target/
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
 *.war
+*.class
 
 # IDE
 .idea/

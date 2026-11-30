@@ -1,4 +1,4 @@
-import { spawnSync, execSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import crypto from 'node:crypto';
@@ -113,7 +113,27 @@ export function startAmActivity(component, extras = {}, deviceId = null) {
   }
 
   const res = execAdb(amArgs, { timeout: 15000 });
-  const success = res.status === 0 && !res.stdout.includes('Error:') && !res.stdout.includes('Exception');
+  const combinedOutput = `${res.stdout || ''}\n${res.stderr || ''}`;
+  const manifestInfo = verifyManifestActivity(component);
+  const isExpectedNonExportedDenial =
+    manifestInfo.isExplicitlyNonExported &&
+    /SecurityException/i.test(combinedOutput) &&
+    /Permission Denial/i.test(combinedOutput) &&
+    /not exported/i.test(combinedOutput);
+
+  if (isExpectedNonExportedDenial) {
+    return {
+      success: true,
+      skippedNonRootNonExported: true,
+      output: res.stdout,
+      error: null
+    };
+  }
+
+  const success =
+    res.status === 0 &&
+    !combinedOutput.includes('Error:') &&
+    !combinedOutput.includes('Exception');
   return {
     success,
     output: res.stdout,
