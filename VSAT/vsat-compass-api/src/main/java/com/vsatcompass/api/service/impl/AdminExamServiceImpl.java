@@ -13,7 +13,10 @@ import com.vsatcompass.api.entity.Exam;
 import com.vsatcompass.api.entity.ExamBlueprint;
 import com.vsatcompass.api.entity.ExamQuestion;
 import com.vsatcompass.api.entity.ExamSection;
+import com.vsatcompass.api.entity.ExamVariant;
+import com.vsatcompass.api.entity.ExamVariantQuestion;
 import com.vsatcompass.api.entity.Question;
+import com.vsatcompass.api.entity.QuestionMatchingChoice;
 import com.vsatcompass.api.entity.QuestionOption;
 import com.vsatcompass.api.entity.ScoringProfile;
 import com.vsatcompass.api.entity.Subject;
@@ -27,6 +30,10 @@ import com.vsatcompass.api.repository.ExamBlueprintRepository;
 import com.vsatcompass.api.repository.ExamQuestionRepository;
 import com.vsatcompass.api.repository.ExamRepository;
 import com.vsatcompass.api.repository.ExamSectionRepository;
+import com.vsatcompass.api.repository.ExamSessionRepository;
+import com.vsatcompass.api.repository.ExamVariantQuestionRepository;
+import com.vsatcompass.api.repository.ExamVariantRepository;
+import com.vsatcompass.api.repository.QuestionMatchingChoiceRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.repository.ScoringProfileRepository;
@@ -45,9 +52,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -55,7 +67,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -80,6 +94,18 @@ public class AdminExamServiceImpl implements AdminExamService {
 
     @Autowired(required = false)
     private ScoringProfileRepository scoringProfileRepository;
+
+    @Autowired(required = false)
+    private ExamVariantRepository examVariantRepository;
+
+    @Autowired(required = false)
+    private ExamVariantQuestionRepository examVariantQuestionRepository;
+
+    @Autowired(required = false)
+    private QuestionMatchingChoiceRepository questionMatchingChoiceRepository;
+
+    @Autowired(required = false)
+    private ExamSessionRepository examSessionRepository;
 
     // ---------- LIST ----------
     @Override
@@ -451,17 +477,27 @@ public class AdminExamServiceImpl implements AdminExamService {
     @Override
     public List<ExamVariantResponse> getExamVariants(Long examId) {
         Exam exam = loadExam(examId);
-        List<ExamVariantResponse> list = new ArrayList<>();
-        String[] codes = {"101", "102", "103", "104"};
-        for (String c : codes) {
+        if (examVariantRepository == null) {
+            return List.of();
+        }
+        List<ExamVariant> variants = examVariantRepository.findByExamIdOrderByVariantCodeAsc(examId);
+        if (variants == null || variants.isEmpty()) {
+            return List.of();
+        }
+        int fallbackCount = exam.getQuestionCount() != null ? exam.getQuestionCount() : 0;
+        List<ExamVariantResponse> list = new ArrayList<>(variants.size());
+        for (ExamVariant v : variants) {
+            int qCount = examVariantQuestionRepository != null
+                    ? (int) examVariantQuestionRepository.countByVariantId(v.getId())
+                    : fallbackCount;
             list.add(ExamVariantResponse.builder()
-                    .id((long) (c.hashCode() & 0x7fffffff))
-                    .examId(examId)
-                    .variantCode(c)
-                    .randomSeed("seed_" + exam.getExamCode() + "_" + c)
-                    .contentHash(Integer.toHexString((exam.getExamCode() + c).hashCode()) + "ab89")
-                    .questionCount(exam.getQuestionCount() != null ? exam.getQuestionCount() : 25)
-                    .createdAt(exam.getCreatedAt() != null ? exam.getCreatedAt() : OffsetDateTime.now(ZoneOffset.UTC))
+                    .id(v.getId())
+                    .examId(v.getExamId())
+                    .variantCode(v.getVariantCode())
+                    .randomSeed(v.getRandomSeed())
+                    .contentHash(v.getContentHash())
+                    .questionCount(qCount)
+                    .createdAt(v.getCreatedAt())
                     .build());
         }
         return list;
@@ -472,26 +508,223 @@ public class AdminExamServiceImpl implements AdminExamService {
     @CacheEvict(value = {"publicExams", "publicExamDetail", "publicExamBundle"}, allEntries = true)
     public List<ExamVariantResponse> generateVariants(Long examId, GenerateVariantsRequest req) {
         Exam exam = loadExam(examId);
-        int count = req.getVariantCount() != null ? req.getVariantCount() : 4;
-        String seedBase = req.getRandomSeed() != null && !req.getRandomSeed().isBlank()
-                ? req.getRandomSeed()
-                : "seed_" + exam.getExamCode() + "_v" + System.currentTimeMillis();
-
-        List<ExamVariantResponse> result = new ArrayList<>();
-        for (int i = 1; i <= count; i++) {
-            String code = String.valueOf(100 + i);
-            result.add(ExamVariantResponse.builder()
-                    .id((long) (examId * 1000 + i))
-                    .examId(examId)
-                    .variantCode(code)
-                    .randomSeed(seedBase + "_" + code)
-                    .contentHash(Integer.toHexString((seedBase + code).hashCode()) + "cd56")
-                    .questionCount(exam.getQuestionCount() != null ? exam.getQuestionCount() : 25)
-                    .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
-                    .build());
+        int count = req != null && req.getVariantCount() != null ? req.getVariantCount() : 4;
+        if (count < 1 || count > 20) {
+            throw AppException.badRequest("Số lượng mã đề hoán vị phải từ 1 đến 20");
         }
-        log.info("Admin generated {} variants for examId={}", count, examId);
+        if (exam.getStatus() == ExamStatus.PUBLISHED
+                && examSessionRepository != null
+                && examSessionRepository.existsByExamId(examId)) {
+            throw AppException.conflict("Không thể sinh lại mã đề khi đề thi đang phát hành và đã có thí sinh làm bài");
+        }
+
+        boolean shuffleQuestions = req == null || !Boolean.FALSE.equals(req.getShuffleQuestions());
+        boolean shuffleMcq = req == null || !Boolean.FALSE.equals(req.getShuffleMcq());
+        boolean shuffleMatching = req == null || !Boolean.FALSE.equals(req.getShuffleMatching());
+        String seedBase = req != null && req.getRandomSeed() != null && !req.getRandomSeed().isBlank()
+                ? req.getRandomSeed().trim()
+                : "seed_" + exam.getExamCode();
+
+        List<ExamQuestion> examQuestions = examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(examId);
+        if (examQuestions == null) {
+            examQuestions = List.of();
+        }
+
+        Map<Long, Question> questionMap = new LinkedHashMap<>();
+        Map<Long, List<Long>> optionIdsByQuestion = new LinkedHashMap<>();
+        Map<Long, List<String>> matchingKeysByQuestion = new LinkedHashMap<>();
+        if (!examQuestions.isEmpty()) {
+            List<Long> qIds = examQuestions.stream().map(ExamQuestion::getQuestionId).distinct().toList();
+            for (Question q : questionRepository.findAllById(qIds)) {
+                questionMap.put(q.getId(), q);
+            }
+            for (Long qId : qIds) {
+                Question q = questionMap.get(qId);
+                if (q != null && q.getQuestionType() == QuestionType.SINGLE_CHOICE) {
+                    List<Long> optIds = questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(qId)
+                            .stream()
+                            .map(QuestionOption::getId)
+                            .toList();
+                    optionIdsByQuestion.put(qId, optIds);
+                } else if (q != null && q.getQuestionType() == QuestionType.MATCHING
+                        && questionMatchingChoiceRepository != null) {
+                    List<String> choiceKeys = questionMatchingChoiceRepository.findByQuestionIdOrderByDisplayOrderAsc(qId)
+                            .stream()
+                            .map(QuestionMatchingChoice::getChoiceKey)
+                            .toList();
+                    matchingKeysByQuestion.put(qId, choiceKeys);
+                }
+            }
+        }
+
+        if (examVariantRepository != null) {
+            examVariantRepository.deleteByExamId(examId);
+            examVariantRepository.flush();
+        }
+
+        List<List<List<ExamQuestion>>> sectionBlocks = partitionExamQuestionsBySectionAndGroup(examQuestions, questionMap);
+
+        List<ExamVariantResponse> result = new ArrayList<>(count);
+        for (int i = 1; i <= count; i++) {
+            String variantCode = String.valueOf(100 + i);
+            String fullSeed = seedBase + "_" + variantCode;
+            if (fullSeed.length() > 100) {
+                fullSeed = fullSeed.substring(0, 100);
+            }
+            Random rng = new Random(seedToLong(fullSeed));
+
+            List<ExamQuestion> orderedForVariant = new ArrayList<>(examQuestions.size());
+            for (List<List<ExamQuestion>> blocksInSection : sectionBlocks) {
+                List<List<ExamQuestion>> workingBlocks = new ArrayList<>(blocksInSection);
+                if (shuffleQuestions && workingBlocks.size() > 1) {
+                    Collections.shuffle(workingBlocks, rng);
+                }
+                for (List<ExamQuestion> block : workingBlocks) {
+                    orderedForVariant.addAll(block);
+                }
+            }
+
+            List<ExamVariantQuestion> variantQuestions = new ArrayList<>(orderedForVariant.size());
+            StringBuilder canonical = new StringBuilder();
+            if (orderedForVariant.isEmpty()) {
+                canonical.append(fullSeed).append(":empty");
+            } else {
+                int qOrder = 1;
+                for (ExamQuestion eq : orderedForVariant) {
+                    Question q = questionMap.get(eq.getQuestionId());
+                    QuestionType qType = q != null ? q.getQuestionType() : null;
+
+                    List<Long> optOrder = null;
+                    if (shuffleMcq && qType == QuestionType.SINGLE_CHOICE) {
+                        List<Long> baseOpts = optionIdsByQuestion.getOrDefault(eq.getQuestionId(), List.of());
+                        if (baseOpts.size() > 1) {
+                            optOrder = new ArrayList<>(baseOpts);
+                            Collections.shuffle(optOrder, rng);
+                        }
+                    }
+
+                    List<String> subOrder = null;
+                    if (shuffleMatching && qType == QuestionType.MATCHING) {
+                        List<String> baseKeys = matchingKeysByQuestion.getOrDefault(eq.getQuestionId(), List.of());
+                        if (baseKeys.size() > 1) {
+                            subOrder = new ArrayList<>(baseKeys);
+                            Collections.shuffle(subOrder, rng);
+                        }
+                    }
+
+                    canonical.append(eq.getId()).append(':')
+                            .append(optOrder != null ? optOrder : "").append(':')
+                            .append(subOrder != null ? subOrder : "").append(';');
+
+                    variantQuestions.add(ExamVariantQuestion.builder()
+                            .examQuestionId(eq.getId())
+                            .questionOrder(qOrder++)
+                            .optionOrder(optOrder)
+                            .subitemOrder(subOrder)
+                            .build());
+                }
+            }
+
+            String contentHash = sha256HexPrefix(canonical.toString(), 16);
+            if (examVariantRepository != null) {
+                ExamVariant savedVariant = examVariantRepository.save(ExamVariant.builder()
+                        .examId(examId)
+                        .variantCode(variantCode)
+                        .randomSeed(fullSeed)
+                        .contentHash(contentHash)
+                        .build());
+                if (examVariantQuestionRepository != null && !variantQuestions.isEmpty()) {
+                    for (ExamVariantQuestion vq : variantQuestions) {
+                        vq.setVariantId(savedVariant.getId());
+                    }
+                    examVariantQuestionRepository.saveAll(variantQuestions);
+                }
+                result.add(ExamVariantResponse.builder()
+                        .id(savedVariant.getId())
+                        .examId(examId)
+                        .variantCode(savedVariant.getVariantCode())
+                        .randomSeed(savedVariant.getRandomSeed())
+                        .contentHash(savedVariant.getContentHash())
+                        .questionCount(variantQuestions.size())
+                        .createdAt(savedVariant.getCreatedAt())
+                        .build());
+            } else {
+                result.add(ExamVariantResponse.builder()
+                        .id((long) (examId * 1000 + i))
+                        .examId(examId)
+                        .variantCode(variantCode)
+                        .randomSeed(fullSeed)
+                        .contentHash(contentHash)
+                        .questionCount(variantQuestions.size())
+                        .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                        .build());
+            }
+        }
+        log.info("Admin generated {} variants for examId={} (questions={})", count, examId, examQuestions.size());
         return result;
+    }
+
+    private List<List<List<ExamQuestion>>> partitionExamQuestionsBySectionAndGroup(
+            List<ExamQuestion> examQuestions,
+            Map<Long, Question> questionMap
+    ) {
+        if (examQuestions.isEmpty()) {
+            return List.of();
+        }
+        TreeMap<Integer, List<ExamQuestion>> byPart = new TreeMap<>();
+        for (ExamQuestion eq : examQuestions) {
+            Question q = questionMap.get(eq.getQuestionId());
+            int idx = q != null ? VsatFormatRules.partIndex(q.getQuestionType()) : -1;
+            int bucket = idx >= 0 ? idx : 99;
+            byPart.computeIfAbsent(bucket, k -> new ArrayList<>()).add(eq);
+        }
+
+        List<List<List<ExamQuestion>>> sections = new ArrayList<>();
+        for (List<ExamQuestion> sectionList : byPart.values()) {
+            List<List<ExamQuestion>> blocks = new ArrayList<>();
+            Map<Long, List<ExamQuestion>> groupBuckets = new LinkedHashMap<>();
+            for (ExamQuestion eq : sectionList) {
+                Question q = questionMap.get(eq.getQuestionId());
+                Long groupId = q != null ? q.getQuestionGroupId() : null;
+                if (groupId == null) {
+                    blocks.add(List.of(eq));
+                } else {
+                    List<ExamQuestion> bucket = groupBuckets.get(groupId);
+                    if (bucket == null) {
+                        bucket = new ArrayList<>();
+                        groupBuckets.put(groupId, bucket);
+                        blocks.add(bucket);
+                    }
+                    bucket.add(eq);
+                }
+            }
+            sections.add(blocks);
+        }
+        return sections;
+    }
+
+    private static long seedToLong(String seed) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(seed.getBytes(StandardCharsets.UTF_8));
+            return ByteBuffer.wrap(digest, 0, Long.BYTES).getLong();
+        } catch (NoSuchAlgorithmException e) {
+            return seed.hashCode();
+        }
+    }
+
+    private static String sha256HexPrefix(String input, int hexLength) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(hexLength);
+            for (int i = 0; i < digest.length && sb.length() < hexLength; i++) {
+                sb.append(String.format("%02x", digest[i]));
+            }
+            return sb.substring(0, Math.min(hexLength, sb.length()));
+        } catch (NoSuchAlgorithmException e) {
+            return Integer.toHexString(input.hashCode());
+        }
     }
 
     @Override

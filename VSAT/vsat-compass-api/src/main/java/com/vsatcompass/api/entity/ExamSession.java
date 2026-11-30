@@ -95,6 +95,9 @@ public class ExamSession {
     @Column(name = "exam_window_id")
     private Long examWindowId;
 
+    @Column(name = "variant_id")
+    private Long variantId;
+
     @Column(name = "violation_count", nullable = false)
     @Builder.Default
     private Integer violationCount = 0;

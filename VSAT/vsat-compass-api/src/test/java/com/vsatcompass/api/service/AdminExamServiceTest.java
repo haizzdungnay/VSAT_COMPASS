@@ -1436,15 +1436,185 @@ class AdminExamServiceTest {
                 .build();
     }
     @Test
-    @DisplayName("getExamVariants returns 4 default variants for draft exam")
+    @DisplayName("getExamVariants returns persisted variants from ExamVariantRepository")
     void getExamVariants_returnsVariants() {
+        com.vsatcompass.api.repository.ExamVariantRepository variantRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantRepository.class);
+        com.vsatcompass.api.repository.ExamVariantQuestionRepository vqRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantQuestionRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminExamService, "examVariantRepository", variantRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminExamService, "examVariantQuestionRepository", vqRepo);
+
         Exam exam = baseExam(1L, ExamStatus.DRAFT);
         when(examRepository.findById(1L)).thenReturn(Optional.of(exam));
+        when(variantRepo.findByExamIdOrderByVariantCodeAsc(1L)).thenReturn(List.of(
+                com.vsatcompass.api.entity.ExamVariant.builder()
+                        .id(11L).examId(1L).variantCode("101").randomSeed("seed_101").contentHash("abcd1234").build(),
+                com.vsatcompass.api.entity.ExamVariant.builder()
+                        .id(12L).examId(1L).variantCode("102").randomSeed("seed_102").contentHash("efgh5678").build()
+        ));
+        when(vqRepo.countByVariantId(11L)).thenReturn(25L);
+        when(vqRepo.countByVariantId(12L)).thenReturn(25L);
 
         var variants = adminExamService.getExamVariants(1L);
 
-        assertThat(variants).hasSize(4);
+        assertThat(variants).hasSize(2);
         assertThat(variants.get(0).getVariantCode()).isEqualTo("101");
+        assertThat(variants.get(0).getQuestionCount()).isEqualTo(25);
+    }
+
+    @Test
+    @DisplayName("generateVariants persists ExamVariant & ExamVariantQuestion, preserves V-SAT sections & QuestionGroups, shuffles MCQ/Matching only")
+    void generateVariants_persistsAndPreservesVsatStructure() {
+        com.vsatcompass.api.repository.ExamVariantRepository variantRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantRepository.class);
+        com.vsatcompass.api.repository.ExamVariantQuestionRepository vqRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantQuestionRepository.class);
+        com.vsatcompass.api.repository.QuestionMatchingChoiceRepository mcRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.QuestionMatchingChoiceRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminExamService, "examVariantRepository", variantRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminExamService, "examVariantQuestionRepository", vqRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminExamService, "questionMatchingChoiceRepository", mcRepo);
+
+        Exam exam = baseExam(55L, ExamStatus.DRAFT);
+        exam.setQuestionCount(25);
+
+        List<ExamQuestion> mappings = new java.util.ArrayList<>();
+        List<Question> questions = new java.util.ArrayList<>();
+        List<Long> qIds = new java.util.ArrayList<>();
+        long qIdSeq = 2000L;
+        long optIdSeq = 5000L;
+        int order = 1;
+
+        for (int i = 0; i < 9; i++) {
+            long qId = qIdSeq++;
+            qIds.add(qId);
+            mappings.add(ExamQuestion.builder().id(100L + order).examId(55L).questionId(qId).questionOrder(order++).build());
+            questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID)
+                    .questionType(com.vsatcompass.api.entity.enums.QuestionType.TRUE_FALSE).build());
+        }
+        // Group 2 MCQ questions under questionGroupId=999L
+        for (int i = 0; i < 6; i++) {
+            long qId = qIdSeq++;
+            qIds.add(qId);
+            mappings.add(ExamQuestion.builder().id(100L + order).examId(55L).questionId(qId).questionOrder(order++).build());
+            questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID)
+                    .questionGroupId(i < 2 ? 999L : null)
+                    .questionType(com.vsatcompass.api.entity.enums.QuestionType.SINGLE_CHOICE).build());
+            when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(qId)).thenReturn(List.of(
+                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).optionLabel("A").build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).optionLabel("B").build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).optionLabel("C").build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).optionLabel("D").build()
+            ));
+        }
+        for (int i = 0; i < 5; i++) {
+            long qId = qIdSeq++;
+            qIds.add(qId);
+            mappings.add(ExamQuestion.builder().id(100L + order).examId(55L).questionId(qId).questionOrder(order++).build());
+            questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID)
+                    .questionType(com.vsatcompass.api.entity.enums.QuestionType.MATCHING).build());
+            when(mcRepo.findByQuestionIdOrderByDisplayOrderAsc(qId)).thenReturn(List.of(
+                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().choiceKey("A").choiceText("A").build(),
+                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().choiceKey("B").choiceText("B").build(),
+                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().choiceKey("C").choiceText("C").build(),
+                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().choiceKey("D").choiceText("D").build()
+            ));
+        }
+        for (int i = 0; i < 5; i++) {
+            long qId = qIdSeq++;
+            qIds.add(qId);
+            mappings.add(ExamQuestion.builder().id(100L + order).examId(55L).questionId(qId).questionOrder(order++).build());
+            questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID)
+                    .questionType(com.vsatcompass.api.entity.enums.QuestionType.SHORT_ANSWER).build());
+        }
+
+        when(examRepository.findById(55L)).thenReturn(Optional.of(exam));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(55L)).thenReturn(mappings);
+        when(questionRepository.findAllById(qIds)).thenReturn(questions);
+
+        java.util.concurrent.atomic.AtomicLong varSeq = new java.util.concurrent.atomic.AtomicLong(10L);
+        when(variantRepo.save(any(com.vsatcompass.api.entity.ExamVariant.class))).thenAnswer(inv -> {
+            com.vsatcompass.api.entity.ExamVariant v = inv.getArgument(0);
+            v.setId(varSeq.incrementAndGet());
+            return v;
+        });
+
+        var req = com.vsatcompass.api.dto.request.GenerateVariantsRequest.builder()
+                .variantCount(2)
+                .shuffleQuestions(true)
+                .shuffleMcq(true)
+                .shuffleMatching(true)
+                .randomSeed("det_seed")
+                .build();
+        var variants = adminExamService.generateVariants(55L, req);
+
+        assertThat(variants).hasSize(2);
+        assertThat(variants.get(0).getVariantCode()).isEqualTo("101");
+        assertThat(variants.get(0).getQuestionCount()).isEqualTo(25);
+        assertThat(variants.get(0).getContentHash()).hasSize(16);
+        assertThat(variants.get(0).getContentHash()).isNotEqualTo(variants.get(1).getContentHash());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<com.vsatcompass.api.entity.ExamVariantQuestion>> vqCaptor = ArgumentCaptor.forClass(List.class);
+        verify(vqRepo, org.mockito.Mockito.times(2)).saveAll(vqCaptor.capture());
+
+        List<com.vsatcompass.api.entity.ExamVariantQuestion> firstVariantRows = vqCaptor.getAllValues().get(0);
+        assertThat(firstVariantRows).hasSize(25);
+        java.util.Map<Long, com.vsatcompass.api.entity.enums.QuestionType> eqIdToType = new java.util.HashMap<>();
+        for (int i = 0; i < mappings.size(); i++) {
+            eqIdToType.put(mappings.get(i).getId(), questions.get(i).getQuestionType());
+        }
+        // Check 4 V-SAT sections remain strictly 9 TF -> 6 MCQ -> 5 MATCHING -> 5 SHORT_ANSWER
+        for (int idx = 0; idx < 9; idx++) {
+            assertThat(eqIdToType.get(firstVariantRows.get(idx).getExamQuestionId()))
+                    .isEqualTo(com.vsatcompass.api.entity.enums.QuestionType.TRUE_FALSE);
+            assertThat(firstVariantRows.get(idx).getOptionOrder()).isNull();
+        }
+        for (int idx = 9; idx < 15; idx++) {
+            assertThat(eqIdToType.get(firstVariantRows.get(idx).getExamQuestionId()))
+                    .isEqualTo(com.vsatcompass.api.entity.enums.QuestionType.SINGLE_CHOICE);
+            assertThat(firstVariantRows.get(idx).getOptionOrder()).hasSize(4);
+        }
+        // Grouped MCQ questions (eqIds 110 and 111) must stay adjacent in order
+        int pos110 = -1;
+        int pos111 = -1;
+        for (int idx = 9; idx < 15; idx++) {
+            if (firstVariantRows.get(idx).getExamQuestionId().equals(110L)) pos110 = idx;
+            if (firstVariantRows.get(idx).getExamQuestionId().equals(111L)) pos111 = idx;
+        }
+        assertThat(pos111).isEqualTo(pos110 + 1);
+
+        for (int idx = 15; idx < 20; idx++) {
+            assertThat(eqIdToType.get(firstVariantRows.get(idx).getExamQuestionId()))
+                    .isEqualTo(com.vsatcompass.api.entity.enums.QuestionType.MATCHING);
+            assertThat(firstVariantRows.get(idx).getSubitemOrder()).hasSize(4);
+        }
+        for (int idx = 20; idx < 25; idx++) {
+            assertThat(eqIdToType.get(firstVariantRows.get(idx).getExamQuestionId()))
+                    .isEqualTo(com.vsatcompass.api.entity.enums.QuestionType.SHORT_ANSWER);
+        }
+
+        // Deterministic check: calling again with same seed yields identical contentHash
+        var variantsAgain = adminExamService.generateVariants(55L, req);
+        assertThat(variantsAgain.get(0).getContentHash()).isEqualTo(variants.get(0).getContentHash());
+    }
+
+    @Test
+    @DisplayName("generateVariants rejects PUBLISHED exam that already has sessions with 409 Conflict")
+    void generateVariants_publishedWithSessions_throwsConflict() {
+        com.vsatcompass.api.repository.ExamSessionRepository sessionRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamSessionRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminExamService, "examSessionRepository", sessionRepo);
+
+        Exam exam = baseExam(88L, ExamStatus.PUBLISHED);
+        when(examRepository.findById(88L)).thenReturn(Optional.of(exam));
+        when(sessionRepo.existsByExamId(88L)).thenReturn(true);
+
+        var req = com.vsatcompass.api.dto.request.GenerateVariantsRequest.builder().variantCount(4).build();
+        assertThatThrownBy(() -> adminExamService.generateVariants(88L, req))
+                .isInstanceOfSatisfying(AppException.class, ex ->
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT));
     }
 
     @Test

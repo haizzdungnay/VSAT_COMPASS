@@ -5,6 +5,7 @@ import com.vsatcompass.api.entity.enums.SessionStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -15,7 +16,7 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface ExamSessionRepository extends JpaRepository<ExamSession, Long> {
+public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>, JpaSpecificationExecutor<ExamSession> {
 
     Optional<ExamSession> findByIdAndUserId(Long id, Long userId);
 
@@ -28,6 +29,10 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long> 
     boolean existsByExamWindowId(Long examWindowId);
 
     long countByUserIdAndExamWindowId(Long userId, Long examWindowId);
+
+    boolean existsByExamId(Long examId);
+
+    long countByExamId(Long examId);
 
     @Query("SELECT s.examWindowId AS windowId, s.status AS status, COUNT(s) AS count FROM ExamSession s WHERE s.examWindowId IN :windowIds GROUP BY s.examWindowId, s.status")
     List<WindowSessionCount> countSessionsByWindowIds(@Param("windowIds") List<Long> windowIds);

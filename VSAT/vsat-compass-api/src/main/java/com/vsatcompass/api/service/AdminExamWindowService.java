@@ -17,5 +17,7 @@ public interface AdminExamWindowService {
 
     AdminExamWindowResponse updateStatus(Long id, String targetStatus);
 
+    AdminExamWindowResponse updateResultsReleased(Long id, boolean released);
+
     void deleteWindow(Long id);
 }

@@ -228,6 +228,23 @@ public class AdminExamWindowServiceImpl implements AdminExamWindowService {
 
     @Override
     @Transactional
+    public AdminExamWindowResponse updateResultsReleased(Long id, boolean released) {
+        ExamWindow window = examWindowRepository.findById(id)
+                .orElseThrow(() -> AppException.notFound("ExamWindow", id));
+        window.setResultsReleased(released);
+        ExamWindow updated = examWindowRepository.save(window);
+        log.info("Updated resultsReleased={} for exam window id={}", released, id);
+
+        Exam exam = examRepository.findById(updated.getExamId()).orElse(null);
+        Subject subject = (exam != null) ? subjectRepository.findById(exam.getSubjectId()).orElse(null) : null;
+        Map<Long, Subject> subjectMap = (subject != null) ? Map.of(subject.getId(), subject) : Map.of();
+        long active = examSessionRepository.countByExamWindowIdAndStatus(window.getId(), SessionStatus.IN_PROGRESS);
+        long submitted = examSessionRepository.countByExamWindowIdAndStatus(window.getId(), SessionStatus.SUBMITTED);
+        return toResponseWithCounts(updated, exam, subjectMap, active, submitted);
+    }
+
+    @Override
+    @Transactional
     public void deleteWindow(Long id) {
         ExamWindow window = examWindowRepository.findById(id)
                 .orElseThrow(() -> AppException.notFound("ExamWindow", id));
@@ -300,6 +317,7 @@ public class AdminExamWindowServiceImpl implements AdminExamWindowService {
                 .resultPolicy(w.getResultPolicy())
                 .hardStopAtEnd(w.getHardStopAtEnd())
                 .allowOffline(w.getAllowOffline())
+                .resultsReleased(Boolean.TRUE.equals(w.getResultsReleased()))
                 .status(computedStatus)
                 .activeCandidates(activeCandidates)
                 .totalSubmissions(totalSubmissions)

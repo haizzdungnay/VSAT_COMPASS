@@ -70,6 +70,17 @@ public class AdminExamWindowController {
         return ResponseEntity.ok(ApiResponse.success(result, "C\u1eadp nh\u1eadt tr\u1ea1ng th\u00e1i ca thi th\u00e0nh c\u00f4ng"));
     }
 
+    @PatchMapping("/{id}/release-results")
+    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'SUPER_ADMIN')")
+    @Operation(summary = "Toggle manual result release for an exam window")
+    public ResponseEntity<ApiResponse<AdminExamWindowResponse>> releaseResults(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "true") boolean released) {
+        AdminExamWindowResponse result = adminExamWindowService.updateResultsReleased(id, released);
+        return ResponseEntity.ok(ApiResponse.success(result,
+                released ? "Đã công bố kết quả ca thi" : "Đã tạm ẩn kết quả ca thi"));
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'SUPER_ADMIN')")
     @Operation(summary = "Delete exam window (only if no sessions exist)")

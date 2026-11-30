@@ -28,6 +28,12 @@ public class SessionResponse {
         private OffsetDateTime startedAt;
         private OffsetDateTime submittedAt;
         private List<Long> orderedQuestionIds;
+        private Boolean scoreReleased;
+        private Boolean answersReleased;
+        private String resultPolicy;
+        private OffsetDateTime resultAvailableAt;
+        private Long variantId;
+        private String variantCode;
     }
 
     @Data

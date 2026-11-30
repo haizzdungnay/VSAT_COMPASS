@@ -38,6 +38,15 @@ public class SessionController {
                 .body(ApiResponse.success(result, "Phiên thi đã được tạo"));
     }
 
+    @GetMapping("/{sessionId}")
+    @Operation(summary = "ES-10: Lấy thông tin & kết quả phiên thi theo chính sách công bố")
+    public ResponseEntity<ApiResponse<SessionResponse.SessionInfo>> getSessionResult(
+            @PathVariable Long sessionId) {
+        Long userId = SecurityUtils.getCurrentUserId();
+        SessionResponse.SessionInfo result = sessionService.getSessionResult(sessionId, userId);
+        return ResponseEntity.ok(ApiResponse.success(result));
+    }
+
     @PostMapping("/{sessionId}/client-submit")
     @Operation(summary = "ES-02: Nộp kết quả thi từ client (client-side scoring)")
     public ResponseEntity<ApiResponse<SessionResponse.SessionInfo>> clientSubmit(

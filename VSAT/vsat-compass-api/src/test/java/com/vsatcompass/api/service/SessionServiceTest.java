@@ -21,6 +21,7 @@ import com.vsatcompass.api.entity.enums.SessionStatus;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamQuestionRepository;
 import com.vsatcompass.api.repository.ExamSessionRepository;
+import com.vsatcompass.api.repository.ExamWindowRepository;
 import com.vsatcompass.api.repository.QuestionMatchingChoiceRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
@@ -69,6 +70,7 @@ class SessionServiceTest {
     @Mock SessionAnswerRepository sessionAnswerRepository;
     @Mock QuestionGroupRepository questionGroupRepository;
     @Mock QuestionMatchingChoiceRepository questionMatchingChoiceRepository;
+    @Mock ExamWindowRepository examWindowRepository;
 
     @InjectMocks SessionServiceImpl sessionService;
 
@@ -1504,6 +1506,227 @@ class SessionServiceTest {
         assertThat(info.getCorrectCount()).isEqualTo(1);
         assertThat(info.getRawScore()).isEqualByComparingTo("10.0");
         assertThat(inProgressSession.getScoringProfileCode()).isEqualTo("CUSTOM_SPEC");
+    }
+
+    // ===== ResultReleasePolicy enforcement =====
+
+    @Test
+    @DisplayName("ResultReleasePolicy.IMMEDIATE_SCORE: shows score on submit, blocks answer-keys with 403 RESULT_NOT_RELEASED")
+    void resultReleasePolicy_immediateScore_allowsScoreBlocksKeys() {
+        com.vsatcompass.api.entity.ExamWindow window = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(77L)
+                .examId(EXAM_ID)
+                .resultPolicy(com.vsatcompass.api.entity.enums.ResultReleasePolicy.IMMEDIATE_SCORE)
+                .build();
+        inProgressSession.setExamWindowId(77L);
+
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(sessionAnswerRepository.findBySessionId(SESSION_ID)).thenReturn(List.of());
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(examWindowRepository.findById(77L)).thenReturn(Optional.of(window));
+
+        SessionResponse.SessionInfo submitted = sessionService.serverSubmit(USER_ID, SESSION_ID);
+        assertThat(submitted.getScoreReleased()).isTrue();
+        assertThat(submitted.getAnswersReleased()).isFalse();
+        assertThat(submitted.getRawScore()).isNotNull();
+
+        assertThatThrownBy(() -> sessionService.getAnswerKeysForSession(SESSION_ID, USER_ID))
+                .isInstanceOfSatisfying(AppException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(ex.getCode()).isEqualTo("RESULT_NOT_RELEASED");
+                });
+    }
+
+    @Test
+    @DisplayName("ResultReleasePolicy.AFTER_WINDOW_SCORE: hides score before endAt, releases score only after endAt")
+    void resultReleasePolicy_afterWindowScore_beforeAndAfterEndAt() {
+        com.vsatcompass.api.entity.ExamWindow window = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(78L)
+                .examId(EXAM_ID)
+                .endAt(java.time.OffsetDateTime.now().plusHours(2))
+                .resultPolicy(com.vsatcompass.api.entity.enums.ResultReleasePolicy.AFTER_WINDOW_SCORE)
+                .build();
+        inProgressSession.setExamWindowId(78L);
+
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(sessionAnswerRepository.findBySessionId(SESSION_ID)).thenReturn(List.of());
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(examWindowRepository.findById(78L)).thenReturn(Optional.of(window));
+
+        SessionResponse.SessionInfo beforeEnd = sessionService.serverSubmit(USER_ID, SESSION_ID);
+        assertThat(beforeEnd.getScoreReleased()).isFalse();
+        assertThat(beforeEnd.getAnswersReleased()).isFalse();
+        assertThat(beforeEnd.getScore()).isNull();
+        assertThat(beforeEnd.getRawScore()).isNull();
+        assertThat(beforeEnd.getCorrectCount()).isNull();
+        assertThat(beforeEnd.getResultAvailableAt()).isEqualTo(window.getEndAt());
+        assertThat(inProgressSession.getRawScore()).isNotNull();
+
+        window.setEndAt(java.time.OffsetDateTime.now().minusMinutes(5));
+        SessionResponse.SessionInfo afterEnd = sessionService.getSessionResult(SESSION_ID, USER_ID);
+        assertThat(afterEnd.getScoreReleased()).isTrue();
+        assertThat(afterEnd.getAnswersReleased()).isFalse();
+        assertThat(afterEnd.getRawScore()).isNotNull();
+
+        assertThatThrownBy(() -> sessionService.getAnswerKeysForSession(SESSION_ID, USER_ID))
+                .isInstanceOfSatisfying(AppException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(ex.getCode()).isEqualTo("RESULT_NOT_RELEASED");
+                });
+    }
+
+    @Test
+    @DisplayName("ResultReleasePolicy.AFTER_WINDOW_FULL: hides score & keys before endAt, unlocks both after endAt")
+    void resultReleasePolicy_afterWindowFull_beforeAndAfterEndAt() {
+        com.vsatcompass.api.entity.ExamWindow window = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(79L)
+                .examId(EXAM_ID)
+                .endAt(java.time.OffsetDateTime.now().plusHours(1))
+                .resultPolicy(com.vsatcompass.api.entity.enums.ResultReleasePolicy.AFTER_WINDOW_FULL)
+                .build();
+        inProgressSession.setExamWindowId(79L);
+        inProgressSession.setStatus(SessionStatus.SUBMITTED);
+        inProgressSession.setScore(BigDecimal.valueOf(80));
+        inProgressSession.setRawScore(BigDecimal.valueOf(120));
+        inProgressSession.setMaxRawScore(BigDecimal.valueOf(150));
+        inProgressSession.setCorrectCount(20);
+
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examWindowRepository.findById(79L)).thenReturn(Optional.of(window));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(question(QUESTION_ID, "Exp")));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+                .thenReturn(List.of(option(1L, QUESTION_ID, true, 1)));
+
+        SessionResponse.SessionInfo locked = sessionService.getSessionResult(SESSION_ID, USER_ID);
+        assertThat(locked.getScoreReleased()).isFalse();
+        assertThat(locked.getScore()).isNull();
+        assertThatThrownBy(() -> sessionService.getAnswerKeysForSession(SESSION_ID, USER_ID))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getCode()).isEqualTo("RESULT_NOT_RELEASED"));
+
+        window.setEndAt(java.time.OffsetDateTime.now().minusMinutes(1));
+        SessionResponse.SessionInfo unlocked = sessionService.getSessionResult(SESSION_ID, USER_ID);
+        assertThat(unlocked.getScoreReleased()).isTrue();
+        assertThat(unlocked.getAnswersReleased()).isTrue();
+        assertThat(unlocked.getRawScore()).isEqualByComparingTo("120");
+        assertThat(sessionService.getAnswerKeysForSession(SESSION_ID, USER_ID).getQuestions()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("ResultReleasePolicy.MANUAL: locked until window.resultsReleased=true")
+    void resultReleasePolicy_manual_toggledByResultsReleased() {
+        com.vsatcompass.api.entity.ExamWindow window = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(80L)
+                .examId(EXAM_ID)
+                .resultPolicy(com.vsatcompass.api.entity.enums.ResultReleasePolicy.MANUAL)
+                .resultsReleased(false)
+                .build();
+        inProgressSession.setExamWindowId(80L);
+
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(examWindowRepository.findById(80L)).thenReturn(Optional.of(window));
+
+        SessionRequest.ClientSubmit req = new SessionRequest.ClientSubmit();
+        req.setAnswers(List.of());
+        req.setTimeSpentSeconds(20);
+        SessionResponse.SessionInfo submitted = sessionService.clientSubmit(USER_ID, SESSION_ID, req);
+        assertThat(submitted.getScoreReleased()).isFalse();
+        assertThat(submitted.getAnswersReleased()).isFalse();
+        assertThat(submitted.getRawScore()).isNull();
+
+        window.setResultsReleased(true);
+        SessionResponse.SessionInfo released = sessionService.getSessionResult(SESSION_ID, USER_ID);
+        assertThat(released.getScoreReleased()).isTrue();
+        assertThat(released.getAnswersReleased()).isTrue();
+        assertThat(released.getRawScore()).isNotNull();
+    }
+
+    // ===== ExamVariant assignment & permuted delivery =====
+
+    @Test
+    @DisplayName("startSession assigns persisted ExamVariant and returns permuted orderedQuestionIds")
+    void startSession_assignsVariantAndReturnsPermutedQuestions() {
+        com.vsatcompass.api.repository.ExamVariantRepository variantRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantRepository.class);
+        com.vsatcompass.api.repository.ExamVariantQuestionRepository vqRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantQuestionRepository.class);
+        ReflectionTestUtils.setField(sessionService, "examVariantRepository", variantRepo);
+        ReflectionTestUtils.setField(sessionService, "examVariantQuestionRepository", vqRepo);
+
+        com.vsatcompass.api.entity.ExamVariant v101 = com.vsatcompass.api.entity.ExamVariant.builder()
+                .id(301L).examId(EXAM_ID).variantCode("101").build();
+        com.vsatcompass.api.entity.ExamVariant v102 = com.vsatcompass.api.entity.ExamVariant.builder()
+                .id(302L).examId(EXAM_ID).variantCode("102").build();
+
+        ExamQuestion eq1 = examQuestion(QUESTION_ID, 1); // id 1200
+        ExamQuestion eq2 = examQuestion(SECOND_QUESTION_ID, 2); // id 1201
+
+        when(variantRepo.findByExamIdOrderByVariantCodeAsc(EXAM_ID)).thenReturn(List.of(v101, v102));
+        when(vqRepo.countByVariantId(301L)).thenReturn(2L);
+        when(vqRepo.countByVariantId(302L)).thenReturn(2L);
+        when(examSessionRepository.countByExamId(EXAM_ID)).thenReturn(1L); // userId=7 + 1 = 8 % 2 = 0 -> v101
+        when(variantRepo.findById(301L)).thenReturn(Optional.of(v101));
+        when(vqRepo.findByVariantIdOrderByQuestionOrderAsc(301L)).thenReturn(List.of(
+                com.vsatcompass.api.entity.ExamVariantQuestion.builder()
+                        .variantId(301L).examQuestionId(eq2.getId()).questionOrder(1).build(),
+                com.vsatcompass.api.entity.ExamVariantQuestion.builder()
+                        .variantId(301L).examQuestionId(eq1.getId()).questionOrder(2).build()
+        ));
+        mockOrderedExamQuestions(List.of(eq1, eq2));
+        mockStartSessionSave();
+
+        SessionResponse.SessionInfo info = sessionService.startSession(USER_ID, startReq(EXAM_ID, "MOCK_EXAM", 2));
+
+        assertThat(info.getVariantId()).isEqualTo(301L);
+        assertThat(info.getVariantCode()).isEqualTo("101");
+        assertThat(info.getOrderedQuestionIds()).containsExactly(SECOND_QUESTION_ID, QUESTION_ID);
+    }
+
+    @Test
+    @DisplayName("getQuestionForSession applies variant optionOrder (relabeling A..D while keeping option IDs) and subitemOrder")
+    void getQuestionForSession_appliesVariantPermutation() {
+        com.vsatcompass.api.repository.ExamVariantQuestionRepository vqRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantQuestionRepository.class);
+        ReflectionTestUtils.setField(sessionService, "examVariantQuestionRepository", vqRepo);
+
+        inProgressSession.setVariantId(301L);
+        ExamQuestion eqMcq = examQuestion(QUESTION_ID, 1);
+        Question qMcq = question(QUESTION_ID, null);
+        List<QuestionOption> opts = List.of(
+                QuestionOption.builder().id(11L).questionId(QUESTION_ID).optionLabel("A").optionText("First").isCorrect(true).displayOrder(1).build(),
+                QuestionOption.builder().id(12L).questionId(QUESTION_ID).optionLabel("B").optionText("Second").isCorrect(false).displayOrder(2).build(),
+                QuestionOption.builder().id(13L).questionId(QUESTION_ID).optionLabel("C").optionText("Third").isCorrect(false).displayOrder(3).build(),
+                QuestionOption.builder().id(14L).questionId(QUESTION_ID).optionLabel("D").optionText("Fourth").isCorrect(false).displayOrder(4).build()
+        );
+
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID)).thenReturn(List.of(eqMcq));
+        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(qMcq));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID)).thenReturn(opts);
+        when(vqRepo.findByVariantIdAndExamQuestionId(301L, eqMcq.getId())).thenReturn(Optional.of(
+                com.vsatcompass.api.entity.ExamVariantQuestion.builder()
+                        .variantId(301L)
+                        .examQuestionId(eqMcq.getId())
+                        .questionOrder(5)
+                        .optionOrder(List.of(14L, 12L, 11L, 13L))
+                        .build()
+        ));
+
+        SessionQuestionContentResponse content = sessionService.getQuestionForSession(SESSION_ID, QUESTION_ID, USER_ID);
+
+        assertThat(content.getOrder()).isEqualTo(5);
+        assertThat(content.getOptions()).extracting(QuestionOptionContentResponse::getId)
+                .containsExactly(14L, 12L, 11L, 13L);
+        assertThat(content.getOptions()).extracting(QuestionOptionContentResponse::getOptionLabel)
+                .containsExactly("A", "B", "C", "D");
     }
 
     private void assertQuestionContentStatusRejected(SessionStatus status) {

@@ -284,4 +284,24 @@ class AdminExamWindowServiceTest {
 
         verify(examWindowRepository).delete(testWindow);
     }
+
+    @Test
+    @DisplayName("updateResultsReleased should toggle resultsReleased flag and return updated DTO")
+    void updateResultsReleased_TogglesFlag() {
+        testWindow.setResultPolicy(ResultReleasePolicy.MANUAL);
+        testWindow.setResultsReleased(false);
+
+        when(examWindowRepository.findById(100L)).thenReturn(Optional.of(testWindow));
+        when(examWindowRepository.save(any(ExamWindow.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(examRepository.findById(10L)).thenReturn(Optional.of(testExam));
+        when(subjectRepository.findById(1L)).thenReturn(Optional.of(testSubject));
+
+        AdminExamWindowResponse releasedRes = adminExamWindowService.updateResultsReleased(100L, true);
+        assertThat(releasedRes.getResultsReleased()).isTrue();
+        assertThat(testWindow.getResultsReleased()).isTrue();
+
+        AdminExamWindowResponse hiddenRes = adminExamWindowService.updateResultsReleased(100L, false);
+        assertThat(hiddenRes.getResultsReleased()).isFalse();
+        assertThat(testWindow.getResultsReleased()).isFalse();
+    }
 }

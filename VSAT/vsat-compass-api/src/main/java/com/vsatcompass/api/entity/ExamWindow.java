@@ -65,6 +65,10 @@ public class ExamWindow {
     @Builder.Default
     private Boolean allowOffline = false;
 
+    @Column(name = "results_released", nullable = false)
+    @Builder.Default
+    private Boolean resultsReleased = false;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;

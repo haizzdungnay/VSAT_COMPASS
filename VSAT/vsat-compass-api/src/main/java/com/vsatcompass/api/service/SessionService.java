@@ -14,6 +14,8 @@ public interface SessionService {
 
     SessionResponse.SessionInfo startSession(Long userId, SessionRequest.StartSession request);
 
+    SessionResponse.SessionInfo getSessionResult(Long sessionId, Long userId);
+
     /**
      * Persist a single answer for an in-progress session. Idempotent by (session, question):
      * the previous row is replaced instead of duplicated.

@@ -31,6 +31,7 @@ public class AdminExamWindowResponse {
     private ResultReleasePolicy resultPolicy;
     private Boolean hardStopAtEnd;
     private Boolean allowOffline;
+    private Boolean resultsReleased;
     private String status;
     private long activeCandidates;
     private long totalSubmissions;

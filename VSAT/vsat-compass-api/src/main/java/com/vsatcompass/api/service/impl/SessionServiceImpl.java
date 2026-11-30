@@ -12,6 +12,8 @@ import com.vsatcompass.api.dto.response.SessionResponse;
 import com.vsatcompass.api.entity.Exam;
 import com.vsatcompass.api.entity.ExamQuestion;
 import com.vsatcompass.api.entity.ExamSession;
+import com.vsatcompass.api.entity.ExamVariant;
+import com.vsatcompass.api.entity.ExamVariantQuestion;
 import com.vsatcompass.api.entity.Question;
 import com.vsatcompass.api.entity.QuestionGroup;
 import com.vsatcompass.api.entity.QuestionMatchingChoice;
@@ -20,6 +22,7 @@ import com.vsatcompass.api.entity.QuestionShortAnswerKey;
 import com.vsatcompass.api.entity.ScoringProfile;
 import com.vsatcompass.api.entity.SessionAnswer;
 import com.vsatcompass.api.entity.enums.QuestionType;
+import com.vsatcompass.api.entity.enums.ResultReleasePolicy;
 import com.vsatcompass.api.entity.enums.SessionMode;
 import com.vsatcompass.api.entity.enums.SessionStatus;
 import com.vsatcompass.api.entity.enums.ShortAnswerValueType;
@@ -27,6 +30,8 @@ import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamQuestionRepository;
 import com.vsatcompass.api.repository.ExamRepository;
 import com.vsatcompass.api.repository.ExamSessionRepository;
+import com.vsatcompass.api.repository.ExamVariantQuestionRepository;
+import com.vsatcompass.api.repository.ExamVariantRepository;
 import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.entity.ExamWindow;
 import com.vsatcompass.api.entity.enums.ExamDeliveryMode;
@@ -83,6 +88,12 @@ public class SessionServiceImpl implements SessionService {
     @Autowired(required = false)
     private ScoringProfileRepository scoringProfileRepository;
 
+    @Autowired(required = false)
+    private ExamVariantRepository examVariantRepository;
+
+    @Autowired(required = false)
+    private ExamVariantQuestionRepository examVariantQuestionRepository;
+
     @Override
     @Transactional
     public SessionResponse.SessionInfo startSession(Long userId, SessionRequest.StartSession request) {
@@ -126,10 +137,13 @@ public class SessionServiceImpl implements SessionService {
             }
         }
 
+        Long assignedVariantId = assignVariantForExam(userId, request.getExamId());
+
         ExamSession session = ExamSession.builder()
                 .userId(userId)
                 .examId(request.getExamId())
                 .examWindowId(examWindowId)
+                .variantId(assignedVariantId)
                 .mode(mode)
                 .status(SessionStatus.IN_PROGRESS)
                 .totalQuestions(totalQuestions)
@@ -138,10 +152,17 @@ public class SessionServiceImpl implements SessionService {
 
         session = examSessionRepository.save(session);
 
-        log.info("Session {} started by user {} for exam {} (mode={})",
-                session.getId(), userId, request.getExamId(), mode);
+        log.info("Session {} started by user {} for exam {} (mode={}, variantId={})",
+                session.getId(), userId, request.getExamId(), mode, assignedVariantId);
 
-        return toSessionInfo(session, orderedQuestionIdsForExam(session.getExamId()));
+        return toSessionInfo(session, orderedQuestionIdsForSession(session));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SessionResponse.SessionInfo getSessionResult(Long sessionId, Long userId) {
+        ExamSession session = loadOwnedSession(sessionId, userId);
+        return toSessionInfo(session, orderedQuestionIdsForSession(session));
     }
 
     @Override
@@ -186,6 +207,28 @@ public class SessionServiceImpl implements SessionService {
                     .map(this::toQuestionGroupResponse)
                     .orElse(null);
         }
+
+        Integer effectiveOrder = examQuestion.getQuestionOrder();
+        if (session.getVariantId() != null && examVariantQuestionRepository != null) {
+            ExamVariantQuestion vq = examVariantQuestionRepository
+                    .findByVariantIdAndExamQuestionId(session.getVariantId(), examQuestion.getId())
+                    .orElse(null);
+            if (vq != null) {
+                if (vq.getQuestionOrder() != null) {
+                    effectiveOrder = vq.getQuestionOrder();
+                }
+                if (question.getQuestionType() == QuestionType.SINGLE_CHOICE
+                        && vq.getOptionOrder() != null && !vq.getOptionOrder().isEmpty()) {
+                    options = reorderMcqOptions(options, vq.getOptionOrder());
+                }
+                if (question.getQuestionType() == QuestionType.MATCHING
+                        && matchingChoices != null
+                        && vq.getSubitemOrder() != null && !vq.getSubitemOrder().isEmpty()) {
+                    matchingChoices = reorderMatchingChoices(matchingChoices, vq.getSubitemOrder());
+                }
+            }
+        }
+
         return SessionQuestionContentResponse.builder()
                 .id(question.getId())
                 .questionCode(question.getQuestionCode())
@@ -194,7 +237,7 @@ public class SessionServiceImpl implements SessionService {
                 .content(question.getQuestionText())
                 .questionType(question.getQuestionType())
                 .difficulty(question.getDifficulty())
-                .order(examQuestion.getQuestionOrder())
+                .order(effectiveOrder)
                 .options(options)
                 .matchingChoices(matchingChoices)
                 .build();
@@ -208,6 +251,15 @@ public class SessionServiceImpl implements SessionService {
     ) {
         ExamSession session = loadOwnedSession(sessionId, currentUserId);
         requireStatus(session, SessionStatus.SUBMITTED);
+
+        ResultAccess access = evaluateResultAccess(session);
+        if (!access.answersReleased()) {
+            throw new AppException(
+                    HttpStatus.FORBIDDEN,
+                    "RESULT_NOT_RELEASED",
+                    "Đáp án chưa được công bố theo chính sách của ca thi (" + access.policy() + ")"
+            );
+        }
 
         List<QuestionAnswerKeyResponse> questions = examQuestionRepository
                 .findByExamIdOrderByQuestionOrderAscIdAsc(session.getExamId())
@@ -1124,26 +1176,165 @@ public class SessionServiceImpl implements SessionService {
         return toSessionInfo(session, List.of());
     }
 
+    private record ResultAccess(
+            boolean scoreReleased,
+            boolean answersReleased,
+            ResultReleasePolicy policy,
+            OffsetDateTime availableAt
+    ) {}
+
+    private ResultAccess evaluateResultAccess(ExamSession session) {
+        if (session.getExamWindowId() == null || examWindowRepository == null) {
+            return new ResultAccess(true, true, null, null);
+        }
+        ExamWindow window = examWindowRepository.findById(session.getExamWindowId()).orElse(null);
+        if (window == null) {
+            return new ResultAccess(true, true, null, null);
+        }
+        ResultReleasePolicy policy = window.getResultPolicy() != null
+                ? window.getResultPolicy()
+                : ResultReleasePolicy.IMMEDIATE_FULL;
+        boolean windowEnded = window.getEndAt() != null && !OffsetDateTime.now().isBefore(window.getEndAt());
+        boolean manualReleased = Boolean.TRUE.equals(window.getResultsReleased());
+
+        return switch (policy) {
+            case IMMEDIATE_FULL -> new ResultAccess(true, true, policy, null);
+            case IMMEDIATE_SCORE -> new ResultAccess(true, false, policy, null);
+            case AFTER_WINDOW_SCORE -> new ResultAccess(windowEnded, false, policy, window.getEndAt());
+            case AFTER_WINDOW_FULL -> new ResultAccess(windowEnded, windowEnded, policy, window.getEndAt());
+            case MANUAL -> new ResultAccess(manualReleased, manualReleased, policy, null);
+        };
+    }
+
     private SessionResponse.SessionInfo toSessionInfo(
             ExamSession session,
             List<Long> orderedQuestionIds
     ) {
+        ResultAccess access = evaluateResultAccess(session);
+        boolean hideScore = session.getStatus() == SessionStatus.SUBMITTED && !access.scoreReleased();
+        String variantCode = null;
+        if (session.getVariantId() != null && examVariantRepository != null) {
+            variantCode = examVariantRepository.findById(session.getVariantId())
+                    .map(ExamVariant::getVariantCode)
+                    .orElse(null);
+        }
+
         return SessionResponse.SessionInfo.builder()
                 .id(session.getId())
                 .examId(session.getExamId())
                 .mode(session.getMode().name())
                 .status(session.getStatus().name())
-                .score(session.getScore())
-                .scorePercentage(session.getScorePercentage())
-                .rawScore(session.getRawScore())
-                .maxRawScore(session.getMaxRawScore())
-                .correctCount(session.getCorrectCount())
+                .score(hideScore ? null : session.getScore())
+                .scorePercentage(hideScore ? null : session.getScorePercentage())
+                .rawScore(hideScore ? null : session.getRawScore())
+                .maxRawScore(hideScore ? null : session.getMaxRawScore())
+                .correctCount(hideScore ? null : session.getCorrectCount())
                 .totalQuestions(session.getTotalQuestions())
                 .timeSpentSeconds(session.getTimeSpentSeconds())
                 .startedAt(session.getStartedAt())
                 .submittedAt(session.getSubmittedAt())
                 .orderedQuestionIds(orderedQuestionIds != null ? orderedQuestionIds : List.of())
+                .scoreReleased(access.scoreReleased())
+                .answersReleased(access.answersReleased())
+                .resultPolicy(access.policy() != null ? access.policy().name() : null)
+                .resultAvailableAt(access.availableAt())
+                .variantId(session.getVariantId())
+                .variantCode(variantCode)
                 .build();
+    }
+
+    private Long assignVariantForExam(Long userId, Long examId) {
+        if (examVariantRepository == null || examId == null) {
+            return null;
+        }
+        List<ExamVariant> variants = examVariantRepository.findByExamIdOrderByVariantCodeAsc(examId);
+        if (variants == null || variants.isEmpty()) {
+            return null;
+        }
+        List<ExamVariant> populated = variants;
+        if (examVariantQuestionRepository != null) {
+            List<ExamVariant> withQuestions = variants.stream()
+                    .filter(v -> examVariantQuestionRepository.countByVariantId(v.getId()) > 0)
+                    .toList();
+            if (!withQuestions.isEmpty()) {
+                populated = withQuestions;
+            }
+        }
+        long existingCount = examSessionRepository != null ? examSessionRepository.countByExamId(examId) : 0L;
+        long seed = (userId != null ? userId : 0L) + existingCount;
+        int idx = Math.floorMod(seed, populated.size());
+        return populated.get(idx).getId();
+    }
+
+    private List<Long> orderedQuestionIdsForSession(ExamSession session) {
+        if (session.getVariantId() != null && examVariantQuestionRepository != null) {
+            List<ExamVariantQuestion> vqs = examVariantQuestionRepository
+                    .findByVariantIdOrderByQuestionOrderAsc(session.getVariantId());
+            if (vqs != null && !vqs.isEmpty()) {
+                Map<Long, Long> eqToQuestionId = new HashMap<>();
+                for (ExamQuestion eq : examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(session.getExamId())) {
+                    eqToQuestionId.put(eq.getId(), eq.getQuestionId());
+                }
+                List<Long> permuted = vqs.stream()
+                        .map(vq -> eqToQuestionId.get(vq.getExamQuestionId()))
+                        .filter(Objects::nonNull)
+                        .toList();
+                if (!permuted.isEmpty()) {
+                    return permuted;
+                }
+            }
+        }
+        return orderedQuestionIdsForExam(session.getExamId());
+    }
+
+    private List<QuestionOptionContentResponse> reorderMcqOptions(
+            List<QuestionOptionContentResponse> options,
+            List<Long> optionOrder
+    ) {
+        Map<Long, QuestionOptionContentResponse> byId = new LinkedHashMap<>();
+        for (QuestionOptionContentResponse opt : options) {
+            byId.put(opt.getId(), opt);
+        }
+        List<QuestionOptionContentResponse> ordered = new ArrayList<>(options.size());
+        for (Long id : optionOrder) {
+            QuestionOptionContentResponse found = byId.remove(id);
+            if (found != null) {
+                ordered.add(found);
+            }
+        }
+        ordered.addAll(byId.values());
+
+        List<QuestionOptionContentResponse> relabeled = new ArrayList<>(ordered.size());
+        for (int i = 0; i < ordered.size(); i++) {
+            QuestionOptionContentResponse o = ordered.get(i);
+            String label = String.valueOf((char) ('A' + i));
+            relabeled.add(QuestionOptionContentResponse.builder()
+                    .id(o.getId())
+                    .optionLabel(label)
+                    .content(o.getContent())
+                    .order(i + 1)
+                    .build());
+        }
+        return relabeled;
+    }
+
+    private List<SessionQuestionContentResponse.MatchingChoiceDto> reorderMatchingChoices(
+            List<SessionQuestionContentResponse.MatchingChoiceDto> choices,
+            List<String> subitemOrder
+    ) {
+        Map<String, SessionQuestionContentResponse.MatchingChoiceDto> byKey = new LinkedHashMap<>();
+        for (SessionQuestionContentResponse.MatchingChoiceDto c : choices) {
+            byKey.put(c.getKey(), c);
+        }
+        List<SessionQuestionContentResponse.MatchingChoiceDto> ordered = new ArrayList<>(choices.size());
+        for (String key : subitemOrder) {
+            SessionQuestionContentResponse.MatchingChoiceDto found = byKey.remove(key);
+            if (found != null) {
+                ordered.add(found);
+            }
+        }
+        ordered.addAll(byKey.values());
+        return ordered;
     }
 
     private List<Long> orderedQuestionIdsForExam(Long examId) {
