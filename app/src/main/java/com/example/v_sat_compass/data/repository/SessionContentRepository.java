@@ -3,6 +3,7 @@ package com.example.v_sat_compass.data.repository;
 import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.api.ExamApi;
 import com.example.v_sat_compass.data.model.ApiResponse;
+import com.example.v_sat_compass.data.model.ExamSession;
 import com.example.v_sat_compass.data.model.session.SessionAnswerKeysResponse;
 import com.example.v_sat_compass.data.model.session.SessionQuestionContentResponse;
 import com.google.gson.Gson;
@@ -70,6 +71,13 @@ public class SessionContentRepository {
             RepositoryCallback<SessionAnswerKeysResponse> callback
     ) {
         enqueue(api.getSessionAnswerKeys(sessionId), callback);
+    }
+
+    public void getSessionResult(
+            long sessionId,
+            RepositoryCallback<ExamSession> callback
+    ) {
+        enqueue(api.getSessionResult(sessionId), callback);
     }
 
     private <T> void enqueue(Call<ApiResponse<T>> call, RepositoryCallback<T> callback) {

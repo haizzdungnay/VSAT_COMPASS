@@ -33,6 +33,33 @@ public class ExamSession {
     @SerializedName("orderedQuestionIds")
     private List<Long> orderedQuestionIds;
 
+    @SerializedName(value = "score", alternate = "final_score")
+    private Double score;
+
+    @SerializedName(value = "rawScore", alternate = "raw_score")
+    private Double rawScore;
+
+    @SerializedName(value = "maxRawScore", alternate = "max_raw_score")
+    private Double maxRawScore;
+
+    @SerializedName(value = "scoreReleased", alternate = "score_released")
+    private Boolean scoreReleased;
+
+    @SerializedName(value = "answersReleased", alternate = "answers_released")
+    private Boolean answersReleased;
+
+    @SerializedName(value = "resultPolicy", alternate = "result_policy")
+    private String resultPolicy;
+
+    @SerializedName(value = "resultAvailableAt", alternate = "result_available_at")
+    private String resultAvailableAt;
+
+    @SerializedName(value = "variantId", alternate = "variant_id")
+    private Long variantId;
+
+    @SerializedName(value = "variantCode", alternate = "variant_code")
+    private String variantCode;
+
     public Long getId() { return id; }
     public Long getExamId() { return examId; }
     public String getExamTitle() { return examTitle; }
@@ -45,6 +72,19 @@ public class ExamSession {
     public List<Long> getOrderedQuestionIds() {
         return orderedQuestionIds != null ? orderedQuestionIds : Collections.emptyList();
     }
+    public Double getScore() { return score; }
+    public Double getRawScore() { return rawScore; }
+    public Double getMaxRawScore() { return maxRawScore; }
+    public boolean isScoreReleased() {
+        return scoreReleased == null || Boolean.TRUE.equals(scoreReleased);
+    }
+    public boolean isAnswersReleased() {
+        return answersReleased == null || Boolean.TRUE.equals(answersReleased);
+    }
+    public String getResultPolicy() { return resultPolicy; }
+    public String getResultAvailableAt() { return resultAvailableAt; }
+    public Long getVariantId() { return variantId; }
+    public String getVariantCode() { return variantCode; }
 
     public static class SessionAnswer {
         @SerializedName("question_id")

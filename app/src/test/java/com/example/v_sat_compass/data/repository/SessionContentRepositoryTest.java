@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.example.v_sat_compass.data.api.ExamApi;
+import com.example.v_sat_compass.data.model.ExamSession;
 import com.example.v_sat_compass.data.model.session.SessionAnswerKeysResponse;
 import com.example.v_sat_compass.data.model.session.SessionQuestionContentResponse;
 
@@ -111,6 +112,44 @@ public class SessionContentRepositoryTest {
         assertEquals(400, error.getStatusCode());
         assertEquals("BAD_REQUEST", error.getCode());
         assertEquals("Answer keys failed", error.getMessage());
+    }
+
+    @Test
+    public void getAnswerKeys_forbiddenResultNotReleased_returnsErrorCode() throws Exception {
+        server.enqueue(jsonResponse(403, errorEnvelope("RESULT_NOT_RELEASED", "Ket qua chua duoc cong bo")));
+
+        SessionContentRepository.SessionContentError error =
+                this.<SessionAnswerKeysResponse>captureError(callback ->
+                        repository.getAnswerKeys(7L, callback));
+
+        assertEquals(SessionContentRepository.SessionContentError.Type.HTTP, error.getType());
+        assertEquals(403, error.getStatusCode());
+        assertEquals("RESULT_NOT_RELEASED", error.getCode());
+    }
+
+    @Test
+    public void getSessionResult_manualLockedSession_returnsRedactedSession() throws Exception {
+        server.enqueue(jsonResponse(200, successEnvelope("{"
+                + "\"id\":7,"
+                + "\"examId\":6,"
+                + "\"status\":\"SUBMITTED\","
+                + "\"totalQuestions\":25,"
+                + "\"scoreReleased\":false,"
+                + "\"answersReleased\":false,"
+                + "\"resultPolicy\":\"MANUAL\","
+                + "\"variantCode\":\"102\""
+                + "}")));
+
+        ExamSession session = captureSuccess(callback ->
+                repository.getSessionResult(7L, callback));
+        RecordedRequest request = server.takeRequest();
+
+        assertEquals("GET", request.getMethod());
+        assertEquals("/api/v1/sessions/7", request.getPath());
+        assertEquals("MANUAL", session.getResultPolicy());
+        assertEquals("102", session.getVariantCode());
+        assertTrue(!session.isScoreReleased());
+        assertTrue(!session.isAnswersReleased());
     }
 
     private <T> T captureSuccess(RepositoryInvocation<T> invocation) throws InterruptedException {

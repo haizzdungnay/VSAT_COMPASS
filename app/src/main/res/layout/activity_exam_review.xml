@@ -55,6 +55,18 @@
         android:progress="0"
         android:progressDrawable="@drawable/progress_purple" />
 
+    <TextView
+        android:id="@+id/tvAnswersLockedBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/answer_selected"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp"
+        android:text="Đáp án và lời giải chi tiết chưa được công bố cho ca thi này. Bạn chỉ có thể xem lại câu hỏi và lựa chọn của mình."
+        android:textColor="@color/text_primary"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
     <!-- Main scrollable content -->
     <ScrollView
         android:id="@+id/scrollContent"

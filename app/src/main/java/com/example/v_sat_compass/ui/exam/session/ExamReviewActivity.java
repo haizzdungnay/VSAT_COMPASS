@@ -83,6 +83,7 @@ public class ExamReviewActivity extends AppCompatActivity {
     private int currentIndex = 0;
     private long backendSessionId;
     private boolean backendReviewMode;
+    private boolean answersLockedByPolicy = false;
     private SessionContentRepository sessionContentRepository;
     private OfflineExamRepository offlineExamRepository;
     private TicketRepository ticketRepository;
@@ -213,13 +214,18 @@ public class ExamReviewActivity extends AppCompatActivity {
 
                     @Override
                     public void onError(SessionContentRepository.SessionContentError error) {
+                        if ("RESULT_NOT_RELEASED".equals(error.getCode())) {
+                            answersLockedByPolicy = true;
+                            binding.tvAnswersLockedBanner.setVisibility(View.VISIBLE);
+                            showQuestion(currentIndex);
+                            return;
+                        }
                         // 403 SESSION_FORBIDDEN = the cached sessionId belongs to
                         // another user (e.g. account switch on the same device, or
                         // a student submitted then admin reviewed). Wipe the stale
                         // snapshot and fall back to local review so the screen
                         // remains usable instead of a misleading "check network" toast.
-                        if ("SESSION_FORBIDDEN".equals(error.getCode())
-                                || error.getStatusCode() == 403) {
+                        if ("SESSION_FORBIDDEN".equals(error.getCode())) {
                             Log.w(TAG, "loadBackendAnswerKeys() cached session "
                                     + backendSessionId + " not owned by current user, "
                                     + "dropping snapshot and falling back to local review");
@@ -480,8 +486,14 @@ public class ExamReviewActivity extends AppCompatActivity {
 
         QuestionAnswerKeyResponse answerKey = backendAnswerKeyByQuestionId.get(questionId);
         String explanation = answerKey != null ? answerKey.getExplanation() : null;
-        if (explanation == null || explanation.trim().isEmpty()) {
-            explanation = getString(R.string.review_explanation_placeholder);
+        if (answersLockedByPolicy) {
+            explanation = "Lời giải chi tiết sẽ hiển thị sau khi kết quả được công bố.";
+            binding.btnAiExplain.setVisibility(View.GONE);
+        } else {
+            binding.btnAiExplain.setVisibility(View.VISIBLE);
+            if (explanation == null || explanation.trim().isEmpty()) {
+                explanation = getString(R.string.review_explanation_placeholder);
+            }
         }
         KaTeXHelper.renderOrText(binding.wvExplanationMath, binding.tvExplanation, explanation);
     }

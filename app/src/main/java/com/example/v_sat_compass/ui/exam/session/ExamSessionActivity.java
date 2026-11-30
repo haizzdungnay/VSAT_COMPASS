@@ -81,6 +81,7 @@ public class ExamSessionActivity extends AppCompatActivity {
     private long examId;
     private String examTitle;
     private String examSubject;
+    private String variantCode;
     private int durationMinutes;
     private int totalQuestions;
 
@@ -193,7 +194,9 @@ public class ExamSessionActivity extends AppCompatActivity {
                         && response.body().isSuccess() && response.body().getData() != null) {
                     ExamSession session = response.body().getData();
                     sessionId = session.getId();
+                    variantCode = session.getVariantCode();
                     hasRemoteSession = true;
+                    updateSyncStatus(true);
                     questionIds.clear();
                     questionIds.addAll(session.getOrderedQuestionIds());
                     if (questionIds.isEmpty()) {
@@ -228,6 +231,7 @@ public class ExamSessionActivity extends AppCompatActivity {
                         && response.body().isSuccess() && response.body().getData() != null) {
                     ExamSession session = response.body().getData();
                     sessionId = session.getId();
+                    variantCode = session.getVariantCode();
                     hasRemoteSession = true;
                     updateSyncStatus(true);
                     questionIds.clear();
@@ -291,6 +295,7 @@ public class ExamSessionActivity extends AppCompatActivity {
                     ExamSession remoteSession = response.body().getData();
                     if (remoteSession != null && remoteSession.getId() != null) {
                         sessionId = remoteSession.getId();
+                        variantCode = remoteSession.getVariantCode();
                         hasRemoteSession = true;
                         updateSyncStatus(true);
                     }
@@ -307,7 +312,10 @@ public class ExamSessionActivity extends AppCompatActivity {
 
     private void updateSyncStatus(boolean onlineSyncEnabled) {
         if (onlineSyncEnabled) {
-            binding.tvSyncStatus.setText("Sync: online enabled");
+            String statusText = (variantCode != null && !variantCode.trim().isEmpty())
+                    ? "Sync: online enabled  •  Mã đề " + variantCode.trim()
+                    : "Sync: online enabled";
+            binding.tvSyncStatus.setText(statusText);
             binding.tvSyncStatus.setTextColor(ContextCompat.getColor(this, R.color.primary));
         } else {
             binding.tvSyncStatus.setText("Sync: local-only");
@@ -1711,22 +1719,28 @@ public class ExamSessionActivity extends AppCompatActivity {
         String answersJson = new Gson().toJson(selectedAnswers);
         int resultTotal = result.getTotalQuestions() > 0 ? result.getTotalQuestions() : totalQuestions;
         int resultTime = result.getTimeSpentSeconds() > 0 ? result.getTimeSpentSeconds() : getElapsedSeconds();
+        boolean scoreReleased = result.isScoreReleased();
+        boolean answersReleased = result.isAnswersReleased();
+        String resolvedVariantCode = result.getVariantCode() != null ? result.getVariantCode() : variantCode;
+        long resolvedSessionId = result.getId() != null ? result.getId() : (sessionId != null ? sessionId : 0L);
         final boolean[] historySaveFailed = {false};
 
-        ExamHistoryEntry historyEntry = new ExamHistoryEntry(
-                examId,
-                examTitle != null ? examTitle : result.getExamTitle(),
-                examSubject,
-                resultTotal,
-                result.getCorrectAnswers(),
-                result.getScorePercentage(),
-                resultTime,
-                answersJson);
-        ExamHistoryRepository.getInstance().saveEntry(this, historyEntry, () -> historySaveFailed[0] = true);
-        GamificationRepository.getInstance().recordExamCompleted(this, result.getCorrectAnswers(), resultTotal);
+        if (scoreReleased) {
+            ExamHistoryEntry historyEntry = new ExamHistoryEntry(
+                    examId,
+                    examTitle != null ? examTitle : result.getExamTitle(),
+                    examSubject,
+                    resultTotal,
+                    result.getCorrectAnswers(),
+                    result.getScorePercentage(),
+                    resultTime,
+                    answersJson);
+            ExamHistoryRepository.getInstance().saveEntry(this, historyEntry, () -> historySaveFailed[0] = true);
+            GamificationRepository.getInstance().recordExamCompleted(this, result.getCorrectAnswers(), resultTotal);
+        }
 
         Intent intent = new Intent(ExamSessionActivity.this, ExamResultActivity.class);
-        intent.putExtra("session_id", result.getId() != null ? result.getId() : System.currentTimeMillis());
+        intent.putExtra("session_id", resolvedSessionId > 0L ? resolvedSessionId : System.currentTimeMillis());
         intent.putExtra("score", result.getScorePercentage());
         intent.putExtra("correct", result.getCorrectAnswers());
         intent.putExtra("total", resultTotal);
@@ -1737,6 +1751,12 @@ public class ExamSessionActivity extends AppCompatActivity {
         intent.putExtra("selected_answers_json", answersJson);
         intent.putExtra("history_save_failed", historySaveFailed[0]);
         intent.putExtra("score_pending", false);
+        intent.putExtra("score_released", scoreReleased);
+        intent.putExtra("answers_released", answersReleased);
+        intent.putExtra("result_policy", result.getResultPolicy());
+        intent.putExtra("result_available_at", result.getResultAvailableAt());
+        intent.putExtra("variant_code", resolvedVariantCode);
+        intent.putExtra("has_remote_session", hasRemoteSession && resolvedSessionId > 0L);
         startActivity(intent);
         finish();
     }

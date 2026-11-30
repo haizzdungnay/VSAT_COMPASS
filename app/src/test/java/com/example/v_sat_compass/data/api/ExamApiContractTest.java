@@ -1,10 +1,13 @@
 package com.example.v_sat_compass.data.api;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.example.v_sat_compass.data.model.ApiResponse;
+import com.example.v_sat_compass.data.model.ExamSession;
 import com.example.v_sat_compass.data.model.Question;
 import com.example.v_sat_compass.data.model.session.SessionAnswerKeysResponse;
 import com.example.v_sat_compass.data.model.session.SessionQuestionContentResponse;
@@ -88,6 +91,42 @@ public class ExamApiContractTest {
                 method.getAnnotation(GET.class).value());
         assertTrue(method.getGenericReturnType().getTypeName().contains("ApiResponse"));
         assertTrue(method.getGenericReturnType().getTypeName().contains(Question.class.getName()));
+    }
+
+    @Test
+    public void getSessionResult_parsesReleasePolicyAndVariantFields() throws Exception {
+        enqueueData("{"
+                + "\"id\":7,"
+                + "\"examId\":6,"
+                + "\"status\":\"SUBMITTED\","
+                + "\"score\":null,"
+                + "\"scorePercentage\":null,"
+                + "\"correctCount\":null,"
+                + "\"totalQuestions\":25,"
+                + "\"timeSpentSeconds\":900,"
+                + "\"scoreReleased\":false,"
+                + "\"answersReleased\":false,"
+                + "\"resultPolicy\":\"MANUAL\","
+                + "\"resultAvailableAt\":null,"
+                + "\"variantId\":41,"
+                + "\"variantCode\":\"101\""
+                + "}");
+
+        Response<ApiResponse<ExamSession>> response = api.getSessionResult(7L).execute();
+        RecordedRequest request = server.takeRequest();
+
+        assertTrue(response.isSuccessful());
+        assertNotNull(response.body());
+        ExamSession session = response.body().getData();
+        assertNotNull(session);
+        assertEquals("GET", request.getMethod());
+        assertEquals("/api/v1/sessions/7", request.getPath());
+        assertFalse(session.isScoreReleased());
+        assertFalse(session.isAnswersReleased());
+        assertEquals("MANUAL", session.getResultPolicy());
+        assertEquals(Long.valueOf(41L), session.getVariantId());
+        assertEquals("101", session.getVariantCode());
+        assertNull(session.getScore());
     }
 
     private void enqueueData(String dataJson) {
