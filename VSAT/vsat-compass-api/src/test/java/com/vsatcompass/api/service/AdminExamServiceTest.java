@@ -55,6 +55,7 @@ class AdminExamServiceTest {
     @Mock SubjectRepository subjectRepository;
     @Mock com.vsatcompass.api.repository.QuestionOptionRepository questionOptionRepository;
     @Mock com.vsatcompass.api.repository.ExamBlueprintRepository examBlueprintRepository;
+    @Mock com.vsatcompass.api.repository.ExamVariantRepository examVariantRepository;
 
     @InjectMocks AdminExamServiceImpl adminExamService;
 
@@ -595,11 +596,15 @@ class AdminExamServiceTest {
         when(examQuestionRepository.deleteByExamIdAndQuestionId(29L, 106L)).thenReturn(1);
         when(examRepository.save(any(Exam.class))).thenAnswer(inv -> inv.getArgument(0));
         stubAdminResponseDependencies(29L, 1L);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                adminExamService, "examVariantRepository", examVariantRepository);
 
         AdminExamResponse result = adminExamService.removeQuestion(29L, 106L);
 
         assertThat(exam.getQuestionCount()).isEqualTo(1);
         assertThat(result.getQuestionCount()).isEqualTo(1);
+        verify(examVariantRepository).deleteByExamId(29L);
+        verify(examVariantRepository).flush();
         verify(examQuestionRepository).deleteByExamIdAndQuestionId(29L, 106L);
         verify(questionRepository, never()).delete(any(Question.class));
     }
@@ -1075,9 +1080,13 @@ class AdminExamServiceTest {
     void discardDraft_doesNotDeleteQuestions_serviceInteraction() {
         Exam draft = baseExam(77L, ExamStatus.DRAFT);
         when(examRepository.findById(77L)).thenReturn(Optional.of(draft));
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                adminExamService, "examVariantRepository", examVariantRepository);
 
         adminExamService.discardDraftExam(77L);
 
+        verify(examVariantRepository).deleteByExamId(77L);
+        verify(examVariantRepository).flush();
         verify(examRepository).delete(draft);
         verify(questionRepository, never()).delete(any(Question.class));
     }

@@ -30,7 +30,9 @@ export const App: React.FC = () => {
     return 'ADMIN';
   });
 
-  const [currentTab, setCurrentTab] = useState<string>('exams');
+  const [currentTab, setCurrentTab] = useState<string>(() =>
+    role === 'STUDENT' ? 'student-lobby' : 'exams'
+  );
   const [selectedBlueprintForWizard, setSelectedBlueprintForWizard] = useState<BlueprintItem | null>(null);
   const [editingExam, setEditingExam] = useState<ExamDetail | null>(null);
   const [selectedSessionWindowId, setSelectedSessionWindowId] = useState<number | null>(null);

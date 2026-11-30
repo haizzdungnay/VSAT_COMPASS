@@ -232,6 +232,22 @@ class SessionServiceTest {
     }
 
     @Test
+    @DisplayName("startSession: SCHEDULED_MOCK alias maps to MOCK_EXAM")
+    void startSession_scheduledMockMode_mapsToMockExam() {
+        mockStartSessionSave();
+        mockOrderedExamQuestions(Collections.emptyList());
+
+        SessionResponse.SessionInfo info = sessionService.startSession(
+                USER_ID, startReq(EXAM_ID, "SCHEDULED_MOCK", 30));
+
+        assertThat(info.getMode()).isEqualTo("MOCK_EXAM");
+
+        ArgumentCaptor<ExamSession> cap = ArgumentCaptor.forClass(ExamSession.class);
+        verify(examSessionRepository).save(cap.capture());
+        assertThat(cap.getValue().getMode()).isEqualTo(SessionMode.MOCK_EXAM);
+    }
+
+    @Test
     @DisplayName("startSession: null totalQuestions defaults to 0 (client populates via client-submit)")
     void startSession_totalQuestionsNull_defaultsToZero() {
         mockStartSessionSave();

@@ -60,6 +60,7 @@ export interface StudentSessionInfo {
   resultAvailableAt?: string | null;
   variantId?: number | null;
   variantCode?: string | null;
+  proctoringEnabled?: boolean;
 }
 
 export interface QuestionOption {

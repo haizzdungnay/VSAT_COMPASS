@@ -78,9 +78,9 @@ public class AuthServiceImpl implements AuthService {
             throw AppException.authInvalidCredentials();
         }
 
-        // Update last login
+        // Update last login and flush immediately so concurrent logins lock users before refresh_tokens FK
         user.setLastLoginAt(OffsetDateTime.now());
-        userRepository.save(user);
+        userRepository.saveAndFlush(user);
 
         log.info("User logged in: {} (id={})", user.getEmail(), user.getId());
         return generateTokenPair(user, request.getDeviceInfo());

@@ -328,7 +328,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
   }, [session.id]);
 
   // Proctoring / Anti-cheating Mode State (P4)
-  const isProctoring = session.mode === 'SCHEDULED_MOCK';
+  const isProctoring = Boolean(session.proctoringEnabled) || session.mode === 'SCHEDULED_MOCK';
   const [violationCount, setViolationCount] = useState<number>(0);
   const [warningModal, setWarningModal] = useState<{ isOpen: boolean; message: string; count: number } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(typeof document !== 'undefined' && Boolean(document.fullscreenElement));

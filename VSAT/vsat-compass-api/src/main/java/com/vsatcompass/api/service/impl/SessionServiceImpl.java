@@ -97,13 +97,18 @@ public class SessionServiceImpl implements SessionService {
     @Override
     @Transactional
     public SessionResponse.SessionInfo startSession(Long userId, SessionRequest.StartSession request) {
-        // Resolve session mode (default MOCK_EXAM)
+        // Resolve session mode (default MOCK_EXAM; accept SCHEDULED_MOCK alias from proctored web lobby)
         SessionMode mode = SessionMode.MOCK_EXAM;
         if (request.getMode() != null) {
-            try {
-                mode = SessionMode.valueOf(request.getMode());
-            } catch (IllegalArgumentException e) {
-                throw AppException.badRequest("Mode không hợp lệ. Chọn: MOCK_EXAM, PRACTICE");
+            String requestedMode = request.getMode().trim();
+            if ("SCHEDULED_MOCK".equalsIgnoreCase(requestedMode)) {
+                mode = SessionMode.MOCK_EXAM;
+            } else {
+                try {
+                    mode = SessionMode.valueOf(requestedMode);
+                } catch (IllegalArgumentException e) {
+                    throw AppException.badRequest("Mode không hợp lệ. Chọn: MOCK_EXAM, PRACTICE");
+                }
             }
         }
 

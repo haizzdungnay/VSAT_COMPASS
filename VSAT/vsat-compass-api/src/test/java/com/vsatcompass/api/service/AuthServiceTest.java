@@ -145,7 +145,7 @@ class AuthServiceTest {
     void login_happyPath_returnsTokensAndUpdatesLastLogin() {
         when(userRepository.findByEmail("student@vsat.com")).thenReturn(Optional.of(existingUser));
         when(passwordEncoder.matches("Passw0rd!", existingUser.getPasswordHash())).thenReturn(true);
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
         when(jwtUtils.generateAccessToken(eq(1L), eq("student@vsat.com"), eq("STUDENT"))).thenReturn("ACCESS");
         when(jwtUtils.generateRefreshToken(1L)).thenReturn("REFRESH");
         when(jwtUtils.getRefreshTokenExpirationMs()).thenReturn(604_800_000L);
@@ -157,6 +157,7 @@ class AuthServiceTest {
         assertThat(pair.getAccessToken()).isEqualTo("ACCESS");
         assertThat(pair.getRefreshToken()).isEqualTo("REFRESH");
         assertThat(existingUser.getLastLoginAt()).isAfter(before);
+        verify(userRepository).saveAndFlush(existingUser);
         verify(refreshTokenRepository).save(any(RefreshToken.class));
     }
 

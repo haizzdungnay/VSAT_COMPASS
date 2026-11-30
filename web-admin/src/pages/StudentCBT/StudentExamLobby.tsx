@@ -25,6 +25,7 @@ export const StudentExamLobby: React.FC<StudentExamLobbyProps> = ({ onStartExam 
   const [loading, setLoading] = useState<boolean>(true);
   const [startingId, setStartingId] = useState<number | null>(null);
   const [isProctoringEnabled, setIsProctoringEnabled] = useState<boolean>(false);
+  const [startError, setStartError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -54,6 +55,7 @@ export const StudentExamLobby: React.FC<StudentExamLobbyProps> = ({ onStartExam 
 
   const handleStartExam = async (exam: PublicExamSummary, mode: StudentExamMode = 'MOCK_EXAM', examWindowId?: number) => {
     try {
+      setStartError(null);
       setStartingId(exam.id);
       const effectiveMode: StudentExamMode = (mode === 'MOCK_EXAM' && isProctoringEnabled) ? 'SCHEDULED_MOCK' : mode;
       const session = await startStudentSession({
@@ -65,6 +67,7 @@ export const StudentExamLobby: React.FC<StudentExamLobbyProps> = ({ onStartExam 
       onStartExam(session, exam.title, exam.durationMinutes);
     } catch (err: unknown) {
       console.warn('Start session error:', err);
+      setStartError(err instanceof Error ? err.message : 'Không thể bắt đầu phiên thi. Vui lòng thử lại.');
     } finally {
       setStartingId(null);
     }
@@ -216,6 +219,25 @@ export const StudentExamLobby: React.FC<StudentExamLobbyProps> = ({ onStartExam 
           <span>{isProctoringEnabled ? 'Giám sát: BẬT' : 'Bật chế độ Giám sát'}</span>
         </button>
       </div>
+
+      {startError && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-error-container/30 border border-error/40 text-error flex items-center justify-between gap-3 text-sm"
+        >
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-[20px]">error</span>
+            <span className="font-medium">{startError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStartError(null)}
+            className="text-xs font-semibold underline hover:no-underline"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
 
       {/* Ca thi sắp & đang diễn ra */}
       {windows.length > 0 && (

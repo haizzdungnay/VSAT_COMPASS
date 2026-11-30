@@ -213,7 +213,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
         >
           <div className="text-[11px] text-outline font-semibold">Tất cả ngành</div>
           <div className="flex items-baseline gap-1 mt-0.5">
-            <span className="text-lg font-bold text-on-surface">{data?.items.length || 0}</span>
+            <span className="text-lg font-bold text-on-surface">{data?.items?.length || 0}</span>
             <span className="text-[10px] text-outline">ngành</span>
           </div>
           <div className="text-[10px] text-outline mt-0.5 truncate">Toàn bộ danh mục</div>
@@ -379,21 +379,21 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
                   <div className="pt-2 border-t border-outline-variant/20 flex items-center justify-between text-xs">
                     <div>
                       <span className="text-[11px] text-outline">Điểm chuẩn: </span>
-                      <span className="font-mono font-bold text-on-surface">{item.cutoffScore.toFixed(1)}</span>
+                      <span className="font-mono font-bold text-on-surface">{Number(item.cutoffScore ?? 0).toFixed(1)}</span>
                     </div>
 
                     <div className="flex items-center gap-1 font-mono font-bold text-xs">
                       <span className="text-[11px] text-outline font-normal">Chênh lệch:</span>
                       <span
                         className={
-                          item.delta >= 15
+                          Number(item.delta ?? 0) >= 15
                             ? 'text-emerald-700'
-                            : item.delta >= 0
+                            : Number(item.delta ?? 0) >= 0
                             ? 'text-amber-700'
                             : 'text-rose-600'
                         }
                       >
-                        {deltaPrefix}{item.delta.toFixed(1)} đ
+                        {deltaPrefix}{Number(item.delta ?? 0).toFixed(1)} đ
                       </span>
                     </div>
                   </div>

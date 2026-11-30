@@ -252,8 +252,17 @@ public class AdminExamServiceImpl implements AdminExamService {
         Exam exam = loadExam(examId);
         requireStatus(exam, ExamStatus.DRAFT, "discard draft exam");
 
+        // Clear persisted variants before deleting exam so exam_variant_questions FK does not block cascade
+        clearPersistedVariants(examId);
         examRepository.delete(exam);
         log.info("Admin draft exam discarded examId={} code={}", examId, exam.getExamCode());
+    }
+
+    private void clearPersistedVariants(Long examId) {
+        if (examVariantRepository != null) {
+            examVariantRepository.deleteByExamId(examId);
+            examVariantRepository.flush();
+        }
     }
 
     // ---------- COMPOSITION ----------
@@ -299,6 +308,8 @@ public class AdminExamServiceImpl implements AdminExamService {
         Exam exam = loadExam(examId);
         requireDraftCompositionState(exam, "remove questions from");
 
+        // Invalidate existing draft variants before removing the exam_question row
+        clearPersistedVariants(examId);
         int deleted = examQuestionRepository.deleteByExamIdAndQuestionId(examId, questionId);
         if (deleted == 0) {
             throw AppException.notFound("ExamQuestion",

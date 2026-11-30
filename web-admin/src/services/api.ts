@@ -75,28 +75,43 @@ export function setStoredToken(token: string, role: 'ADMIN' | 'STUDENT' = 'ADMIN
   }
 }
 
+const inFlightLogins = new Map<string, Promise<string | null>>();
+
 export async function loginWithCredentials(
   email: string,
   password: string,
   role: 'ADMIN' | 'STUDENT' = 'ADMIN'
 ): Promise<string | null> {
-  try {
-    const res = await fetch(`${BASE_URL}/auth/login`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify({ email, password })
-    });
-    if (!res.ok) return null;
-    const json = await res.json();
-    const token = json?.data?.accessToken || json?.data?.token || null;
-    if (token) setStoredToken(token, role);
-    return token;
-  } catch {
-    return null;
+  const dedupeKey = `${role}:${email.toLowerCase().trim()}`;
+  const existing = inFlightLogins.get(dedupeKey);
+  if (existing) {
+    return existing;
   }
+
+  const requestPromise = (async () => {
+    try {
+      const res = await fetch(`${BASE_URL}/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({ email, password })
+      });
+      if (!res.ok) return null;
+      const json = await res.json();
+      const token = json?.data?.accessToken || json?.data?.token || null;
+      if (token) setStoredToken(token, role);
+      return token;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    inFlightLogins.delete(dedupeKey);
+  });
+
+  inFlightLogins.set(dedupeKey, requestPromise);
+  return requestPromise;
 }
 
 export async function loginAdmin(email = 'admin@vsat.com', password = 'Admin@123'): Promise<string | null> {
@@ -2203,18 +2218,15 @@ export async function fetchPublicExamDetail(examId: number): Promise<PublicExamS
 
 export async function fetchPublicExamWindows(): Promise<PublicExamWindow[]> {
   try {
-    let res = await fetch(`${BASE_URL}/exam-windows`, { headers: { 'Accept': 'application/json' } });
-    if (!res.ok) {
-      res = await authenticatedFetch(`${BASE_URL}/admin/exam-windows`);
-    }
+    const res = await fetch(`${BASE_URL}/exam-windows`, { headers: { 'Accept': 'application/json' } });
     if (res.ok) {
       const json = await res.json();
       const list = json?.data;
-      if (Array.isArray(list) && list.length > 0) {
+      if (Array.isArray(list)) {
         return list.map((w: any) => ({
           id: w.id,
           windowCode: w.windowCode || `WINDOW_${w.id}`,
-          name: w.name || w.windowCode || 'Ca thi V-SAT',
+          name: w.title || w.name || w.windowCode || 'Ca thi V-SAT',
           examId: w.examId || 1,
           examCode: w.examCode || 'VSAT_2026',
           examTitle: w.examTitle || 'Đề thi V-SAT',
@@ -2230,61 +2242,52 @@ export async function fetchPublicExamWindows(): Promise<PublicExamWindow[]> {
   } catch (err) {
     console.warn('[fetchPublicExamWindows] failed:', err);
   }
-  return fallbackPublicExamWindows;
+  return [];
 }
 
 export async function startStudentSession(payload: StartSessionPayload): Promise<StudentSessionInfo> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/sessions/start`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      const json = await res.json();
-      const info = json?.data;
-      if (info) {
-        return {
-          id: info.id,
-          examId: info.examId ?? payload.examId,
-          mode: info.mode ?? payload.mode,
-          status: info.status || 'IN_PROGRESS',
-          score: info.score,
-          scorePercentage: info.scorePercentage,
-          rawScore: info.rawScore,
-          maxRawScore: info.maxRawScore,
-          correctCount: info.correctCount,
-          totalQuestions: info.totalQuestions ?? (info.orderedQuestionIds?.length || fallbackSessionQuestions.length),
-          timeSpentSeconds: info.timeSpentSeconds || 0,
-          startedAt: info.startedAt || new Date().toISOString(),
-          orderedQuestionIds: info.orderedQuestionIds || fallbackSessionQuestions.map(q => q.id),
-          scoreReleased: info.scoreReleased,
-          answersReleased: info.answersReleased,
-          resultPolicy: info.resultPolicy,
-          resultAvailableAt: info.resultAvailableAt,
-          variantId: info.variantId,
-          variantCode: info.variantCode
-        };
-      }
-    }
-  } catch (err) {
-    console.warn('[startStudentSession] Backend unavailable, creating local demo session:', err);
+  const apiMode = payload.mode === 'SCHEDULED_MOCK' ? 'MOCK_EXAM' : payload.mode;
+  const res = await authenticatedFetch(`${BASE_URL}/sessions/start`, {
+    method: 'POST',
+    body: JSON.stringify({
+      ...payload,
+      mode: apiMode
+    })
+  });
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.message || `Không thể khởi tạo phiên thi (HTTP ${res.status}).`);
   }
 
-  const mockSessionId = Math.floor(Date.now() / 1000);
-  const session: StudentSessionInfo = {
-    id: mockSessionId,
-    examId: payload.examId,
-    mode: payload.mode,
-    status: 'IN_PROGRESS',
-    totalQuestions: fallbackSessionQuestions.length,
-    timeSpentSeconds: 0,
-    startedAt: new Date().toISOString(),
-    orderedQuestionIds: fallbackSessionQuestions.map(q => q.id)
+  const json = await res.json();
+  const info = json?.data;
+  if (!info) {
+    throw new Error('Phản hồi khởi tạo phiên thi từ máy chủ không hợp lệ.');
+  }
+
+  return {
+    id: info.id,
+    examId: info.examId ?? payload.examId,
+    mode: info.mode ?? apiMode,
+    status: info.status || 'IN_PROGRESS',
+    score: info.score,
+    scorePercentage: info.scorePercentage,
+    rawScore: info.rawScore,
+    maxRawScore: info.maxRawScore,
+    correctCount: info.correctCount,
+    totalQuestions: info.totalQuestions ?? (info.orderedQuestionIds?.length || fallbackSessionQuestions.length),
+    timeSpentSeconds: info.timeSpentSeconds || 0,
+    startedAt: info.startedAt || new Date().toISOString(),
+    orderedQuestionIds: info.orderedQuestionIds || fallbackSessionQuestions.map(q => q.id),
+    scoreReleased: info.scoreReleased,
+    answersReleased: info.answersReleased,
+    resultPolicy: info.resultPolicy,
+    resultAvailableAt: info.resultAvailableAt,
+    variantId: info.variantId,
+    variantCode: info.variantCode,
+    proctoringEnabled: payload.mode === 'SCHEDULED_MOCK'
   };
-  try {
-    localStorage.removeItem(`${LOCAL_CBT_ANSWERS_PREFIX}${mockSessionId}`);
-  } catch {}
-  return session;
 }
 
 export async function fetchSessionQuestion(sessionId: number, questionId: number): Promise<StudentQuestionContent | null> {
@@ -2736,8 +2739,34 @@ export async function predictUniversityAdmission(
     });
     if (res.ok) {
       const json = await res.json();
-      if (json?.data) {
-        return json.data;
+      const d = json?.data;
+      if (d) {
+        const rawList = Array.isArray(d.items)
+          ? d.items
+          : Array.isArray(d.predictions)
+          ? d.predictions
+          : [];
+        const items: AdmissionPredictionItem[] = rawList.map((row: Record<string, unknown>) => ({
+          id: Number(row.id ?? row.benchmarkId ?? 0) || undefined,
+          universityCode: String(row.universityCode ?? ''),
+          universityName: String(row.universityName ?? ''),
+          majorCode: String(row.majorCode ?? ''),
+          majorName: String(row.majorName ?? ''),
+          subjectCombo: String(row.subjectCombo ?? ''),
+          year: Number(row.year ?? 2025),
+          cutoffScore: Number(row.cutoffScore ?? 0),
+          delta: Number(row.delta ?? 0),
+          tier: (row.tier || row.classification || 'RISK') as 'SAFE' | 'FIT' | 'RISK',
+          notes: (row.notes as string | null | undefined) ?? null
+        }));
+        return {
+          totalScore: Number(d.totalScore ?? payload.totalScore),
+          subjectCombo: typeof d.subjectCombo === 'string' ? d.subjectCombo : payload.subjectCombo,
+          items,
+          safeCount: Number(d.safeCount ?? items.filter(i => i.tier === 'SAFE').length),
+          fitCount: Number(d.fitCount ?? items.filter(i => i.tier === 'FIT').length),
+          riskCount: Number(d.riskCount ?? items.filter(i => i.tier === 'RISK').length)
+        };
       }
     }
   } catch (err) {

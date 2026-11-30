@@ -319,10 +319,9 @@ async function runCheck() {
       }
     }
     if (tempDraftExamId) {
-      try {
-        await apiCall(`/admin/exams/${tempDraftExamId}`, { method: 'DELETE' }, 'CONTENT_ADMIN');
-      } catch {
-        // best effort cleanup
+      const delExamRes = await apiCall(`/admin/exams/${tempDraftExamId}`, { method: 'DELETE' }, 'CONTENT_ADMIN');
+      if (delExamRes.status !== 200) {
+        fail(`DELETE /admin/exams/${tempDraftExamId} (draft with variants) failed: status=${delExamRes.status} body=${JSON.stringify(delExamRes.json)}`);
       }
     }
   }
