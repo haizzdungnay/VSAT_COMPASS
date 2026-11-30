@@ -366,40 +366,39 @@ export async function fetchExams(params?: {
   page?: number;
   size?: number;
 }): Promise<ExamItem[]> {
-  try {
-    const searchParams = new URLSearchParams();
-    if (params?.status && params.status !== 'ALL') searchParams.append('status', params.status);
-    if (params?.subjectId) searchParams.append('subjectId', params.subjectId.toString());
-    searchParams.append('page', (params?.page ?? 0).toString());
-    searchParams.append('size', (params?.size ?? 50).toString());
+  const searchParams = new URLSearchParams();
+  if (params?.status && params.status !== 'ALL') searchParams.append('status', params.status);
+  if (params?.subjectId) searchParams.append('subjectId', params.subjectId.toString());
+  searchParams.append('page', (params?.page ?? 0).toString());
+  searchParams.append('size', (params?.size ?? 50).toString());
 
-    const res = await authenticatedFetch(`${BASE_URL}/admin/exams?${searchParams.toString()}`);
-    if (res.ok) {
-      const json = await res.json();
-      const content = json.data?.content || json.data;
-      if (Array.isArray(content)) {
-        return content.map((item: any) => ({
-          id: item.id,
-          examCode: item.examCode || `VSAT_${item.id}`,
-          title: item.title,
-          subjectId: item.subjectId || 1,
-          subjectName: getSubjectNameById(item.subjectId || 1),
-          questionCount: item.questionCount ?? 0,
-          durationMinutes: item.durationMinutes || 90,
-          difficulty: item.difficulty || 'MEDIUM',
-          pricingType: item.pricingType || 'FREE',
-          status: item.status || 'DRAFT',
-          tags: item.tags || 'vsat,2026',
-          totalAttempts: item.totalAttempts || 0,
-          avgScore: item.avgScore || 0,
-          updatedAt: item.updatedAt ? item.updatedAt.substring(0, 10) : '06/10/2026'
-        }));
-      }
-    }
-  } catch (err) {
-    console.warn('fetchExams failed:', err);
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams?${searchParams.toString()}`);
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể tải danh sách đề thi (HTTP ${res.status})`);
   }
-  return fallbackExams;
+  const json = await res.json();
+  const content = json.data?.content || json.data;
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  return content.map((item: any) => ({
+    id: item.id,
+    examCode: item.examCode || `VSAT_${item.id}`,
+    title: item.title,
+    subjectId: item.subjectId || 1,
+    subjectName: getSubjectNameById(item.subjectId || 1),
+    questionCount: item.questionCount ?? 0,
+    durationMinutes: item.durationMinutes || 90,
+    difficulty: item.difficulty || 'MEDIUM',
+    pricingType: item.pricingType || 'FREE',
+    status: item.status || 'DRAFT',
+    tags: item.tags || 'vsat,2026',
+    totalAttempts: item.totalAttempts || 0,
+    avgScore: item.avgScore || 0,
+    lockVersion: item.lockVersion ?? 0,
+    updatedAt: item.updatedAt ? item.updatedAt.substring(0, 10) : ''
+  }));
 }
 
 export async function fetchExamDetail(id: number): Promise<ExamDetail | null> {
@@ -446,71 +445,61 @@ export async function createExam(exam: Partial<ExamDetail>): Promise<ExamDetail>
     scoringProfileCode: exam.scoringProfileCode
   };
 
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/exams`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      const json = await res.json();
-      const created = json.data;
-      return {
-        ...exam,
-        id: created.id,
-        examCode: created.examCode,
-        title: created.title,
-        status: created.status || 'DRAFT',
-        questionCount: created.questionCount || 0,
-        scoringProfileCode: created.scoringProfileCode || exam.scoringProfileCode
-      } as ExamDetail;
-    }
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
     const errorJson = await res.json().catch(() => ({}));
-    throw new Error(errorJson?.error?.message || 'Không thể tạo đề thi');
-  } catch (err) {
-    console.warn('createExam API failed, using fallback:', err);
-    return {
-      ...exam,
-      id: Date.now() % 100000,
-      status: 'DRAFT',
-      questionCount: 0
-    } as ExamDetail;
+    throw new Error(errorJson?.error?.message || errorJson?.message || `Không thể tạo đề thi (HTTP ${res.status})`);
   }
+  const json = await res.json();
+  const created = json.data;
+  return {
+    ...exam,
+    id: created.id,
+    examCode: created.examCode,
+    title: created.title,
+    status: created.status || 'DRAFT',
+    questionCount: created.questionCount || 0,
+    lockVersion: created.lockVersion ?? 0,
+    scoringProfileCode: created.scoringProfileCode || exam.scoringProfileCode
+  } as ExamDetail;
 }
 
 export async function updateExam(id: number, exam: Partial<ExamDetail>): Promise<void> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        title: exam.title,
-        subjectId: exam.subjectId,
-        description: exam.description,
-        durationMinutes: exam.durationMinutes,
-        difficulty: exam.difficulty,
-        tags: exam.tags,
-        scoringProfileCode: exam.scoringProfileCode,
-        lockVersion: exam.lockVersion
-      })
-    });
-    if (res.status === 409) {
-      const errJson = await res.json().catch(() => ({}));
-      const message = errJson?.error?.message || 'Xung đột chỉnh sửa đồng thời (CONCURRENT_MODIFICATION). Đề thi đã được người khác cập nhật trước đó, vui lòng tải lại trang.';
-      alert(message);
-      throw new Error(message);
-    }
-  } catch (err) {
-    console.warn(`updateExam(${id}) failed:`, err);
-    throw err;
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      title: exam.title,
+      subjectId: exam.subjectId,
+      description: exam.description,
+      durationMinutes: exam.durationMinutes,
+      difficulty: exam.difficulty,
+      tags: exam.tags,
+      scoringProfileCode: exam.scoringProfileCode,
+      lockVersion: exam.lockVersion
+    })
+  });
+  if (res.status === 409) {
+    const errJson = await res.json().catch(() => ({}));
+    const message = errJson?.error?.message || 'Xung đột chỉnh sửa đồng thời (CONCURRENT_MODIFICATION). Đề thi đã được người khác cập nhật trước đó, vui lòng tải lại trang.';
+    alert(message);
+    throw new Error(message);
+  }
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể cập nhật đề thi (HTTP ${res.status})`);
   }
 }
 
 export async function discardDraftExam(id: number): Promise<void> {
-  try {
-    await authenticatedFetch(`${BASE_URL}/admin/exams/${id}`, {
-      method: 'DELETE'
-    });
-  } catch (err) {
-    console.warn(`discardDraftExam(${id}) failed:`, err);
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${id}`, {
+    method: 'DELETE'
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể xóa bản nháp đề thi (HTTP ${res.status})`);
   }
 }
 
@@ -551,39 +540,37 @@ export async function fetchBankQuestions(params?: {
   questionType?: string;
   q?: string;
 }): Promise<FullQuestionItem[]> {
-  try {
-    const query = new URLSearchParams();
-    if (params?.status && params.status !== 'ALL') query.append('status', params.status);
-    if (params?.subjectId) query.append('subjectId', params.subjectId.toString());
-    if (params?.questionType && params.questionType !== 'ALL') query.append('questionType', params.questionType);
-    if (params?.q) query.append('q', params.q);
+  const query = new URLSearchParams();
+  if (params?.status && params.status !== 'ALL') query.append('status', params.status);
+  if (params?.subjectId) query.append('subjectId', params.subjectId.toString());
+  if (params?.questionType && params.questionType !== 'ALL') query.append('questionType', params.questionType);
+  if (params?.q) query.append('q', params.q);
 
-    const res = await authenticatedFetch(`${BASE_URL}/admin/questions/picker?${query.toString()}`);
-    if (res.ok) {
-      const json = await res.json();
-      const content = json.data?.content || json.data;
-      if (Array.isArray(content) && content.length > 0) {
-        return content.map((q: any) => ({
-          id: q.id,
-          questionCode: q.questionCode || `Q_${q.id}`,
-          subjectId: q.subjectId || 1,
-          subjectName: getSubjectNameById(q.subjectId || 1),
-          topicName: 'Kiến thức cốt lõi',
-          questionType: q.questionType || 'SINGLE_CHOICE',
-          cognitiveLevel: q.cognitiveLevel || 'UNDERSTANDING',
-          difficulty: q.difficulty || 'MEDIUM',
-          questionText: q.questionTextSnippet || 'Nội dung câu hỏi...',
-          status: q.status || 'APPROVED',
-          rawPoints: 6.0,
-          audioUrl: q.audioUrl || q.questionGroup?.audioUrl,
-          updatedAt: q.updatedAt ? q.updatedAt.substring(0, 10) : '06/10/2026'
-        }));
-      }
-    }
-  } catch (err) {
-    console.warn('fetchBankQuestions failed, using fallback:', err);
+  const res = await authenticatedFetch(`${BASE_URL}/admin/questions/picker?${query.toString()}`);
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể tải ngân hàng câu hỏi (HTTP ${res.status})`);
   }
-  return fallbackQuestions;
+  const json = await res.json();
+  const content = json.data?.content || json.data;
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  return content.map((q: any) => ({
+    id: q.id,
+    questionCode: q.questionCode || `Q_${q.id}`,
+    subjectId: q.subjectId || 1,
+    subjectName: getSubjectNameById(q.subjectId || 1),
+    topicName: 'Kiến thức cốt lõi',
+    questionType: q.questionType || 'SINGLE_CHOICE',
+    cognitiveLevel: q.cognitiveLevel || 'UNDERSTANDING',
+    difficulty: q.difficulty || 'MEDIUM',
+    questionText: q.questionTextSnippet || 'Nội dung câu hỏi...',
+    status: q.status || 'APPROVED',
+    rawPoints: 6.0,
+    audioUrl: q.audioUrl || q.questionGroup?.audioUrl,
+    updatedAt: q.updatedAt ? q.updatedAt.substring(0, 10) : ''
+  }));
 }
 
 export interface ReviewActionResult {
@@ -839,47 +826,33 @@ export async function createBankQuestion(q: Partial<FullQuestionItem>): Promise<
     lockVersion: q.lockVersion
   };
 
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/collaborator/questions`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      const json = await res.json();
-      const created = json.data;
-      return {
-        ...q,
-        id: created.id,
-        questionCode: created.questionCode,
-        status: created.status || 'DRAFT',
-        lockVersion: created.lockVersion || 1,
-        audioUrl: created.audioUrl || audioUrl,
-        maxPlays: created.maxPlays || maxPlays
-      } as FullQuestionItem;
-    }
-    if (res.status === 409) {
-      const errJson = await res.json().catch(() => ({}));
-      const message = errJson?.error?.message || errJson?.message || 'Xung đột phiên bản (CONCURRENT_MODIFICATION).';
-      const err: any = new Error(message);
-      err.status = 409;
-      err.code = errJson?.error?.code || 'CONCURRENT_MODIFICATION';
-      throw err;
-    }
-  } catch (err: any) {
-    if (err?.status === 409) throw err;
-    console.warn('createBankQuestion failed, saving locally:', err);
+  const res = await authenticatedFetch(`${BASE_URL}/collaborator/questions`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (res.ok) {
+    const json = await res.json();
+    const created = json.data;
+    return {
+      ...q,
+      id: created.id,
+      questionCode: created.questionCode,
+      status: created.status || 'DRAFT',
+      lockVersion: created.lockVersion || 1,
+      audioUrl: created.audioUrl || audioUrl,
+      maxPlays: created.maxPlays || maxPlays
+    } as FullQuestionItem;
   }
-
-  return {
-    ...q,
-    id: Date.now() % 100000,
-    questionCode: `Q_${Date.now() % 10000}`,
-    status: 'APPROVED',
-    lockVersion: 1,
-    audioUrl,
-    maxPlays,
-    updatedAt: '06/10/2026'
-  } as FullQuestionItem;
+  const errJson = await res.json().catch(() => ({}));
+  const message = errJson?.error?.message || errJson?.message || (
+    res.status === 409
+      ? 'Xung đột phiên bản (CONCURRENT_MODIFICATION).'
+      : `Không thể tạo câu hỏi (HTTP ${res.status})`
+  );
+  const err: any = new Error(message);
+  err.status = res.status;
+  err.code = errJson?.error?.code || (res.status === 409 ? 'CONCURRENT_MODIFICATION' : undefined);
+  throw err;
 }
 
 export async function updateBankQuestion(id: number, q: Partial<FullQuestionItem>): Promise<FullQuestionItem | null> {
@@ -956,38 +929,38 @@ export async function fetchExamQuestions(examId: number): Promise<ExamQuestionDe
 }
 
 export async function addQuestionToExam(examId: number, questionId: number): Promise<boolean> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/questions`, {
-      method: 'POST',
-      body: JSON.stringify({ questionId })
-    });
-    return res.ok;
-  } catch {
-    return false;
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/questions`, {
+    method: 'POST',
+    body: JSON.stringify({ questionId })
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể thêm câu hỏi vào đề (HTTP ${res.status})`);
   }
+  return true;
 }
 
 export async function removeQuestionFromExam(examId: number, questionId: number): Promise<boolean> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/questions/${questionId}`, {
-      method: 'DELETE'
-    });
-    return res.ok;
-  } catch {
-    return false;
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/questions/${questionId}`, {
+    method: 'DELETE'
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể xóa câu hỏi khỏi đề (HTTP ${res.status})`);
   }
+  return true;
 }
 
 export async function reorderExamQuestions(examId: number, questionIds: number[]): Promise<boolean> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/questions/reorder`, {
-      method: 'PUT',
-      body: JSON.stringify({ questionIds })
-    });
-    return res.ok;
-  } catch {
-    return false;
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/questions/reorder`, {
+    method: 'PUT',
+    body: JSON.stringify({ questionIds })
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể sắp xếp câu hỏi (HTTP ${res.status})`);
   }
+  return true;
 }
 
 export async function fetchQuestionPicker(params?: {
@@ -1039,77 +1012,40 @@ export async function fetchQuestionPicker(params?: {
 }
 
 export async function fetchBlueprints(subjectId?: number): Promise<BlueprintItem[]> {
-  try {
-    const url = subjectId ? `${BASE_URL}/admin/blueprints?subjectId=${subjectId}` : `${BASE_URL}/admin/blueprints`;
-    const res = await authenticatedFetch(url);
-    if (res.ok) {
-      const json = await res.json();
-      if (Array.isArray(json.data) && json.data.length > 0) {
-        return json.data;
-      }
-    }
-  } catch (err) {
-    console.warn('fetchBlueprints API failed:', err);
+  const url = subjectId ? `${BASE_URL}/admin/blueprints?subjectId=${subjectId}` : `${BASE_URL}/admin/blueprints`;
+  const res = await authenticatedFetch(url);
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể tải danh sách ma trận (HTTP ${res.status})`);
   }
-  return subjectId ? fallbackBlueprints.filter(b => b.subjectId === subjectId) : fallbackBlueprints;
+  const json = await res.json();
+  return Array.isArray(json.data) ? json.data : [];
 }
 
 export async function createBlueprint(payload: Partial<BlueprintItem>): Promise<BlueprintItem> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/blueprints`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return json.data;
-    }
+  const res = await authenticatedFetch(`${BASE_URL}/admin/blueprints`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
     const errJson = await res.json().catch(() => ({}));
-    throw new Error(errJson?.error?.message || errJson?.message || 'Tạo ma trận thất bại');
-  } catch (err) {
-    console.warn('createBlueprint failed, using local mock:', err);
-    return {
-      id: Date.now() % 100000,
-      code: payload.code || `VSAT_BP_${Date.now() % 10000}`,
-      name: payload.name || 'Ma trận V-SAT tùy chỉnh',
-      subjectId: payload.subjectId || 1,
-      subjectCode: payload.subjectCode || 'MATH',
-      subjectName: payload.subjectName || getSubjectNameById(payload.subjectId || 1),
-      totalQuestions: payload.totalQuestions || 25,
-      maxRawScore: payload.maxRawScore || 150.0,
-      version: 1,
-      cells: payload.cells || []
-    };
+    throw new Error(errJson?.error?.message || errJson?.message || `Tạo ma trận thất bại (HTTP ${res.status})`);
   }
+  const json = await res.json();
+  return json.data;
 }
 
 export async function updateBlueprint(id: number, payload: Partial<BlueprintItem>): Promise<BlueprintItem> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/blueprints/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return json.data;
-    }
+  const res = await authenticatedFetch(`${BASE_URL}/admin/blueprints/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
     const errJson = await res.json().catch(() => ({}));
-    throw new Error(errJson?.error?.message || errJson?.message || 'Cập nhật ma trận thất bại');
-  } catch (err) {
-    console.warn(`updateBlueprint(${id}) failed, using local mock:`, err);
-    return {
-      id,
-      code: payload.code || `VSAT_BP_${id}`,
-      name: payload.name || 'Ma trận V-SAT cập nhật',
-      subjectId: payload.subjectId || 1,
-      subjectCode: payload.subjectCode || 'MATH',
-      subjectName: payload.subjectName || getSubjectNameById(payload.subjectId || 1),
-      totalQuestions: payload.totalQuestions || 25,
-      maxRawScore: payload.maxRawScore || 150.0,
-      version: (payload.version || 1) + 1,
-      cells: payload.cells || []
-    };
+    throw new Error(errJson?.error?.message || errJson?.message || `Cập nhật ma trận thất bại (HTTP ${res.status})`);
   }
+  const json = await res.json();
+  return json.data;
 }
 
 export async function deleteBlueprint(id: number): Promise<boolean> {
@@ -1125,48 +1061,26 @@ export async function deleteBlueprint(id: number): Promise<boolean> {
 }
 
 export async function generateByMatrix(examId: number, blueprintId = 1, variantCount = 4, maxExposureRate = 0.3): Promise<any> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/generate-by-matrix`, {
-      method: 'POST',
-      body: JSON.stringify({ blueprintId, variantCount, maxExposureRate })
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return json.data;
-    }
-  } catch (err) {
-    console.warn(`generateByMatrix(${examId}) failed:`, err);
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/generate-by-matrix`, {
+    method: 'POST',
+    body: JSON.stringify({ blueprintId, variantCount, maxExposureRate })
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể sinh đề theo ma trận (HTTP ${res.status})`);
   }
-  return {
-    examId,
-    selectedQuestions: 25,
-    rawScore: 150.0,
-    variants: ['101', '102', '103', '104'],
-    generationWarnings: []
-  };
+  const json = await res.json();
+  return json.data;
 }
 
 export async function fetchExamVariants(examId: number): Promise<ExamVariantItem[]> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/variants`);
-    if (res.ok) {
-      const json = await res.json();
-      if (Array.isArray(json.data) && json.data.length > 0) {
-        return json.data;
-      }
-    }
-  } catch (err) {
-    console.warn(`fetchExamVariants(${examId}) failed:`, err);
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/variants`);
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể tải mã đề hoán vị (HTTP ${res.status})`);
   }
-
-  return ['101', '102', '103', '104'].map((code, idx) => ({
-    id: examId * 1000 + idx + 1,
-    examId,
-    variantCode: code,
-    randomSeed: `seed_vsat_2026_${code}`,
-    contentHash: `sha256:${code}ab89`,
-    questionCount: 25
-  }));
+  const json = await res.json();
+  return Array.isArray(json.data) ? json.data : [];
 }
 
 export async function generateExamVariants(
@@ -1179,21 +1093,16 @@ export async function generateExamVariants(
     randomSeed?: string;
   }
 ): Promise<ExamVariantItem[]> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/variants/generate`, {
-      method: 'POST',
-      body: JSON.stringify(config || { variantCount: 4 })
-    });
-    if (res.ok) {
-      const json = await res.json();
-      if (Array.isArray(json.data)) {
-        return json.data;
-      }
-    }
-  } catch (err) {
-    console.warn(`generateExamVariants(${examId}) failed:`, err);
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${examId}/variants/generate`, {
+    method: 'POST',
+    body: JSON.stringify(config || { variantCount: 4 })
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể sinh mã đề hoán vị (HTTP ${res.status})`);
   }
-  return fetchExamVariants(examId);
+  const json = await res.json();
+  return Array.isArray(json.data) ? json.data : [];
 }
 
 export async function fetchSubjects(): Promise<Array<{ id: number; code: string; name: string }>> {
@@ -1384,25 +1293,20 @@ export function fetchSchedulesLocal(): ExamScheduleItem[] {
 }
 
 export async function fetchSchedules(status?: string, examId?: number): Promise<ExamScheduleItem[]> {
-  try {
-    const params = new URLSearchParams();
-    if (status && status !== "ALL") params.set("status", status);
-    if (examId) params.set("examId", String(examId));
-    const qs = params.toString() ? "?" + params.toString() : "";
-    const res = await authenticatedFetch(BASE_URL + "/admin/exam-windows" + qs);
-    if (!res.ok) {
-      console.warn("[fetchSchedules] Backend " + res.status + ", using local fallback");
-      return fetchSchedulesLocal();
-    }
-    const json = await res.json();
-    if (json?.data && Array.isArray(json.data)) {
-      return json.data;
-    }
-    return [];
-  } catch (err) {
-    console.warn("[fetchSchedules] Network error, using local fallback", err);
-    return fetchSchedulesLocal();
+  const params = new URLSearchParams();
+  if (status && status !== "ALL") params.set("status", status);
+  if (examId) params.set("examId", String(examId));
+  const qs = params.toString() ? "?" + params.toString() : "";
+  const res = await authenticatedFetch(BASE_URL + "/admin/exam-windows" + qs);
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể tải danh sách ca thi (HTTP ${res.status})`);
   }
+  const json = await res.json();
+  if (json?.data && Array.isArray(json.data)) {
+    return json.data;
+  }
+  return [];
 }
 
 export async function createSchedule(data: {
@@ -1455,6 +1359,18 @@ export async function updateScheduleStatus(id: number, status: "UPCOMING" | "RUN
   return json.data;
 }
 
+export async function releaseScheduleResults(id: number, released: boolean): Promise<ExamScheduleItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/exam-windows/${id}/release-results?released=${released}`, {
+    method: 'PATCH'
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => null);
+    throw new Error(err?.error?.message || err?.message || `Lỗi cập nhật công bố kết quả (${res.status})`);
+  }
+  const json = await res.json();
+  return json.data;
+}
+
 export async function deleteSchedule(id: number): Promise<void> {
   const res = await authenticatedFetch(BASE_URL + "/admin/exam-windows/" + id, {
     method: "DELETE"
@@ -1463,6 +1379,90 @@ export async function deleteSchedule(id: number): Promise<void> {
     const err = await res.json().catch(() => null);
     throw new Error(err?.message || "Loi xoa ca thi (" + res.status + ")");
   }
+}
+
+// -------------------------------------------------------------
+// Admin Exam Sessions Monitoring & Export
+// -------------------------------------------------------------
+
+export interface AdminSessionPageResult {
+  content: import("../types/exam").AdminSessionSummary[];
+  totalElements: number;
+  totalPages: number;
+  number: number;
+  size: number;
+}
+
+export async function fetchAdminSessions(params: {
+  examWindowId?: number;
+  examId?: number;
+  status?: string;
+  minViolations?: number;
+  q?: string;
+  page?: number;
+  size?: number;
+}): Promise<AdminSessionPageResult> {
+  const qs = new URLSearchParams();
+  if (params.examWindowId) qs.set('examWindowId', String(params.examWindowId));
+  if (params.examId) qs.set('examId', String(params.examId));
+  if (params.status && params.status !== 'ALL') qs.set('status', params.status);
+  if (params.minViolations && params.minViolations > 0) qs.set('minViolations', String(params.minViolations));
+  if (params.q && params.q.trim()) qs.set('q', params.q.trim());
+  qs.set('page', String(params.page ?? 0));
+  qs.set('size', String(params.size ?? 20));
+
+  const res = await authenticatedFetch(`${BASE_URL}/admin/sessions?${qs.toString()}`);
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể tải danh sách phiên thi (HTTP ${res.status})`);
+  }
+  const json = await res.json();
+  const data = json?.data;
+  return {
+    content: Array.isArray(data?.content) ? data.content : [],
+    totalElements: Number(data?.totalElements ?? 0),
+    totalPages: Number(data?.totalPages ?? 0),
+    number: Number(data?.number ?? 0),
+    size: Number(data?.size ?? (params.size ?? 20))
+  };
+}
+
+export async function fetchAdminSessionDetail(id: number): Promise<import("../types/exam").AdminSessionDetail> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/sessions/${id}`);
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể tải chi tiết phiên thi (HTTP ${res.status})`);
+  }
+  const json = await res.json();
+  return json.data;
+}
+
+export async function exportAdminSessions(params: {
+  format: 'xlsx' | 'csv';
+  examWindowId?: number;
+  examId?: number;
+  status?: string;
+}): Promise<void> {
+  const qs = new URLSearchParams();
+  qs.set('format', params.format);
+  if (params.examWindowId) qs.set('examWindowId', String(params.examWindowId));
+  if (params.examId) qs.set('examId', String(params.examId));
+  if (params.status && params.status !== 'ALL') qs.set('status', params.status);
+
+  const res = await authenticatedFetch(`${BASE_URL}/admin/sessions/export?${qs.toString()}`);
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error?.message || errJson?.message || `Xuất bảng điểm thất bại (HTTP ${res.status})`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `vsat_sessions_export.${params.format}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 // -------------------------------------------------------------
@@ -1564,54 +1564,26 @@ export async function fetchUsers(params?: {
   query.append('page', (params?.page ?? 0).toString());
   query.append('size', (params?.size ?? 50).toString());
 
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/users?${query.toString()}`);
-    if (res.ok) {
-      const json = await res.json();
-      const pageData = json.data;
-      if (pageData && Array.isArray(pageData.content)) {
-        return {
-          content: pageData.content,
-          totalElements: pageData.totalElements ?? pageData.content.length,
-          totalPages: pageData.totalPages ?? 1,
-          page: pageData.number ?? (params?.page ?? 0),
-          size: pageData.size ?? (params?.size ?? 50)
-        };
-      }
+  const res = await authenticatedFetch(`${BASE_URL}/admin/users?${query.toString()}`);
+  if (res.ok) {
+    const json = await res.json();
+    const pageData = json.data;
+    if (pageData && Array.isArray(pageData.content)) {
+      return {
+        content: pageData.content,
+        totalElements: pageData.totalElements ?? pageData.content.length,
+        totalPages: pageData.totalPages ?? 1,
+        page: pageData.number ?? (params?.page ?? 0),
+        size: pageData.size ?? (params?.size ?? 50)
+      };
     }
-    if (res.status === 403) {
-      throw new Error('403 Forbidden: Tài khoản hiện tại không có quyền SUPER_ADMIN');
-    }
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error?.message || err?.message || `Lỗi tải danh sách người dùng (${res.status})`);
-  } catch (err: any) {
-    if (err?.message?.includes('403') || err?.message?.includes('SUPER_ADMIN')) {
-      throw err;
-    }
-    console.warn('[fetchUsers] Backend unavailable, using local fallback:', err);
-    let list = [...fallbackUsers];
-    if (params?.role && params.role !== 'ALL') {
-      list = list.filter(u => u.role === params.role);
-    }
-    if (params?.status && params.status !== 'ALL') {
-      list = list.filter(u => u.status === params.status);
-    }
-    if (params?.keyword && params.keyword.trim()) {
-      const kw = params.keyword.trim().toLowerCase();
-      list = list.filter(u =>
-        u.full_name.toLowerCase().includes(kw) ||
-        u.email.toLowerCase().includes(kw) ||
-        (u.phone && u.phone.includes(kw))
-      );
-    }
-    return {
-      content: list,
-      totalElements: list.length,
-      totalPages: 1,
-      page: 0,
-      size: 50
-    };
+    return { content: [], totalElements: 0, totalPages: 0, page: 0, size: params?.size ?? 50 };
   }
+  if (res.status === 403) {
+    throw new Error('403 Forbidden: Tài khoản hiện tại không có quyền SUPER_ADMIN');
+  }
+  const err = await res.json().catch(() => ({}));
+  throw new Error(err?.error?.message || err?.message || `Lỗi tải danh sách người dùng (${res.status})`);
 }
 
 export async function lockUser(id: number): Promise<{ ok: boolean; message?: string }> {
@@ -1740,37 +1712,23 @@ export async function fetchTickets(params?: {
   query.append('page', (params?.page ?? 0).toString());
   query.append('size', (params?.size ?? 50).toString());
 
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/admin/tickets?${query.toString()}`);
-    if (res.ok) {
-      const json = await res.json();
-      const pageData = json.data;
-      if (pageData && Array.isArray(pageData.content)) {
-        return {
-          content: pageData.content,
-          totalElements: pageData.totalElements ?? pageData.content.length,
-          totalPages: pageData.totalPages ?? 1,
-          page: pageData.number ?? (params?.page ?? 0),
-          size: pageData.size ?? (params?.size ?? 50)
-        };
-      }
+  const res = await authenticatedFetch(`${BASE_URL}/admin/tickets?${query.toString()}`);
+  if (res.ok) {
+    const json = await res.json();
+    const pageData = json.data;
+    if (pageData && Array.isArray(pageData.content)) {
+      return {
+        content: pageData.content,
+        totalElements: pageData.totalElements ?? pageData.content.length,
+        totalPages: pageData.totalPages ?? 1,
+        page: pageData.number ?? (params?.page ?? 0),
+        size: pageData.size ?? (params?.size ?? 50)
+      };
     }
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error?.message || err?.message || `Lỗi tải danh sách ticket (${res.status})`);
-  } catch (err: any) {
-    console.warn('[fetchTickets] Backend unavailable, using local fallback:', err);
-    let list = [...fallbackTickets];
-    if (params?.status && params.status !== 'ALL') {
-      list = list.filter(t => t.status === params.status);
-    }
-    return {
-      content: list,
-      totalElements: list.length,
-      totalPages: 1,
-      page: 0,
-      size: 50
-    };
+    return { content: [], totalElements: 0, totalPages: 0, page: 0, size: params?.size ?? 50 };
   }
+  const err = await res.json().catch(() => ({}));
+  throw new Error(err?.error?.message || err?.message || `Lỗi tải danh sách ticket (${res.status})`);
 }
 
 export async function updateTicket(
@@ -2298,7 +2256,13 @@ export async function startStudentSession(payload: StartSessionPayload): Promise
           totalQuestions: info.totalQuestions ?? (info.orderedQuestionIds?.length || fallbackSessionQuestions.length),
           timeSpentSeconds: info.timeSpentSeconds || 0,
           startedAt: info.startedAt || new Date().toISOString(),
-          orderedQuestionIds: info.orderedQuestionIds || fallbackSessionQuestions.map(q => q.id)
+          orderedQuestionIds: info.orderedQuestionIds || fallbackSessionQuestions.map(q => q.id),
+          scoreReleased: info.scoreReleased,
+          answersReleased: info.answersReleased,
+          resultPolicy: info.resultPolicy,
+          resultAvailableAt: info.resultAvailableAt,
+          variantId: info.variantId,
+          variantCode: info.variantCode
         };
       }
     }
@@ -2529,74 +2493,91 @@ export async function recordSessionAudioPlay(
 }
 
 export async function submitStudentSession(sessionId: number): Promise<StudentSessionInfo> {
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/sessions/${sessionId}/submit`, {
-      method: 'POST'
-    });
-    if (res.ok) {
-      const json = await res.json();
-      const info = json?.data;
-      if (info) {
-        return {
-          id: info.id,
-          examId: info.examId || 1,
-          mode: info.mode || 'MOCK_EXAM',
-          status: 'SUBMITTED',
-          score: info.score,
-          scorePercentage: info.scorePercentage,
-          rawScore: info.rawScore,
-          maxRawScore: info.maxRawScore,
-          correctCount: info.correctCount,
-          totalQuestions: info.totalQuestions || fallbackSessionQuestions.length,
-          timeSpentSeconds: info.timeSpentSeconds || 3200,
-          startedAt: info.startedAt,
-          submittedAt: info.submittedAt || new Date().toISOString(),
-          orderedQuestionIds: info.orderedQuestionIds || fallbackSessionQuestions.map(q => q.id)
-        };
-      }
-    }
-  } catch (err) {
-    console.warn(`[submitStudentSession(${sessionId})] backend failed, computing local score:`, err);
+  const res = await authenticatedFetch(`${BASE_URL}/sessions/${sessionId}/submit`, {
+    method: 'POST'
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error?.message || errJson?.message || `Nộp bài thi thất bại (HTTP ${res.status})`);
   }
-
-  let answeredCount = 0;
-  try {
-    const key = `${LOCAL_CBT_ANSWERS_PREFIX}${sessionId}`;
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const answers = JSON.parse(raw);
-      answeredCount = Object.keys(answers).length;
-    }
-  } catch {}
-
-  const correctCount = Math.min(fallbackSessionQuestions.length, Math.max(1, Math.round(answeredCount * 0.8)));
-  const total = fallbackSessionQuestions.length;
-  const rawScore = Number((correctCount * 18.75).toFixed(1));
-  const maxRawScore = 150.0;
-  const scorePercentage = Number(((rawScore / maxRawScore) * 100).toFixed(1));
-  const score = Number(((scorePercentage / 100) * 10).toFixed(2));
-
+  const json = await res.json();
+  const info = json?.data;
+  if (!info) {
+    throw new Error('Phản hồi nộp bài không hợp lệ từ máy chủ');
+  }
   return {
-    id: sessionId,
-    examId: 1,
-    mode: 'MOCK_EXAM',
+    id: info.id,
+    examId: info.examId || 1,
+    mode: info.mode || 'MOCK_EXAM',
     status: 'SUBMITTED',
-    score,
-    scorePercentage,
-    rawScore,
-    maxRawScore,
-    correctCount,
-    totalQuestions: total,
-    timeSpentSeconds: 2450,
-    startedAt: new Date(Date.now() - 2450000).toISOString(),
-    submittedAt: new Date().toISOString(),
-    orderedQuestionIds: fallbackSessionQuestions.map(q => q.id)
+    score: info.score,
+    scorePercentage: info.scorePercentage,
+    rawScore: info.rawScore,
+    maxRawScore: info.maxRawScore,
+    correctCount: info.correctCount,
+    totalQuestions: info.totalQuestions ?? 0,
+    timeSpentSeconds: info.timeSpentSeconds ?? 0,
+    startedAt: info.startedAt,
+    submittedAt: info.submittedAt || new Date().toISOString(),
+    orderedQuestionIds: info.orderedQuestionIds || [],
+    scoreReleased: info.scoreReleased,
+    answersReleased: info.answersReleased,
+    resultPolicy: info.resultPolicy,
+    resultAvailableAt: info.resultAvailableAt,
+    variantId: info.variantId,
+    variantCode: info.variantCode
+  };
+}
+
+export async function fetchStudentSession(sessionId: number): Promise<StudentSessionInfo> {
+  const res = await authenticatedFetch(`${BASE_URL}/sessions/${sessionId}`);
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error?.message || errJson?.message || `Không thể tải kết quả phiên thi (${res.status})`);
+  }
+  const json = await res.json();
+  const info = json?.data;
+  if (!info) {
+    throw new Error('Phản hồi phiên thi không hợp lệ');
+  }
+  return {
+    id: info.id,
+    examId: info.examId ?? 1,
+    mode: info.mode || 'MOCK_EXAM',
+    status: info.status || 'SUBMITTED',
+    score: info.score,
+    scorePercentage: info.scorePercentage,
+    rawScore: info.rawScore,
+    maxRawScore: info.maxRawScore,
+    correctCount: info.correctCount,
+    totalQuestions: info.totalQuestions ?? 0,
+    timeSpentSeconds: info.timeSpentSeconds ?? 0,
+    startedAt: info.startedAt,
+    submittedAt: info.submittedAt,
+    orderedQuestionIds: info.orderedQuestionIds || [],
+    scoreReleased: info.scoreReleased,
+    answersReleased: info.answersReleased,
+    resultPolicy: info.resultPolicy,
+    resultAvailableAt: info.resultAvailableAt,
+    variantId: info.variantId,
+    variantCode: info.variantCode
   };
 }
 
 export async function fetchSessionAnswerKeys(sessionId: number): Promise<SessionAnswerKeysData> {
   try {
     const res = await authenticatedFetch(`${BASE_URL}/sessions/${sessionId}/answer-keys`);
+    if (res.status === 403) {
+      const errJson = await res.json().catch(() => null);
+      const code = errJson?.error?.code;
+      const err = new Error(errJson?.error?.message || 'Đáp án chưa được công bố theo chính sách ca thi') as Error & {
+        code?: string;
+        status?: number;
+      };
+      err.code = code || 'RESULT_NOT_RELEASED';
+      err.status = 403;
+      throw err;
+    }
     if (res.ok) {
       const json = await res.json();
       if (json?.data) {
@@ -2615,7 +2596,10 @@ export async function fetchSessionAnswerKeys(sessionId: number): Promise<Session
         };
       }
     }
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.status === 403 || err?.code === 'RESULT_NOT_RELEASED') {
+      throw err;
+    }
     console.warn(`[fetchSessionAnswerKeys(${sessionId})] failed, using fallback:`, err);
   }
   return {

@@ -19,6 +19,7 @@ export const QuestionBank: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<FullQuestionItem | null>(null);
   const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   const getSubjectId = (filter: string): number | undefined => {
     if (filter === 'ALL') return undefined;
@@ -28,6 +29,7 @@ export const QuestionBank: React.FC = () => {
 
   const loadData = async () => {
     setLoading(true);
+    setApiError(null);
     try {
       const subjectId = getSubjectId(subjectFilter);
       const data = await fetchBankQuestions({
@@ -37,6 +39,9 @@ export const QuestionBank: React.FC = () => {
         q: search
       });
       setQuestions(data);
+    } catch (err: unknown) {
+      setQuestions([]);
+      setApiError(err instanceof Error ? err.message : 'Không thể tải ngân hàng câu hỏi');
     } finally {
       setLoading(false);
     }
@@ -45,14 +50,24 @@ export const QuestionBank: React.FC = () => {
   useEffect(() => {
     let ignore = false;
     const load = async () => {
-      const subjectId = getSubjectId(subjectFilter);
-      const data = await fetchBankQuestions({
-        status: statusFilter,
-        subjectId,
-        questionType: typeFilter,
-        q: search
-      });
-      if (!ignore) setQuestions(data);
+      try {
+        const subjectId = getSubjectId(subjectFilter);
+        const data = await fetchBankQuestions({
+          status: statusFilter,
+          subjectId,
+          questionType: typeFilter,
+          q: search
+        });
+        if (!ignore) {
+          setQuestions(data);
+          setApiError(null);
+        }
+      } catch (err: unknown) {
+        if (!ignore) {
+          setQuestions([]);
+          setApiError(err instanceof Error ? err.message : 'Không thể tải ngân hàng câu hỏi');
+        }
+      }
     };
     load();
     return () => {
@@ -144,6 +159,23 @@ export const QuestionBank: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Error banner */}
+      {apiError && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-red-600">error</span>
+            <span>{apiError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadData}
+            className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {/* Filter Bar - Strict WEB-006: at least 3 select elements */}
       <div className="flex flex-col md:flex-row items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl border border-outline-variant/30">

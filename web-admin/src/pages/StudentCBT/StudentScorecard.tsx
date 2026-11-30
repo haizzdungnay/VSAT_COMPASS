@@ -8,6 +8,7 @@ import type {
 import {
   fetchSessionAnswerKeys,
   fetchSessionQuestion,
+  fetchStudentSession,
   requestAiExplanation,
   createStudentTicket,
   fallbackSessionQuestions,
@@ -28,10 +29,15 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
   examTitle,
   onReturnToLobby
 }) => {
+  const [refreshedSession, setRefreshedSession] = useState<StudentSessionInfo | null>(null);
+  const currentSession = refreshedSession && refreshedSession.id === session.id ? refreshedSession : session;
+  const [refreshingResult, setRefreshingResult] = useState<boolean>(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [answerKeys, setAnswerKeys] = useState<QuestionAnswerKeyItem[]>([]);
+  const [answersLocked, setAnswersLocked] = useState<boolean>(currentSession.answersReleased === false);
   const [questions, setQuestions] = useState<StudentQuestionContent[]>([]);
   const [studentAnswers, setStudentAnswers] = useState<Record<number, SubmitAnswerPayload>>(() => getLocalSessionAnswers(session.id));
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(() => currentSession.scoreReleased !== false);
 
   // AI explanation state: questionId -> { text, loading }
   const [aiExplanations, setAiExplanations] = useState<Record<number, { text: string; loading: boolean }>>({});
@@ -46,18 +52,57 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
   const [ticketSuccess, setTicketSuccess] = useState<string | null>(null);
 
   const questionIds = useMemo(() => (
-    session.orderedQuestionIds && session.orderedQuestionIds.length > 0
-      ? session.orderedQuestionIds
+    currentSession.orderedQuestionIds && currentSession.orderedQuestionIds.length > 0
+      ? currentSession.orderedQuestionIds
       : fallbackSessionQuestions.map(q => q.id)
-  ), [session.orderedQuestionIds]);
+  ), [currentSession.orderedQuestionIds]);
+
+  const isScoreReleased = currentSession.scoreReleased !== false;
+  const isAnswersReleased = currentSession.answersReleased !== false && !answersLocked;
 
   useEffect(() => {
     let isMounted = true;
 
+    if (currentSession.scoreReleased === false) {
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    if (currentSession.answersReleased === false) {
+      Promise.all([
+        Promise.all(questionIds.map(id => fetchSessionQuestion(currentSession.id, id))),
+        fetchSessionAnswers(currentSession.id)
+      ])
+        .then(([qsRes, serverAnswers]) => {
+          if (!isMounted) return;
+          setAnswerKeys([]);
+          setAnswersLocked(true);
+          const validQs = qsRes.filter((q): q is StudentQuestionContent => q !== null);
+          setQuestions(validQs.length > 0 ? validQs : fallbackSessionQuestions);
+          setStudentAnswers(serverAnswers || getLocalSessionAnswers(currentSession.id));
+        })
+        .catch((err: unknown) => {
+          console.warn('Load scorecard questions without keys error:', err);
+        })
+        .finally(() => {
+          if (isMounted) setLoading(false);
+        });
+      return () => {
+        isMounted = false;
+      };
+    }
+
     Promise.all([
-      fetchSessionAnswerKeys(session.id),
-      Promise.all(questionIds.map(id => fetchSessionQuestion(session.id, id))),
-      fetchSessionAnswers(session.id)
+      fetchSessionAnswerKeys(currentSession.id).catch((err: any) => {
+        if (err?.status === 403 || err?.code === 'RESULT_NOT_RELEASED') {
+          if (isMounted) setAnswersLocked(true);
+          return { sessionId: currentSession.id, examId: currentSession.examId, questions: [] };
+        }
+        throw err;
+      }),
+      Promise.all(questionIds.map(id => fetchSessionQuestion(currentSession.id, id))),
+      fetchSessionAnswers(currentSession.id)
     ])
       .then(([keysRes, qsRes, serverAnswers]) => {
         if (!isMounted) return;
@@ -67,7 +112,7 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
         if (serverAnswers) {
           setStudentAnswers(serverAnswers);
         } else {
-          setStudentAnswers(getLocalSessionAnswers(session.id));
+          setStudentAnswers(getLocalSessionAnswers(currentSession.id));
         }
       })
       .catch((err: unknown) => {
@@ -80,7 +125,24 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [session.id, questionIds]);
+  }, [currentSession.id, currentSession.examId, currentSession.scoreReleased, currentSession.answersReleased, questionIds]);
+
+  const handleRefreshResult = async () => {
+    setRefreshingResult(true);
+    setRefreshError(null);
+    try {
+      const updated = await fetchStudentSession(currentSession.id);
+      if (updated.scoreReleased !== false) {
+        setLoading(true);
+      }
+      setRefreshedSession(updated);
+      setAnswersLocked(updated.answersReleased === false);
+    } catch (err: unknown) {
+      setRefreshError(err instanceof Error ? err.message : 'Không thể kiểm tra trạng thái kết quả');
+    } finally {
+      setRefreshingResult(false);
+    }
+  };
 
   const handleRequestAi = async (questionId: number) => {
     setAiExplanations(prev => ({
@@ -136,15 +198,15 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
     return `${m} phút ${s} giây`;
   };
 
-  const scoreDisplay = session.score !== undefined ? Number(session.score).toFixed(2) : '8.50';
-  const rawScoreDisplay = session.rawScore !== undefined ? Number(session.rawScore).toFixed(1) : '112.5';
-  const maxRawScoreDisplay = session.maxRawScore !== undefined ? Number(session.maxRawScore).toFixed(1) : '150.0';
-  const percentDisplay = session.scorePercentage !== undefined ? Number(session.scorePercentage).toFixed(1) : '75.0';
-  const correctCount = session.correctCount ?? Math.round(questionIds.length * 0.75);
+  const scoreDisplay = currentSession.score !== undefined && currentSession.score !== null ? Number(currentSession.score).toFixed(2) : '--';
+  const rawScoreDisplay = currentSession.rawScore !== undefined && currentSession.rawScore !== null ? Number(currentSession.rawScore).toFixed(1) : '--';
+  const maxRawScoreDisplay = currentSession.maxRawScore !== undefined && currentSession.maxRawScore !== null ? Number(currentSession.maxRawScore).toFixed(1) : '150.0';
+  const percentDisplay = currentSession.scorePercentage !== undefined && currentSession.scorePercentage !== null ? Number(currentSession.scorePercentage).toFixed(1) : '--';
+  const correctCount = currentSession.correctCount ?? 0;
 
-  const estimated3SubjectScore = session.rawScore !== undefined
-    ? Math.min(450, Math.round(session.rawScore * 3 * 10) / 10)
-    : (session.score !== undefined ? Math.round((session.score / 10) * 450) : 315);
+  const estimated3SubjectScore = currentSession.rawScore !== undefined && currentSession.rawScore !== null
+    ? Math.min(450, Math.round(currentSession.rawScore * 3 * 10) / 10)
+    : (currentSession.score !== undefined && currentSession.score !== null ? Math.round((currentSession.score / 10) * 450) : 0);
 
   return (
     <div className="p-margin max-w-5xl mx-auto space-y-8 pb-16">
@@ -152,14 +214,21 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
       <div className="p-6 md:p-8 rounded-3xl bg-surface-container-lowest border border-outline-variant/30 shadow-md space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-outline-variant/20 pb-4">
           <div>
-            <span className="text-[11px] font-bold tracking-wider uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-              Hoàn thành bài thi
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold tracking-wider uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                Hoàn thành bài thi
+              </span>
+              {currentSession.variantCode && (
+                <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-primary/10 text-primary">
+                  Mã đề {currentSession.variantCode}
+                </span>
+              )}
+            </div>
             <h1 className="font-headline-lg font-bold text-xl md:text-2xl text-on-surface mt-1">
               Bảng Điểm Kết Quả: {examTitle}
             </h1>
             <p className="text-xs text-outline mt-0.5">
-              Mã phiên thi: #{session.id} • Thời gian nộp bài: {session.submittedAt ? new Date(session.submittedAt).toLocaleTimeString('vi-VN') : 'Vừa xong'}
+              Mã phiên thi: #{currentSession.id} • Thời gian nộp bài: {currentSession.submittedAt ? new Date(currentSession.submittedAt).toLocaleTimeString('vi-VN') : 'Vừa xong'}
             </p>
           </div>
 
@@ -172,7 +241,39 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
           </button>
         </div>
 
-        {/* 4 Score Metrics */}
+        {!isScoreReleased ? (
+          <div className="p-6 rounded-2xl bg-amber-50 border border-amber-200 space-y-4">
+            <div className="flex items-start gap-3">
+              <span className="material-symbols-outlined text-amber-700 text-[28px]">lock_clock</span>
+              <div className="space-y-1">
+                <h2 className="font-headline-sm font-bold text-base text-amber-950">
+                  Bài thi đã nộp — Điểm & đáp án đang tạm khóa theo chính sách ca thi
+                </h2>
+                <p className="text-xs text-amber-900">
+                  Chính sách áp dụng: <span className="font-mono font-bold">{currentSession.resultPolicy || 'RESTRICTED'}</span>.
+                  {currentSession.resultAvailableAt
+                    ? ` Dự kiến công bố sau: ${new Date(currentSession.resultAvailableAt).toLocaleString('vi-VN')}.`
+                    : ' Kết quả sẽ hiển thị sau khi ca thi kết thúc hoặc quản trị viên công bố.'}
+                </p>
+                {refreshError && (
+                  <p className="text-xs text-rose-700 font-semibold">{refreshError}</p>
+                )}
+              </div>
+            </div>
+            <div>
+              <button
+                type="button"
+                onClick={handleRefreshResult}
+                disabled={refreshingResult}
+                className="px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+              >
+                <span className={`material-symbols-outlined text-[16px] ${refreshingResult ? 'animate-spin' : ''}`}>refresh</span>
+                <span>{refreshingResult ? 'Đang kiểm tra...' : 'Kiểm tra lại kết quả'}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+        /* 4 Score Metrics */
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Metric 1: V-SAT Scaled Score */}
           <div className="p-4 rounded-2xl bg-gradient-to-br from-primary/10 to-primary-container/20 border border-primary/20 space-y-1">
@@ -208,22 +309,44 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
           <div className="p-4 rounded-2xl bg-surface-container-low border border-outline-variant/30 space-y-1">
             <span className="text-xs text-outline font-semibold">Thời gian làm bài</span>
             <div className="font-headline-lg text-xl font-bold text-on-surface">
-              {formatSpentTime(session.timeSpentSeconds)}
+              {formatSpentTime(currentSession.timeSpentSeconds)}
             </div>
             <p className="text-[11px] text-on-surface-variant">Tốc độ làm bài thực tế</p>
           </div>
         </div>
+        )}
       </div>
 
       {/* P2: Admission Predictor Widget */}
+      {isScoreReleased && (
       <AdmissionPredictorWidget
         initialScore={estimated3SubjectScore}
         title="Dự đoán Trúng tuyển Đại học từ Kết quả Bài thi"
         subtitle={`Điểm V-SAT vừa hoàn thành quy đổi 3 môn (${estimated3SubjectScore.toFixed(1)}/450). Hệ thống tự động phân loại xác suất trúng tuyển vào các trường HUB, UEL, CTU, UFM, HCMUS, SGU theo 3 mức An toàn, Phù hợp và Rủi ro.`}
       />
+      )}
 
       {/* Detailed Review Section */}
+      {isScoreReleased && (
       <div className="space-y-4">
+        {!isAnswersReleased && (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-amber-700 text-[20px]">visibility_off</span>
+              <span>
+                Đáp án chi tiết và lời giải tạm thời bị ẩn theo chính sách ca thi ({currentSession.resultPolicy || 'RESTRICTED'}).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefreshResult}
+              disabled={refreshingResult}
+              className="self-start sm:self-center px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold disabled:opacity-50"
+            >
+              {refreshingResult ? 'Đang kiểm tra...' : 'Kiểm tra lại'}
+            </button>
+          </div>
+        )}
         <div className="flex items-center justify-between border-b border-outline-variant/30 pb-3">
           <div>
             <h2 className="font-headline-sm font-bold text-lg text-on-surface flex items-center gap-2">
@@ -593,6 +716,7 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Ticket Modal */}
       {ticketModal.isOpen && (

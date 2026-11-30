@@ -12,6 +12,7 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [apiError, setApiError] = useState<string | null>(null);
 
   const getSubjectId = (filter: string): number | undefined => {
     if (filter === 'ALL') return undefined;
@@ -20,19 +21,35 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
   };
 
   const loadExams = async () => {
-    const subjectId = getSubjectId(subjectFilter);
-    const status = statusFilter !== 'ALL' ? statusFilter : undefined;
-    const data = await fetchExams({ status, subjectId });
-    setExams(data);
+    setApiError(null);
+    try {
+      const subjectId = getSubjectId(subjectFilter);
+      const status = statusFilter !== 'ALL' ? statusFilter : undefined;
+      const data = await fetchExams({ status, subjectId });
+      setExams(data);
+    } catch (err: unknown) {
+      setExams([]);
+      setApiError(err instanceof Error ? err.message : 'Không thể tải danh sách đề thi');
+    }
   };
 
   useEffect(() => {
     let ignore = false;
     const load = async () => {
-      const subjectId = getSubjectId(subjectFilter);
-      const status = statusFilter !== 'ALL' ? statusFilter : undefined;
-      const data = await fetchExams({ status, subjectId });
-      if (!ignore) setExams(data);
+      try {
+        const subjectId = getSubjectId(subjectFilter);
+        const status = statusFilter !== 'ALL' ? statusFilter : undefined;
+        const data = await fetchExams({ status, subjectId });
+        if (!ignore) {
+          setExams(data);
+          setApiError(null);
+        }
+      } catch (err: unknown) {
+        if (!ignore) {
+          setExams([]);
+          setApiError(err instanceof Error ? err.message : 'Không thể tải danh sách đề thi');
+        }
+      }
     };
     load();
     return () => {
@@ -42,8 +59,13 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
 
   const handleDelete = async (id: number) => {
     if (confirm('Bạn có chắc muốn xóa bản nháp đề thi này?')) {
-      await discardDraftExam(id);
-      loadExams();
+      try {
+        setApiError(null);
+        await discardDraftExam(id);
+        await loadExams();
+      } catch (err: unknown) {
+        setApiError(err instanceof Error ? err.message : 'Không thể xóa bản nháp đề thi');
+      }
     }
   };
 
@@ -91,6 +113,23 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
           </button>
         </div>
       </div>
+
+      {/* ERROR BANNER */}
+      {apiError && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-red-600">error</span>
+            <span>{apiError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadExams}
+            className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {/* FILTER BAR */}
       <div className="flex flex-col md:flex-row items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl border border-outline-variant/30">

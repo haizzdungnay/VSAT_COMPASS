@@ -16,6 +16,7 @@ interface WizardProps {
 export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialBlueprint, initialExam }) => {
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [exam, setExam] = useState<ExamDetail>(() => {
     if (initialExam) {
       return {
@@ -66,6 +67,7 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
 
   const handleSaveDraft = async () => {
     setIsSaving(true);
+    setSaveError(null);
     try {
       if (exam.id === 0) {
         const created = await createExam(exam);
@@ -73,6 +75,8 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
       } else {
         await updateExam(exam.id, exam);
       }
+    } catch (err: unknown) {
+      setSaveError(err instanceof Error ? err.message : 'Không thể lưu bản nháp đề thi');
     } finally {
       setIsSaving(false);
     }
@@ -156,6 +160,14 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
           </button>
         </div>
       </div>
+
+      {/* Save Draft Error Banner */}
+      {saveError && (
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center gap-2">
+          <span className="material-symbols-outlined text-red-600 text-[18px]">error</span>
+          <span>{saveError}</span>
+        </div>
+      )}
 
       {/* Stepper Navigation */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-space-md">

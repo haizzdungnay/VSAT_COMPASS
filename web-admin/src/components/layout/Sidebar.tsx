@@ -116,6 +116,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab }) => 
                 <span className="material-symbols-outlined text-[18px]">pending_actions</span>
                 <span>Ca thi & Lịch thi</span>
               </button>
+              <button
+                onClick={() => onSelectTab('sessions')}
+                className={`w-full flex items-center gap-space-md px-space-sm py-2 rounded-lg font-label-md transition-colors ${
+                  currentTab === 'sessions'
+                    ? 'bg-primary-container text-on-primary font-medium shadow-sm'
+                    : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[18px]">monitoring</span>
+                <span>Giám sát & Bảng điểm</span>
+              </button>
             </nav>
           </div>
 

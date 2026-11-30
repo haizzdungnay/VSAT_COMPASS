@@ -26,6 +26,7 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
   const [selectedBlueprintId, setSelectedBlueprintId] = useState<number>(initialBlueprintId || 1);
   const [isGenerating, setIsGenerating] = useState(false);
   const [matrixResult, setMatrixResult] = useState<string | null>(null);
+  const [compositionError, setCompositionError] = useState<string | null>(null);
 
   // Issue #23: State for dynamic composition questions & matrix parameters
   const [examQuestions, setExamQuestions] = useState<ExamQuestionDetail[]>([]);
@@ -33,7 +34,7 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
   const [maxExposureRate, setMaxExposureRate] = useState<number>(0.3);
 
   useEffect(() => {
-    fetchQuestionPicker({ subjectId: exam.subjectId }).then(setCandidates);
+    fetchQuestionPicker({ subjectId: exam.subjectId }).then(setCandidates).catch(() => {});
     fetchBlueprints(exam.subjectId).then(bps => {
       setBlueprints(bps);
       if (initialBlueprintId && bps.some(b => b.id === initialBlueprintId)) {
@@ -41,14 +42,14 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
       } else if (bps.length > 0) {
         setSelectedBlueprintId(bps[0].id);
       }
-    });
+    }).catch(() => {});
 
     if (exam.id > 0) {
       fetchExamQuestions(exam.id).then(qs => {
         if (qs && qs.length > 0) {
           setExamQuestions(qs);
         }
-      });
+      }).catch(() => {});
     }
   }, [exam.subjectId, exam.id, initialBlueprintId]);
 
@@ -56,38 +57,49 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
     if (examQuestions.some(eq => eq.questionId === q.id)) {
       return;
     }
-    if (exam.id > 0) {
-      await addQuestionToExam(exam.id, q.id);
+    setCompositionError(null);
+    try {
+      if (exam.id > 0) {
+        await addQuestionToExam(exam.id, q.id);
+      }
+      const newDetail: ExamQuestionDetail = {
+        id: generateTempQuestionId(),
+        examId: exam.id,
+        questionId: q.id,
+        questionOrder: examQuestions.length + 1,
+        questionCode: q.questionCode,
+        questionText: q.questionTextSnippet,
+        questionType: q.questionType,
+        difficulty: q.difficulty,
+        maxRawScore: 6,
+        options: []
+      };
+      const updated = [...examQuestions, newDetail];
+      setExamQuestions(updated);
+      onChange({ questionCount: updated.length });
+    } catch (err: unknown) {
+      setCompositionError(err instanceof Error ? err.message : 'Không thể thêm câu hỏi vào đề thi');
     }
-    const newDetail: ExamQuestionDetail = {
-      id: generateTempQuestionId(),
-      examId: exam.id,
-      questionId: q.id,
-      questionOrder: examQuestions.length + 1,
-      questionCode: q.questionCode,
-      questionText: q.questionTextSnippet,
-      questionType: q.questionType,
-      difficulty: q.difficulty,
-      maxRawScore: 6,
-      options: []
-    };
-    const updated = [...examQuestions, newDetail];
-    setExamQuestions(updated);
-    onChange({ questionCount: updated.length });
   };
 
   const handleRemoveQuestion = async (qId: number) => {
-    if (exam.id > 0) {
-      await removeQuestionFromExam(exam.id, qId);
+    setCompositionError(null);
+    try {
+      if (exam.id > 0) {
+        await removeQuestionFromExam(exam.id, qId);
+      }
+      const updated = examQuestions.filter(eq => eq.questionId !== qId && eq.id !== qId);
+      setExamQuestions(updated);
+      onChange({ questionCount: updated.length });
+    } catch (err: unknown) {
+      setCompositionError(err instanceof Error ? err.message : 'Không thể xóa câu hỏi khỏi đề thi');
     }
-    const updated = examQuestions.filter(eq => eq.questionId !== qId && eq.id !== qId);
-    setExamQuestions(updated);
-    onChange({ questionCount: updated.length });
   };
 
   const handleGenerateMatrix = async () => {
     setIsGenerating(true);
     setMatrixResult(null);
+    setCompositionError(null);
     try {
       const res = await generateByMatrix(exam.id, selectedBlueprintId, variantCount, maxExposureRate);
       onChange({ questionCount: res.selectedQuestions || 25 });
@@ -98,6 +110,8 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
           setExamQuestions(refreshed);
         }
       }
+    } catch (err: unknown) {
+      setCompositionError(err instanceof Error ? err.message : 'Không thể sinh đề tự động theo ma trận');
     } finally {
       setIsGenerating(false);
     }
@@ -125,6 +139,13 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
 
   return (
     <div className="space-y-space-md">
+      {compositionError && (
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center gap-2">
+          <span className="material-symbols-outlined text-red-600 text-[18px]">error</span>
+          <span>{compositionError}</span>
+        </div>
+      )}
+
       {/* Mode Switcher */}
       <div className="flex items-center justify-between bg-surface-container-lowest p-space-md rounded-xl border border-outline-variant/30">
         <div className="flex items-center gap-space-sm">

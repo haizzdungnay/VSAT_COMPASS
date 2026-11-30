@@ -14,6 +14,7 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
   const [shuffleMatching, setShuffleMatching] = useState(true);
   const [isPublishing, setIsPublishing] = useState(false);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
   const [variants, setVariants] = useState<ExamVariantItem[]>([]);
   const [questions, setQuestions] = useState<ExamQuestionDetail[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -21,9 +22,11 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
   const [canSubmitReview, setCanSubmitReview] = useState(false);
 
   useEffect(() => {
-    fetchExamVariants(exam.id).then(setVariants);
     if (exam.id > 0) {
-      fetchExamQuestions(exam.id).then(setQuestions);
+      fetchExamVariants(exam.id).then(setVariants).catch((err: unknown) => {
+        setErrorMessage(err instanceof Error ? err.message : 'Không thể tải danh sách mã đề hoán vị.');
+      });
+      fetchExamQuestions(exam.id).then(setQuestions).catch(() => {});
     }
   }, [exam.id]);
 
@@ -39,13 +42,27 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
     saCount === VSAT_PART_COUNTS.SHORT_ANSWER;
 
   const handleRegenerate = async () => {
-    const list = await generateExamVariants(exam.id, {
-      variantCount: 4,
-      shuffleQuestions,
-      shuffleMcq,
-      shuffleMatching
-    });
-    setVariants(list);
+    if (exam.id <= 0) {
+      setErrorMessage('Vui lòng lưu nháp đề thi trước khi sinh mã đề hoán vị.');
+      return;
+    }
+    setIsGenerating(true);
+    setErrorMessage(null);
+    setFeedback(null);
+    try {
+      const list = await generateExamVariants(exam.id, {
+        variantCount: 4,
+        shuffleQuestions,
+        shuffleMcq,
+        shuffleMatching
+      });
+      setVariants(list);
+      setFeedback(`Đã sinh và lưu ${list.length} mã đề hoán vị vào cơ sở dữ liệu.`);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể sinh mã đề hoán vị.');
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const handlePublish = async () => {
@@ -133,10 +150,7 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
               <input
                 type="checkbox"
                 checked={shuffleQuestions}
-                onChange={(e) => {
-                  setShuffleQuestions(e.target.checked);
-                  handleRegenerate();
-                }}
+                onChange={(e) => setShuffleQuestions(e.target.checked)}
                 className="w-4 h-4 text-primary rounded"
               />
               <span>Xáo trộn thứ tự câu hỏi trong từng phần riêng biệt</span>
@@ -146,10 +160,7 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
               <input
                 type="checkbox"
                 checked={shuffleMcq}
-                onChange={(e) => {
-                  setShuffleMcq(e.target.checked);
-                  handleRegenerate();
-                }}
+                onChange={(e) => setShuffleMcq(e.target.checked)}
                 className="w-4 h-4 text-primary rounded"
               />
               <span>Xáo trộn các phương án A, B, C, D của câu hỏi Trắc nghiệm 4 lựa chọn</span>
@@ -159,10 +170,7 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
               <input
                 type="checkbox"
                 checked={shuffleMatching}
-                onChange={(e) => {
-                  setShuffleMatching(e.target.checked);
-                  handleRegenerate();
-                }}
+                onChange={(e) => setShuffleMatching(e.target.checked)}
                 className="w-4 h-4 text-primary rounded"
               />
               <span>Xáo trộn các lựa chọn của câu hỏi Ghép hợp</span>
@@ -181,27 +189,44 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
             <div className="font-headline-sm text-on-surface">Danh sách Mã Đề Hoán Vị (Variants)</div>
             <button
               onClick={handleRegenerate}
-              className="px-2.5 py-1 rounded bg-surface-container-low text-primary text-label-sm font-semibold hover:bg-surface-container-high transition-colors"
+              disabled={isGenerating}
+              className="px-3 py-1.5 rounded bg-primary/10 text-primary text-label-sm font-semibold hover:bg-primary/20 transition-colors disabled:opacity-50"
             >
-              Sinh lại biến thể
+              {isGenerating ? 'Đang sinh...' : (variants.length > 0 ? 'Sinh lại biến thể' : 'Sinh 4 mã đề hoán vị (101–104)')}
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {variants.map((v) => (
-              <div key={v.variantCode} className="p-3 rounded-lg border border-outline-variant/30 bg-surface-container-low flex justify-between items-center">
-                <div>
-                  <div className="font-bold text-primary font-mono text-body-lg">Mã đề {v.variantCode}</div>
-                  <div className="text-[11px] text-outline">
-                    {v.questionCount || 25} câu · 150 điểm · Hash: {v.contentHash}
+          {variants.length === 0 ? (
+            <div className="p-6 rounded-xl border border-dashed border-outline-variant/50 bg-surface-container-low text-center space-y-3">
+              <p className="text-body-sm text-outline">
+                Đề thi chưa có mã đề hoán vị được lưu trong cơ sở dữ liệu.
+              </p>
+              <button
+                type="button"
+                onClick={handleRegenerate}
+                disabled={isGenerating}
+                className="px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-bold hover:bg-tertiary transition-colors disabled:opacity-50"
+              >
+                {isGenerating ? 'Đang sinh mã đề...' : 'Sinh 4 mã đề hoán vị (101–104)'}
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {variants.map((v) => (
+                <div key={v.variantCode} className="p-3 rounded-lg border border-outline-variant/30 bg-surface-container-low flex justify-between items-center">
+                  <div>
+                    <div className="font-bold text-primary font-mono text-body-lg">Mã đề {v.variantCode}</div>
+                    <div className="text-[11px] text-outline">
+                      {v.questionCount ?? 0} câu · 150 điểm · Hash: {v.contentHash}
+                    </div>
                   </div>
+                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                    Đẳng trị
+                  </span>
                 </div>
-                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                  Đẳng trị
-                </span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

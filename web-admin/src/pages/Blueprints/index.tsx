@@ -13,6 +13,7 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
   const [selectedBlueprintId, setSelectedBlueprintId] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [copySuccess, setCopySuccess] = useState<boolean>(false);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   // Modal Create/Edit State
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -38,6 +39,14 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
         if (!active) return;
         setBlueprints(bps);
         setSelectedBlueprintId(bps[0]?.id ?? null);
+        setApiError(null);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setBlueprints([]);
+        setSelectedBlueprintId(null);
+        setApiError(err instanceof Error ? err.message : 'Không thể tải danh sách ma trận đề thi');
         setLoading(false);
       });
     return () => { active = false; };
@@ -233,6 +242,14 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
           </button>
         </div>
       </div>
+
+      {/* Error banner */}
+      {apiError && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center gap-2">
+          <span className="material-symbols-outlined text-red-600">error</span>
+          <span>{apiError}</span>
+        </div>
+      )}
 
       {/* Subject Filter Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">

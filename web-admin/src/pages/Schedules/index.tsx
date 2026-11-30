@@ -1,14 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import type { ExamScheduleItem, ExamItem, ResultReleasePolicy, DeliveryMode } from '../../types/exam';
-import { fetchSchedules, createSchedule, deleteSchedule, updateScheduleStatus, fetchExams } from '../../services/api';
+import { fetchSchedules, createSchedule, deleteSchedule, updateScheduleStatus, releaseScheduleResults, fetchExams } from '../../services/api';
 
-export const SchedulesPage: React.FC = () => {
+interface SchedulesPageProps {
+  onViewSessions?: (windowId: number) => void;
+}
+
+export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) => {
   const [schedules, setSchedules] = useState<ExamScheduleItem[]>([]);
   const [availableExams, setAvailableExams] = useState<ExamItem[]>([]);
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [showModal, setShowModal] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   // Form states
   const [selectedExamId, setSelectedExamId] = useState<number>(1);
@@ -22,19 +27,26 @@ export const SchedulesPage: React.FC = () => {
   const [resultPolicy, setResultPolicy] = useState<ResultReleasePolicy>('AFTER_WINDOW_FULL');
 
   const refreshSchedules = async () => {
+    setApiError(null);
     try {
       const data = await fetchSchedules();
       setSchedules(data);
-    } catch (err) {
-      console.error('Failed to load schedules', err);
+    } catch (err: unknown) {
+      setSchedules([]);
+      setApiError(err instanceof Error ? err.message : 'Không thể tải danh sách ca thi');
     }
   };
 
   useEffect(() => {
     fetchSchedules().then(data => {
       setSchedules(data);
+      setApiError(null);
       setLoading(false);
-    }).catch(() => setLoading(false));
+    }).catch((err: unknown) => {
+      setSchedules([]);
+      setApiError(err instanceof Error ? err.message : 'Không thể tải danh sách ca thi');
+      setLoading(false);
+    });
     fetchExams().then(exams => {
       setAvailableExams(exams);
       if (exams.length > 0) {
@@ -42,7 +54,7 @@ export const SchedulesPage: React.FC = () => {
         setWindowCode(`CA_VSAT_${exams[0].subjectId === 1 ? 'TOAN' : 'ENG'}_${Math.floor(100 + Math.random() * 900)}`);
         setName(`Ca thi Khảo sát ${exams[0].title}`);
       }
-    });
+    }).catch(() => {});
   }, []);
 
   const handleExamChange = (examId: number) => {
@@ -97,6 +109,15 @@ export const SchedulesPage: React.FC = () => {
       await refreshSchedules();
     } catch (err: any) {
       alert(err?.message || 'Không thể đổi trạng thái ca thi');
+    }
+  };
+
+  const handleToggleResultsRelease = async (id: number, released: boolean) => {
+    try {
+      await releaseScheduleResults(id, released);
+      await refreshSchedules();
+    } catch (err: any) {
+      alert(err?.message || 'Không thể cập nhật trạng thái công bố kết quả');
     }
   };
 
@@ -193,6 +214,23 @@ export const SchedulesPage: React.FC = () => {
           Tạo ca thi mới
         </button>
       </div>
+
+      {/* Error banner */}
+      {apiError && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-red-600">error</span>
+            <span>{apiError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={refreshSchedules}
+            className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -304,10 +342,21 @@ export const SchedulesPage: React.FC = () => {
                         </div>
                       )}
                     </td>
-                    <td className="p-3.5 text-[12px]">
-                      <span className="font-medium text-on-surface-variant">
+                    <td className="p-3.5 text-[12px] space-y-1">
+                      <span className="font-medium text-on-surface-variant block">
                         {getPolicyLabel(item.resultPolicy)}
                       </span>
+                      {item.resultPolicy === 'MANUAL' && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                            item.resultsReleased
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {item.resultsReleased ? 'Đã công bố' : 'Đang tạm khóa'}
+                        </span>
+                      )}
                     </td>
                     <td className="p-3.5 text-center">
                       <div className="font-bold text-primary">{item.activeCandidates || 0}</div>
@@ -340,6 +389,28 @@ export const SchedulesPage: React.FC = () => {
                             title="Mở lại ca thi"
                           >
                             Mở lại
+                          </button>
+                        )}
+                        {item.resultPolicy === 'MANUAL' && (
+                          <button
+                            onClick={() => handleToggleResultsRelease(item.id, !item.resultsReleased)}
+                            className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition ${
+                              item.resultsReleased
+                                ? 'bg-slate-600 text-white hover:bg-slate-700'
+                                : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                            }`}
+                            title={item.resultsReleased ? 'Tạm ẩn kết quả' : 'Công bố kết quả cho thí sinh'}
+                          >
+                            {item.resultsReleased ? 'Ẩn kết quả' : 'Công bố kết quả'}
+                          </button>
+                        )}
+                        {onViewSessions && (
+                          <button
+                            onClick={() => onViewSessions(item.id)}
+                            className="px-2.5 py-1 bg-primary/10 text-primary rounded-lg text-[12px] font-semibold hover:bg-primary/20 transition"
+                            title="Xem danh sách bài thi & log giám sát"
+                          >
+                            Bài thi
                           </button>
                         )}
                         <button

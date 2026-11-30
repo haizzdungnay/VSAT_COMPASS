@@ -332,6 +332,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
   const [violationCount, setViolationCount] = useState<number>(0);
   const [warningModal, setWarningModal] = useState<{ isOpen: boolean; message: string; count: number } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(typeof document !== 'undefined' && Boolean(document.fullscreenElement));
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const lastViolationAtRef = useRef<number>(0);
   const violationCountRef = useRef<number>(0);
 
@@ -477,6 +478,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
   const handleSubmitExam = useCallback(async () => {
     if (isSubmitting) return;
     setIsSubmitting(true);
+    setSubmitError(null);
     try {
       // Save current if dirty
       if (currentQId && answersRef.current[currentQId]?.isDirty) {
@@ -485,7 +487,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       const submitted = await submitStudentSession(session.id);
       onFinishSession(submitted);
     } catch (err: unknown) {
-      console.warn('Submit exam error:', err);
+      setSubmitError(err instanceof Error ? err.message : 'Không thể nộp bài lên máy chủ. Vui lòng kiểm tra kết nối và thử lại.');
     } finally {
       setIsSubmitting(false);
     }
@@ -747,6 +749,23 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
         </div>
       )}
 
+      {/* Submit Error Banner */}
+      {submitError && (
+        <div className="bg-rose-50 border-b border-rose-200 text-rose-800 px-6 py-2 text-xs font-semibold flex items-center justify-between flex-shrink-0 z-30">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-[18px] text-rose-600">error</span>
+            <span>{submitError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleSubmitExam()}
+            className="px-3 py-1 rounded-lg bg-rose-600 text-white font-bold hover:bg-rose-700"
+          >
+            Thử nộp lại
+          </button>
+        </div>
+      )}
+
       {/* Top Exam Header Bar */}
       <div className="h-14 px-6 bg-surface-container-lowest border-b border-outline-variant/30 flex items-center justify-between flex-shrink-0 z-20">
         <div className="flex items-center gap-3 min-w-0">
@@ -763,6 +782,12 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
             </h1>
             <div className="flex items-center gap-2 text-[11px] text-outline">
               <span>Phiên #{session.id}</span>
+              {session.variantCode && (
+                <>
+                  <span>•</span>
+                  <span className="font-mono font-bold text-primary">Mã đề {session.variantCode}</span>
+                </>
+              )}
               <span>•</span>
               <span className="font-medium text-emerald-700">Chế độ thi CBT</span>
               {isProctoring && (

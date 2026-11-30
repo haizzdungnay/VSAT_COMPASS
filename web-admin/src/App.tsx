@@ -11,6 +11,7 @@ const ReviewQueue = lazy(() => import('./pages/ReviewQueue').then(m => ({ defaul
 const ImportQuestions = lazy(() => import('./pages/ImportQuestions').then(m => ({ default: m.ImportQuestions })));
 const BlueprintsPage = lazy(() => import('./pages/Blueprints').then(m => ({ default: m.BlueprintsPage })));
 const SchedulesPage = lazy(() => import('./pages/Schedules').then(m => ({ default: m.SchedulesPage })));
+const ExamSessionsPage = lazy(() => import('./pages/ExamSessions').then(m => ({ default: m.ExamSessionsPage })));
 const UsersPage = lazy(() => import('./pages/Users').then(m => ({ default: m.UsersPage })));
 const TicketsPage = lazy(() => import('./pages/Tickets').then(m => ({ default: m.TicketsPage })));
 const Dashboard = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.Dashboard })));
@@ -32,6 +33,7 @@ export const App: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<string>('exams');
   const [selectedBlueprintForWizard, setSelectedBlueprintForWizard] = useState<BlueprintItem | null>(null);
   const [editingExam, setEditingExam] = useState<ExamDetail | null>(null);
+  const [selectedSessionWindowId, setSelectedSessionWindowId] = useState<number | null>(null);
   const [activeCbtSession, setActiveCbtSession] = useState<StudentSessionInfo | null>(null);
   const [cbtExamTitle, setCbtExamTitle] = useState<string>('Đề thi V-SAT 2026');
   const [cbtDurationMinutes, setCbtDurationMinutes] = useState<number>(90);
@@ -51,6 +53,9 @@ export const App: React.FC = () => {
       setSelectedBlueprintForWizard(null);
       setEditingExam(null);
     }
+    if (tab !== 'sessions') {
+      setSelectedSessionWindowId(null);
+    }
     setCurrentTab(tab);
   };
 
@@ -60,6 +65,7 @@ export const App: React.FC = () => {
     'create-exam': 'Tạo đề thi mới (Wizard 4 bước)',
     blueprints: 'Ma trận đề thi V-SAT',
     schedules: 'Ca thi & Lịch thi',
+    sessions: 'Giám sát & Bảng điểm thi',
     'question-bank': 'Ngân hàng câu hỏi V-SAT 2026',
     'review-queue': 'Hàng đợi duyệt câu hỏi V-SAT',
     'import-questions': 'Import câu hỏi',
@@ -216,7 +222,19 @@ export const App: React.FC = () => {
           )}
 
           {currentTab === 'schedules' && (
-            <SchedulesPage />
+            <SchedulesPage
+              onViewSessions={(windowId) => {
+                setSelectedSessionWindowId(windowId);
+                setCurrentTab('sessions');
+              }}
+            />
+          )}
+
+          {currentTab === 'sessions' && (
+            <ExamSessionsPage
+              key={selectedSessionWindowId ?? 'all'}
+              initialWindowId={selectedSessionWindowId}
+            />
           )}
 
           {currentTab === 'users' && (

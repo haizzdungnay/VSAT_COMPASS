@@ -54,6 +54,12 @@ export interface StudentSessionInfo {
   startedAt?: string;
   submittedAt?: string;
   orderedQuestionIds: number[];
+  scoreReleased?: boolean;
+  answersReleased?: boolean;
+  resultPolicy?: string;
+  resultAvailableAt?: string | null;
+  variantId?: number | null;
+  variantCode?: string | null;
 }
 
 export interface QuestionOption {

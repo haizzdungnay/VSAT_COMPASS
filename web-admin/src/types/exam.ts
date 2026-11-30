@@ -208,6 +208,7 @@ export interface ExamScheduleItem {
   gracePeriodMinutes: number;
   maxAttempts: number;
   resultPolicy: ResultReleasePolicy;
+  resultsReleased?: boolean;
   status: 'UPCOMING' | 'RUNNING' | 'CLOSED';
   activeCandidates: number;
   totalSubmissions: number;
@@ -221,6 +222,47 @@ export interface ScoringProfileItem {
   scaledMethod?: string;
   version: number;
   isActive: boolean;
+}
+
+export interface ProctoringLogEntry {
+  violationType: string;
+  details?: string;
+  timestamp?: string;
+  recordedAt?: string;
+}
+
+export interface AdminSessionSummary {
+  id: number;
+  examId: number;
+  examCode?: string;
+  examTitle?: string;
+  examWindowId?: number | null;
+  windowCode?: string | null;
+  windowTitle?: string | null;
+  userId: number;
+  studentName?: string | null;
+  studentEmail?: string | null;
+  mode: string;
+  status: 'IN_PROGRESS' | 'SUBMITTED' | 'ABANDONED' | 'TIMED_OUT' | string;
+  variantCode?: string | null;
+  rawScore?: number | null;
+  maxRawScore?: number | null;
+  scorePercentage?: number | null;
+  correctCount?: number | null;
+  totalQuestions?: number | null;
+  answeredCount?: number | null;
+  violationCount: number;
+  autoSubmittedByProctoring?: boolean;
+  timeSpentSeconds?: number | null;
+  startedAt?: string | null;
+  submittedAt?: string | null;
+}
+
+export interface AdminSessionDetail extends AdminSessionSummary {
+  proctoringLogs: ProctoringLogEntry[];
+  audioPlayCounts: Record<string, number>;
+  scoringProfileCode?: string | null;
+  deviceType?: string | null;
 }
 
 // -------------------------------------------------------------
