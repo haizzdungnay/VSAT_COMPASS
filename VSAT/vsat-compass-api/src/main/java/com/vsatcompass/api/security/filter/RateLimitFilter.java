@@ -39,6 +39,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
     @Value("${app.security.trust-proxy-headers:false}")
     private boolean trustProxyHeaders = false;
 
+    @Value("${app.security.rate-limit.enabled:true}")
+    private boolean rateLimitEnabled = true;
+
     @Value("${spring.cache.type:simple}")
     private String cacheType = "simple";
 
@@ -83,6 +86,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
+        if (!rateLimitEnabled) {
+            return true;
+        }
         String path = request.getServletPath();
         return !(path.startsWith("/auth/")
                 || path.startsWith("/ai/")

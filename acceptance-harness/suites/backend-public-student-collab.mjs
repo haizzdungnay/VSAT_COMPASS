@@ -548,6 +548,9 @@ registerCase('API-071', 'GET /sessions/{sessionId}/questions/{questionId} - Fetc
   assertEqual(Number(res.json.data.id || res.json.data.questionId), Number(fixtures.questionId), 'Question ID matches');
   const questionContent = res.json.data.content || res.json.data.questionText;
   assertTrue(Boolean(questionContent), 'Question text is present');
+
+  // Finalize session so active-session lock does not block subsequent AI explain tests (JOB-002)
+  await apiCall(`/sessions/${activeSessionId}/submit`, { method: 'POST' }, 'STUDENT');
 });
 
 registerCase('API-072', 'GET /sessions/{sessionId}/answer-keys - Retrieve answer keys after submission', async ({ apiCall, queryDb }) => {

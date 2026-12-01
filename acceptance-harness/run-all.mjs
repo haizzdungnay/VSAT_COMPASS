@@ -148,7 +148,9 @@ async function ensureBackendRunning() {
     JWT_SECRET: 'dnNhdGNvbXBhc3Mtc3VwZXItc2VjcmV0LWp3dC1rZXktMjU2Yml0LXByb2R1Y3Rpb24tMjAyNC12c2F0',
     LLM_BASE_URL: 'http://127.0.0.1:18081',
     LLM_API_KEY: 'cleanroom-dummy-key',
-    LLM_MODEL: 'qwen2.5-math-7b'
+    LLM_MODEL: 'qwen2.5-math-7b',
+    CORS_ALLOWED_ORIGINS: process.env.CORS_ALLOWED_ORIGINS || 'http://127.0.0.1:15173,http://localhost:15173,http://127.0.0.1:5173,http://localhost:5173,http://localhost:3000',
+    APP_SECURITY_RATE_LIMIT_ENABLED: 'false'
   };
 
   const gradleArgs = [
@@ -165,6 +167,8 @@ async function ensureBackendRunning() {
     '-DLLM_API_KEY=cleanroom-dummy-key',
     '-DLLM_MODEL=qwen2.5-math-7b',
     '-Dapp.llm.base-url=http://127.0.0.1:18081',
+    `-Dapp.cors.allowed-origins=${process.env.CORS_ALLOWED_ORIGINS || 'http://127.0.0.1:15173,http://localhost:15173,http://127.0.0.1:5173,http://localhost:5173,http://localhost:3000'}`,
+    '-Dapp.security.rate-limit.enabled=false',
     '-Dmanagement.health.redis.enabled=false'
   ];
 

@@ -12,7 +12,7 @@
  * the exact 126 test IDs validated by verdict-gate.mjs.
  */
 
-import { apiCall, queryDb } from '../lib/test-harness.mjs';
+import { apiCall, queryDb, STANDARD_ACCOUNTS } from '../lib/test-harness.mjs';
 import { ensureViteServer, launchBrowser } from './helpers/web-helpers.mjs';
 
 function fail(message) {
@@ -269,9 +269,10 @@ async function runCheck() {
       };
       setVal('input[type="email"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.email)});
       setVal('input[type="password"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.password)});
-      const btn = document.querySelector('button[type="submit"]');
-      if (btn) btn.click();
     })()`);
+
+    await new Promise(r => setTimeout(r, 150));
+    await browser.click('button[type="submit"]');
 
     await browser.waitForSelector('aside nav button', 10000);
 

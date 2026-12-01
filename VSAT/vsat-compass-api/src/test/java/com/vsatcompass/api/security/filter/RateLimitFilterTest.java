@@ -71,4 +71,20 @@ class RateLimitFilterTest {
 
         assertThat(blockedRes.getStatus()).isEqualTo(429);
     }
+
+    @Test
+    @DisplayName("when rateLimitEnabled=false, requests are not rate limited")
+    void disabledRateLimit_allowsRequests() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+        ReflectionTestUtils.setField(filter, "rateLimitEnabled", false);
+
+        for (int i = 0; i < 15; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/auth/login");
+            req.setServletPath("/auth/login");
+            req.setRemoteAddr("203.0.113.10");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+    }
 }

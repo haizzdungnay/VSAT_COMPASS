@@ -21,23 +21,29 @@ async function getSharedBrowserContext() {
     sharedVite = await ensureViteServer(15173);
   }
   if (!sharedPage) {
-    sharedPage = await launchBrowser();
-    await sharedPage.navigate(sharedVite.url);
-    await sharedPage.waitForSelector('input[type="email"]', 10000);
-    await sharedPage.evaluate(`(() => {
-      const setVal = (sel, val) => {
-        const el = document.querySelector(sel);
-        if (!el) return;
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(el, val);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      };
-      setVal('input[type="email"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.email)});
-      setVal('input[type="password"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.password)});
-      const btn = document.querySelector('button[type="submit"]');
-      if (btn) btn.click();
-    })()`);
-    await sharedPage.waitForSelector('aside nav button', 12000);
+    const page = await launchBrowser();
+    try {
+      await page.navigate(sharedVite.url);
+      await page.waitForSelector('input[type="email"]', 10000);
+      await page.evaluate(`(() => {
+        const setVal = (sel, val) => {
+          const el = document.querySelector(sel);
+          if (!el) return;
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(el, val);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        setVal('input[type="email"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.email)});
+        setVal('input[type="password"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.password)});
+      })()`);
+      await new Promise(r => setTimeout(r, 150));
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('aside nav button', 12000);
+      sharedPage = page;
+    } catch (err) {
+      await page.close().catch(() => {});
+      throw err;
+    }
   }
   return { page: sharedPage, viteUrl: sharedVite.url };
 }
