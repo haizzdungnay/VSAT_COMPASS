@@ -24,7 +24,7 @@
 
 ## Demo trực quan
 
-<!-- TODO(user-attachments): Kéo thả file vsat-compass-demo.mp4 (64s, 1.3 MB) vào comment Issue/PR GitHub rồi dán URL https://github.com/user-attachments/assets/<uuid> vào dòng trống ngay dưới để GitHub tự render trình phát video -->
+https://github.com/user-attachments/assets/039ddb7c-e107-4d3b-b72e-28b4fc8aba74
 
 <table>
   <tr>

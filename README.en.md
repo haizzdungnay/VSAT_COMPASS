@@ -24,7 +24,7 @@
 
 ## Live Demo
 
-<!-- TODO(user-attachments): Drag & drop vsat-compass-demo.mp4 (64s, 1.3 MB) into a GitHub Issue/PR comment box and paste the resulting https://github.com/user-attachments/assets/<uuid> URL on the blank line below so GitHub renders the native video player -->
+https://github.com/user-attachments/assets/039ddb7c-e107-4d3b-b72e-28b4fc8aba74
 
 <table>
   <tr>
