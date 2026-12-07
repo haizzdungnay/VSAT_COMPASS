@@ -24,6 +24,14 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>,
     @Query("SELECT es FROM ExamSession es WHERE es.id = :id")
     Optional<ExamSession> findByIdForUpdate(@Param("id") Long id);
 
+    @Query(value = """
+            SELECT CASE
+                WHEN pg_advisory_xact_lock(
+                    CAST(hashtext('vsat_session_start:' || CAST(:userId AS TEXT) || ':' || CAST(:examWindowId AS TEXT)) AS BIGINT)
+                ) IS NULL THEN 1 ELSE 1 END
+            """, nativeQuery = true)
+    Integer acquireUserWindowStartLock(@Param("userId") Long userId, @Param("examWindowId") Long examWindowId);
+
     long countByExamWindowIdAndStatus(Long examWindowId, SessionStatus status);
 
     boolean existsByExamWindowId(Long examWindowId);
@@ -66,13 +74,20 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>,
      * (kept on the users table to keep this query simple + indexable).
      */
     @Query(value = """
-            SELECT user_id AS "userId",
-                   COALESCE(SUM(score), 0) AS "totalScore",
-                   COUNT(id) AS "examCount"
-            FROM exam_sessions
-            WHERE status = 'SUBMITTED'
-              AND score IS NOT NULL
-            GROUP BY user_id
+            SELECT es.user_id AS "userId",
+                   COALESCE(SUM(es.score), 0) AS "totalScore",
+                   COUNT(es.id) AS "examCount"
+            FROM exam_sessions es
+            LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
+            WHERE es.status = 'SUBMITTED'
+              AND es.score IS NOT NULL
+              AND (
+                  ew.id IS NULL
+                  OR ew.result_policy IN ('IMMEDIATE_FULL', 'IMMEDIATE_SCORE')
+                  OR (ew.result_policy = 'MANUAL' AND ew.results_released = TRUE)
+                  OR (ew.result_policy IN ('AFTER_WINDOW_SCORE', 'AFTER_WINDOW_FULL') AND ew.end_at IS NOT NULL AND NOW() >= ew.end_at)
+              )
+            GROUP BY es.user_id
             """, nativeQuery = true)
     List<UserScoreAggregate> aggregateScoresByUser();
 
@@ -82,9 +97,16 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>,
                    COUNT(es.id) AS "examCount"
             FROM exam_sessions es
             JOIN exams e ON e.id = es.exam_id
+            LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
             WHERE es.status = 'SUBMITTED'
               AND es.score IS NOT NULL
               AND e.subject_id = :subjectId
+              AND (
+                  ew.id IS NULL
+                  OR ew.result_policy IN ('IMMEDIATE_FULL', 'IMMEDIATE_SCORE')
+                  OR (ew.result_policy = 'MANUAL' AND ew.results_released = TRUE)
+                  OR (ew.result_policy IN ('AFTER_WINDOW_SCORE', 'AFTER_WINDOW_FULL') AND ew.end_at IS NOT NULL AND NOW() >= ew.end_at)
+              )
             GROUP BY es.user_id
             """, nativeQuery = true)
     List<UserScoreAggregate> aggregateScoresByUserAndSubject(
@@ -93,24 +115,63 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>,
     );
 
     @Query(value = """
-            SELECT EXISTS (
-                SELECT 1
-                FROM exam_sessions es
-                JOIN exam_questions eq ON eq.exam_id = es.exam_id AND eq.question_id = :questionId
-                LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
-                WHERE es.user_id = :userId
-                  AND (
-                      es.status = 'IN_PROGRESS'
-                      OR (
-                          es.status IN ('SUBMITTED', 'TIMED_OUT')
-                          AND ew.id IS NOT NULL
-                          AND (
-                              ew.result_policy IN ('IMMEDIATE_SCORE', 'AFTER_WINDOW_SCORE')
-                              OR (ew.result_policy = 'MANUAL' AND ew.results_released = FALSE)
-                              OR (ew.result_policy = 'AFTER_WINDOW_FULL' AND ew.end_at IS NOT NULL AND NOW() < ew.end_at)
+            SELECT (
+                EXISTS (
+                    SELECT 1
+                    FROM exam_sessions es
+                    JOIN exam_questions eq ON eq.exam_id = es.exam_id AND eq.question_id = :questionId
+                    LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
+                    WHERE es.user_id = :userId
+                      AND (
+                          es.status = 'IN_PROGRESS'
+                          OR (
+                              es.status IN ('SUBMITTED', 'TIMED_OUT')
+                              AND ew.id IS NOT NULL
+                              AND (
+                                  ew.result_policy IN ('IMMEDIATE_SCORE', 'AFTER_WINDOW_SCORE')
+                                  OR (ew.result_policy = 'MANUAL' AND ew.results_released = FALSE)
+                                  OR (ew.result_policy = 'AFTER_WINDOW_FULL' AND ew.end_at IS NOT NULL AND NOW() < ew.end_at)
+                              )
                           )
                       )
-                  )
+                )
+                OR EXISTS (
+                    SELECT 1
+                    FROM exam_questions eq
+                    JOIN exam_windows ew ON ew.exam_id = eq.exam_id
+                    WHERE eq.question_id = :questionId
+                      AND ew.mode = 'SCHEDULED_MOCK'
+                      AND (
+                          ew.result_policy IN ('IMMEDIATE_SCORE', 'AFTER_WINDOW_SCORE')
+                          OR (ew.result_policy = 'MANUAL' AND ew.results_released = FALSE)
+                          OR (ew.result_policy = 'AFTER_WINDOW_FULL' AND (ew.end_at IS NULL OR NOW() < ew.end_at))
+                          OR (
+                              ew.result_policy = 'IMMEDIATE_FULL'
+                              AND (ew.end_at IS NULL OR NOW() < ew.end_at)
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM exam_windows ew_p
+                                  WHERE ew_p.exam_id = eq.exam_id AND ew_p.mode = 'PRACTICE'
+                              )
+                          )
+                      )
+                )
+                OR (
+                    EXISTS (
+                        SELECT 1
+                        FROM exam_questions eq
+                        JOIN exams e ON e.id = eq.exam_id
+                        WHERE eq.question_id = :questionId
+                          AND (e.status <> 'PUBLISHED' OR e.pricing_type <> 'FREE')
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM exam_questions eq2
+                        JOIN exams e2 ON e2.id = eq2.exam_id
+                        WHERE eq2.question_id = :questionId
+                          AND e2.status = 'PUBLISHED'
+                          AND e2.pricing_type = 'FREE'
+                    )
+                )
             )
             """, nativeQuery = true)
     boolean isQuestionLockedForUser(

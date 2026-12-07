@@ -6,16 +6,19 @@ import com.vsatcompass.api.dto.response.QuestionGroupResponse;
 import com.vsatcompass.api.dto.response.ExamSummaryResponse;
 import com.vsatcompass.api.entity.Exam;
 import com.vsatcompass.api.entity.ExamQuestion;
+import com.vsatcompass.api.entity.ExamWindow;
 import com.vsatcompass.api.entity.Question;
 import com.vsatcompass.api.entity.QuestionGroup;
 import com.vsatcompass.api.entity.QuestionMatchingChoice;
 import com.vsatcompass.api.entity.QuestionOption;
+import com.vsatcompass.api.entity.enums.ExamDeliveryMode;
 import com.vsatcompass.api.entity.enums.ExamPricingType;
 import com.vsatcompass.api.entity.enums.ExamStatus;
 import com.vsatcompass.api.entity.enums.QuestionType;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamQuestionRepository;
 import com.vsatcompass.api.repository.ExamRepository;
+import com.vsatcompass.api.repository.ExamWindowRepository;
 import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.repository.QuestionMatchingChoiceRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
@@ -31,6 +34,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -52,6 +56,7 @@ public class ExamServiceImpl implements ExamService {
     private final QuestionOptionRepository questionOptionRepository;
     private final QuestionGroupRepository questionGroupRepository;
     private final QuestionMatchingChoiceRepository questionMatchingChoiceRepository;
+    private final ExamWindowRepository examWindowRepository;
 
     @Override
     @Cacheable(value = "publicExams", key = "#pageable.pageNumber + '-' + #pageable.pageSize + '-' + #pageable.sort")
@@ -77,6 +82,19 @@ public class ExamServiceImpl implements ExamService {
                 .findByIdAndStatusAndPricingType(id, ExamStatus.PUBLISHED, ExamPricingType.FREE)
                 .filter(this::isZeroPrice)
                 .orElseThrow(() -> AppException.notFound("Exam", id));
+
+        List<ExamWindow> windows = examWindowRepository.findByExamIdOrderByCreatedAtDesc(exam.getId());
+        if (windows != null && !windows.isEmpty()) {
+            OffsetDateTime now = OffsetDateTime.now();
+            boolean hasActiveOrUpcomingRestrictedWindow = windows.stream()
+                    .anyMatch(w -> w.getMode() == ExamDeliveryMode.SCHEDULED_MOCK
+                            && !Boolean.TRUE.equals(w.getAllowOffline())
+                            && (w.getEndAt() == null || now.isBefore(w.getEndAt())));
+            if (hasActiveOrUpcomingRestrictedWindow) {
+                throw AppException.forbidden(
+                        "Đề thi thuộc ca thi tập trung không cho phép tải trước khi kết thúc ca thi");
+            }
+        }
 
         List<ExamQuestion> examQuestions = examQuestionRepository
                 .findByExamIdOrderByQuestionOrderAscIdAsc(exam.getId());

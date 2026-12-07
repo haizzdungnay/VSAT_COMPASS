@@ -221,7 +221,7 @@ class AuthServiceTest {
                 .expiresAt(OffsetDateTime.now().plusDays(7))
                 .revoked(false)
                 .build();
-        when(refreshTokenRepository.findByToken(oldHash))
+        when(refreshTokenRepository.findByTokenForUpdate(oldHash))
                 .thenReturn(Optional.of(stored));
         when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
         when(jwtUtils.generateAccessToken(eq(1L), eq("student@vsat.com"), eq("STUDENT"))).thenReturn("NEW_ACCESS");
@@ -241,7 +241,7 @@ class AuthServiceTest {
     @DisplayName("refresh: unknown token throws AUTH_REFRESH_INVALID with 401")
     void refresh_revokedOrUnknownToken_throwsUnauthorized() {
         String unknownHash = AuthServiceImpl.hashRefreshToken("UNKNOWN");
-        when(refreshTokenRepository.findByToken(unknownHash)).thenReturn(Optional.empty());
+        when(refreshTokenRepository.findByTokenForUpdate(unknownHash)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> authService.refreshToken(refreshReq("UNKNOWN")))
                 .isInstanceOfSatisfying(AppException.class, ex -> {
@@ -264,7 +264,7 @@ class AuthServiceTest {
                 .expiresAt(OffsetDateTime.now().plusDays(7))
                 .revoked(true)
                 .build();
-        when(refreshTokenRepository.findByToken(revokedHash)).thenReturn(Optional.of(stored));
+        when(refreshTokenRepository.findByTokenForUpdate(revokedHash)).thenReturn(Optional.of(stored));
 
         assertThatThrownBy(() -> authService.refreshToken(refreshReq("REVOKED")))
                 .isInstanceOfSatisfying(AppException.class, ex -> {
@@ -288,7 +288,7 @@ class AuthServiceTest {
                 .expiresAt(OffsetDateTime.now().plusDays(7))
                 .revoked(false)
                 .build();
-        when(refreshTokenRepository.findByToken(tokenHash)).thenReturn(Optional.of(stored));
+        when(refreshTokenRepository.findByTokenForUpdate(tokenHash)).thenReturn(Optional.of(stored));
 
         assertThatThrownBy(() -> authService.refreshToken(refreshReq("VALID_BUT_LOCKED")))
                 .isInstanceOfSatisfying(AppException.class, ex -> {
@@ -310,7 +310,7 @@ class AuthServiceTest {
                 .expiresAt(OffsetDateTime.now().minusMinutes(1))
                 .revoked(false)
                 .build();
-        when(refreshTokenRepository.findByToken(expiredHash))
+        when(refreshTokenRepository.findByTokenForUpdate(expiredHash))
                 .thenReturn(Optional.of(expired));
 
         assertThatThrownBy(() -> authService.refreshToken(refreshReq("EXPIRED")))
@@ -320,6 +320,15 @@ class AuthServiceTest {
 
         verify(refreshTokenRepository).revokeByToken(expiredHash);
         verify(jwtUtils, never()).generateAccessToken(anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("SEC-2: refreshToken uses @Transactional(noRollbackFor = AppException.class) so revocations persist")
+    void refresh_transactionalDoesNotRollbackOnAppException() throws NoSuchMethodException {
+        var method = AuthServiceImpl.class.getMethod("refreshToken", AuthRequest.RefreshToken.class);
+        var tx = method.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        assertThat(tx).isNotNull();
+        assertThat(tx.noRollbackFor()).contains(AppException.class);
     }
 
     // ===== logout =====

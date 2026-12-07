@@ -2020,7 +2020,7 @@ public class ExamSessionActivity extends AppCompatActivity {
         if (hasRemoteSession && sessionId != null) {
             Map<String, Object> body = new HashMap<>();
             body.put("violationType", type.name());
-            body.put("reason", reason);
+            body.put("details", reason);
             body.put("violationCount", count);
             examApi.reportViolation(sessionId, body).enqueue(new Callback<ApiResponse<Map<String, Object>>>() {
                 @Override public void onResponse(Call<ApiResponse<Map<String, Object>>> call, Response<ApiResponse<Map<String, Object>>> response) {}

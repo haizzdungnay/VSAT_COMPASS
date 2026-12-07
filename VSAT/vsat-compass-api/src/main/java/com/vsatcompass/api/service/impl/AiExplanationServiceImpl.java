@@ -121,6 +121,9 @@ public class AiExplanationServiceImpl implements AiExplanationService {
         Instant now = Instant.now();
         if (requestTimesByUser.size() >= MAX_TRACKED_USERS) {
             requestTimesByUser.entrySet().removeIf(e -> e.getValue().lastSeen().plus(Duration.ofDays(1)).isBefore(now));
+            if (requestTimesByUser.size() >= MAX_TRACKED_USERS) {
+                requestTimesByUser.keySet().stream().findFirst().ifPresent(requestTimesByUser::remove);
+            }
         }
         UserRateState state = requestTimesByUser.computeIfAbsent(userId, ignored -> new UserRateState());
         synchronized (state) {

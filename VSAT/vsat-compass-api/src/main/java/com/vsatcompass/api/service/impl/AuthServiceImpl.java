@@ -92,12 +92,12 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = AppException.class)
     public AuthResponse.TokenPair refreshToken(AuthRequest.RefreshToken request) {
         String tokenHash = hashRefreshToken(request.getRefreshToken());
-        // Validate refresh token in DB
+        // Validate refresh token in DB with row-level lock to prevent concurrent refresh races
         RefreshToken storedToken = refreshTokenRepository
-                .findByToken(tokenHash)
+                .findByTokenForUpdate(tokenHash)
                 .orElseThrow(() -> AppException.authRefreshInvalid());
 
         User user = storedToken.getUser();

@@ -73,6 +73,29 @@ class RateLimitFilterTest {
     }
 
     @Test
+    @DisplayName("SEC-5: rate limits POST /admissions/predict at 30 requests per minute")
+    void admissionsPredict_rateLimited() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+
+        for (int i = 0; i < 30; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/admissions/predict");
+            req.setServletPath("/admissions/predict");
+            req.setRemoteAddr("203.0.113.77");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+
+        MockHttpServletRequest blocked = new MockHttpServletRequest("POST", "/admissions/predict");
+        blocked.setServletPath("/admissions/predict");
+        blocked.setRemoteAddr("203.0.113.77");
+        MockHttpServletResponse blockedRes = new MockHttpServletResponse();
+        filter.doFilter(blocked, blockedRes, new MockFilterChain());
+
+        assertThat(blockedRes.getStatus()).isEqualTo(429);
+    }
+
+    @Test
     @DisplayName("when rateLimitEnabled=false, requests are not rate limited")
     void disabledRateLimit_allowsRequests() throws Exception {
         RateLimitFilter filter = new RateLimitFilter();

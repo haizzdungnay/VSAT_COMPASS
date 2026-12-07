@@ -88,6 +88,29 @@ public class AuthRepositoryTest {
         assertFalse(ApiClient.isLoggedIn());
     }
 
+    @Test
+    public void clearTokens_removesAuthKeysButPreservesOfflineAesKey() {
+        prefs.edit()
+                .putString("access_token", "acc")
+                .putString("refresh_token", "ref")
+                .putString("user_role", "STUDENT")
+                .putString("user_name", "Student")
+                .putString("user_email", "s@vsat.com")
+                .putLong("user_id", 42L)
+                .putString("offline_bundle_aes_key_v2", "BASE64_KEY_KEEP")
+                .apply();
+
+        ApiClient.clearTokens();
+
+        assertNull(prefs.getString("access_token", null));
+        assertNull(prefs.getString("refresh_token", null));
+        assertNull(prefs.getString("user_role", null));
+        assertNull(prefs.getString("user_name", null));
+        assertNull(prefs.getString("user_email", null));
+        assertEquals(0L, prefs.getLong("user_id", 0L));
+        assertEquals("BASE64_KEY_KEEP", prefs.getString("offline_bundle_aes_key_v2", null));
+    }
+
     private static <T> Resource<T> awaitTerminal(LiveData<Resource<T>> liveData) throws InterruptedException {
         CountDownLatch latch = new CountDownLatch(1);
         final Resource<T>[] holder = new Resource[1];

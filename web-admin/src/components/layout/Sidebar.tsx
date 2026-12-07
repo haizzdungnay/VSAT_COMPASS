@@ -3,9 +3,10 @@ import React from 'react';
 interface SidebarProps {
   currentTab: string;
   onSelectTab: (tab: string) => void;
+  userRole?: string;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, userRole }) => {
   return (
     <aside className="fixed left-0 top-0 h-full w-[260px] bg-surface-container-lowest z-50 flex flex-col justify-between border-r border-outline-variant/30 select-none">
       <div className="flex flex-col flex-1 min-h-0">
@@ -224,12 +225,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab }) => 
               Vai trò
             </span>
             <span className="font-label-sm text-[10px] px-1.5 py-0.5 rounded bg-primary-fixed text-on-primary-fixed font-bold leading-none">
-              CONTENT_ADMIN
+              {userRole || 'CONTENT_ADMIN'}
             </span>
           </div>
           <div className="flex items-center gap-1.5 pt-0.5 text-outline text-[11px] font-body-sm">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 flex-shrink-0 animate-pulse"></span>
-            <span className="truncate font-mono text-[10px]">Spring Boot :18080 • UP</span>
+            <span className="truncate font-mono text-[10px]">Hệ thống Khảo thí V-SAT</span>
           </div>
         </div>
       </div>

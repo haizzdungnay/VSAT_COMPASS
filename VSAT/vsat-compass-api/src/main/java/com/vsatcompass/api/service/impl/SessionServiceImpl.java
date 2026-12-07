@@ -84,7 +84,7 @@ public class SessionServiceImpl implements SessionService {
     @Autowired(required = false)
     private QuestionShortAnswerKeyRepository questionShortAnswerKeyRepository;
 
-    @Autowired(required = false)
+    @Autowired
     private ExamRepository examRepository;
 
     @Autowired(required = false)
@@ -153,6 +153,7 @@ public class SessionServiceImpl implements SessionService {
                 }
             }
             if (window.getMaxAttempts() != null && window.getMaxAttempts() > 0) {
+                examSessionRepository.acquireUserWindowStartLock(userId, examWindowId);
                 long userAttempts = examSessionRepository.countByUserIdAndExamWindowId(userId, examWindowId);
                 if (userAttempts >= window.getMaxAttempts()) {
                     throw AppException.badRequest("Ban da vuot qua so lan thi cho phep (" + window.getMaxAttempts() + " lan)");
@@ -207,9 +208,11 @@ public class SessionServiceImpl implements SessionService {
             Long currentUserId
     ) {
         ExamSession session = loadOwnedSession(sessionId, currentUserId);
-        if (session.getStatus() != SessionStatus.IN_PROGRESS && session.getStatus() != SessionStatus.SUBMITTED) {
+        if (session.getStatus() != SessionStatus.IN_PROGRESS
+                && session.getStatus() != SessionStatus.SUBMITTED
+                && session.getStatus() != SessionStatus.TIMED_OUT) {
             throw AppException.badRequest(
-                    "Session must be IN_PROGRESS or SUBMITTED (current: " + session.getStatus() + ")");
+                    "Session must be IN_PROGRESS, SUBMITTED, or TIMED_OUT (current: " + session.getStatus() + ")");
         }
 
         ExamQuestion examQuestion = findExamQuestion(session.getExamId(), questionId);
@@ -284,7 +287,10 @@ public class SessionServiceImpl implements SessionService {
             Long currentUserId
     ) {
         ExamSession session = loadOwnedSession(sessionId, currentUserId);
-        requireStatus(session, SessionStatus.SUBMITTED);
+        if (session.getStatus() != SessionStatus.SUBMITTED && session.getStatus() != SessionStatus.TIMED_OUT) {
+            throw AppException.badRequest(
+                    "Session must be SUBMITTED or TIMED_OUT (current: " + session.getStatus() + ")");
+        }
 
         ResultAccess access = evaluateResultAccess(session);
         if (!access.answersReleased()) {
@@ -325,7 +331,7 @@ public class SessionServiceImpl implements SessionService {
                     .maxViolations(3)
                     .autoSubmitted(false)
                     .sessionStatus(session.getStatus().name())
-                    .score(session.getScore())
+                    .score(visibleScore(session))
                     .build();
         }
 
@@ -373,7 +379,7 @@ public class SessionServiceImpl implements SessionService {
                 .maxViolations(3)
                 .autoSubmitted(false)
                 .sessionStatus(session.getStatus().name())
-                .score(session.getScore())
+                .score(visibleScore(session))
                 .build();
     }
 
@@ -499,16 +505,16 @@ public class SessionServiceImpl implements SessionService {
             scorePercentage = BigDecimal.ZERO;
         }
 
+        OffsetDateTime now = OffsetDateTime.now();
         Integer timeSpentSeconds = session.getTimeSpentSeconds();
-        if (timeSpentSeconds == null && session.getStartedAt() != null) {
-            long seconds = java.time.Duration.between(session.getStartedAt(), OffsetDateTime.now()).getSeconds();
-            timeSpentSeconds = (int) Math.max(0, seconds);
+        if (timeSpentSeconds == null) {
+            timeSpentSeconds = resolveSubmittedTimeSpent(session, null, false, now);
         }
 
         ResolvedScoringRules scoringRules = resolveScoringRules(session.getExamId());
 
         session.setStatus(SessionStatus.SUBMITTED);
-        session.setSubmittedAt(OffsetDateTime.now());
+        session.setSubmittedAt(now);
         session.setTotalQuestions(totalQuestions);
         session.setAnsweredCount(answeredCount);
         session.setCorrectCount(correctCount);
@@ -549,6 +555,13 @@ public class SessionServiceImpl implements SessionService {
         if (!allowOffline && session.getDeadlineAt() != null
                 && now.isAfter(session.getDeadlineAt().plusSeconds(SUBMIT_DEADLINE_GRACE_SECONDS))) {
             throw AppException.invalidState("Phiên thi đã quá thời hạn nộp bài");
+        }
+        if (allowOffline && session.getExamWindowId() != null && examWindowRepository != null) {
+            ExamWindow offlineWindow = examWindowRepository.findById(session.getExamWindowId()).orElse(null);
+            if (offlineWindow != null && offlineWindow.getEndAt() != null
+                    && now.isAfter(offlineWindow.getEndAt().plusHours(24))) {
+                throw AppException.invalidState("Đã quá hạn đồng bộ bài thi offline");
+            }
         }
 
         List<ExamQuestion> examQuestions = examQuestionRepository
@@ -610,9 +623,11 @@ public class SessionServiceImpl implements SessionService {
     @Transactional(readOnly = true)
     public List<SessionAnswerResponse> getSessionAnswers(Long sessionId, Long userId) {
         ExamSession session = loadOwnedSession(sessionId, userId);
-        if (session.getStatus() != SessionStatus.IN_PROGRESS && session.getStatus() != SessionStatus.SUBMITTED) {
+        if (session.getStatus() != SessionStatus.IN_PROGRESS
+                && session.getStatus() != SessionStatus.SUBMITTED
+                && session.getStatus() != SessionStatus.TIMED_OUT) {
             throw AppException.badRequest(
-                    "Session must be IN_PROGRESS or SUBMITTED (current: " + session.getStatus() + ")");
+                    "Session must be IN_PROGRESS, SUBMITTED, or TIMED_OUT (current: " + session.getStatus() + ")");
         }
 
         List<SessionAnswer> answers = sessionAnswerRepository.findBySessionId(sessionId);
@@ -632,9 +647,11 @@ public class SessionServiceImpl implements SessionService {
     @Transactional(readOnly = true)
     public Map<String, Integer> getAudioPlayCounts(Long sessionId, Long userId) {
         ExamSession session = loadOwnedSession(sessionId, userId);
-        if (session.getStatus() != SessionStatus.IN_PROGRESS && session.getStatus() != SessionStatus.SUBMITTED) {
+        if (session.getStatus() != SessionStatus.IN_PROGRESS
+                && session.getStatus() != SessionStatus.SUBMITTED
+                && session.getStatus() != SessionStatus.TIMED_OUT) {
             throw AppException.badRequest(
-                    "Session must be IN_PROGRESS or SUBMITTED (current: " + session.getStatus() + ")");
+                    "Session must be IN_PROGRESS, SUBMITTED, or TIMED_OUT (current: " + session.getStatus() + ")");
         }
         Map<String, Integer> counts = session.getAudioPlayCounts();
         return counts != null ? counts : Map.of();
@@ -1249,6 +1266,16 @@ public class SessionServiceImpl implements SessionService {
             case AFTER_WINDOW_FULL -> new ResultAccess(windowEnded, windowEnded, policy, window.getEndAt());
             case MANUAL -> new ResultAccess(manualReleased, manualReleased, policy, null);
         };
+    }
+
+    private BigDecimal visibleScore(ExamSession session) {
+        if (session.getStatus() == SessionStatus.SUBMITTED || session.getStatus() == SessionStatus.TIMED_OUT) {
+            ResultAccess access = evaluateResultAccess(session);
+            if (!access.scoreReleased()) {
+                return null;
+            }
+        }
+        return session.getScore();
     }
 
     private SessionResponse.SessionInfo toSessionInfo(

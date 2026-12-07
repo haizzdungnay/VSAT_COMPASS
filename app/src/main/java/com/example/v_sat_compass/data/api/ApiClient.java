@@ -1,5 +1,6 @@
 package com.example.v_sat_compass.data.api;
 
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.util.Log;
@@ -8,6 +9,7 @@ import com.example.v_sat_compass.BuildConfig;
 import com.example.v_sat_compass.VsatApp;
 import com.example.v_sat_compass.data.model.ApiResponse;
 import com.example.v_sat_compass.data.model.AuthResponse;
+import com.example.v_sat_compass.ui.auth.LoginActivity;
 import com.example.v_sat_compass.util.SecurePreferencesHelper;
 
 import java.io.IOException;
@@ -31,10 +33,19 @@ public class ApiClient {
 
     public static final boolean USE_BACKEND_EXAM_CONTENT = true;
 
+    public interface SessionExpiredListener {
+        void onSessionExpired();
+    }
+
     private static final Object REFRESH_LOCK = new Object();
     private static Retrofit retrofit;
     private static AuthApi refreshAuthApi;
     private static String baseUrlOverrideForTest;
+    private static volatile SessionExpiredListener sessionExpiredListener;
+
+    public static void setSessionExpiredListener(SessionExpiredListener listener) {
+        sessionExpiredListener = listener;
+    }
 
     public static void setBaseUrlOverrideForTest(String baseUrl) {
         baseUrlOverrideForTest = baseUrl;
@@ -125,7 +136,7 @@ public class ApiClient {
 
                 String refreshToken = getRefreshToken();
                 if (refreshToken == null || refreshToken.trim().isEmpty()) {
-                    clearTokens();
+                    handleSessionExpired();
                     return null;
                 }
 
@@ -145,12 +156,35 @@ public class ApiClient {
                                     .build();
                         }
                     }
+                    int code = refreshResp.code();
+                    if (code == 401 || code == 403 || !refreshResp.isSuccessful()) {
+                        handleSessionExpired();
+                        return null;
+                    }
+                } catch (IOException e) {
+                    Log.w(TAG, "Token refresh network failure (keeping local session): " + e.getMessage());
+                    return null;
                 } catch (Exception e) {
                     Log.w(TAG, "Token refresh failed: " + e.getMessage());
                 }
 
-                clearTokens();
+                handleSessionExpired();
                 return null;
+            }
+        }
+
+        private void handleSessionExpired() {
+            clearTokens();
+            SessionExpiredListener listener = sessionExpiredListener;
+            if (listener != null) {
+                listener.onSessionExpired();
+                return;
+            }
+            VsatApp app = VsatApp.getInstance();
+            if (app != null) {
+                Intent intent = new Intent(app, LoginActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                app.startActivity(intent);
             }
         }
 
@@ -220,7 +254,14 @@ public class ApiClient {
     }
 
     public static void clearTokens() {
-        prefs().edit().clear().apply();
+        prefs().edit()
+                .remove("access_token")
+                .remove("refresh_token")
+                .remove("user_role")
+                .remove("user_name")
+                .remove("user_email")
+                .remove("user_id")
+                .apply();
         retrofit = null;
         refreshAuthApi = null;
     }

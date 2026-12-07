@@ -1643,64 +1643,6 @@ export interface UserPageResult {
   size: number;
 }
 
-export const fallbackUsers: UserSummaryItem[] = [
-  {
-    id: 1,
-    full_name: 'Super Admin V-SAT',
-    email: 'admin@vsat.com',
-    phone: '0901234567',
-    role: 'SUPER_ADMIN',
-    status: 'ACTIVE',
-    avatar_url: null,
-    created_at: '2026-01-01T00:00:00Z',
-    last_login_at: '2026-11-06T08:00:00Z'
-  },
-  {
-    id: 2,
-    full_name: 'Biên tập viên Khảo thí',
-    email: 'content.admin@vsat.com',
-    phone: '0902345678',
-    role: 'CONTENT_ADMIN',
-    status: 'ACTIVE',
-    avatar_url: null,
-    created_at: '2026-02-15T10:00:00Z',
-    last_login_at: '2026-11-05T14:30:00Z'
-  },
-  {
-    id: 3,
-    full_name: 'Cộng tác viên Ra đề GDPT 2018',
-    email: 'collab@vsat.com',
-    phone: '0903456789',
-    role: 'COLLABORATOR',
-    status: 'ACTIVE',
-    avatar_url: null,
-    created_at: '2026-03-20T09:00:00Z',
-    last_login_at: '2026-11-04T16:00:00Z'
-  },
-  {
-    id: 4,
-    full_name: 'Thí sinh Trần Văn Bảo',
-    email: 'student.bao@gmail.com',
-    phone: '0904567890',
-    role: 'STUDENT',
-    status: 'ACTIVE',
-    avatar_url: null,
-    created_at: '2026-04-10T11:00:00Z',
-    last_login_at: '2026-11-06T07:15:00Z'
-  },
-  {
-    id: 5,
-    full_name: 'Thí sinh Lê Hoàng Nam (Vi phạm)',
-    email: 'student.nam@gmail.com',
-    phone: '0905678901',
-    role: 'STUDENT',
-    status: 'LOCKED',
-    avatar_url: null,
-    created_at: '2026-05-01T08:00:00Z',
-    last_login_at: '2026-05-02T09:00:00Z'
-  }
-];
-
 export async function fetchUsers(params?: {
   role?: string;
   status?: string;

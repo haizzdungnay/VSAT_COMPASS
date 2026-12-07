@@ -4,6 +4,7 @@ import android.app.Application;
 import android.os.StrictMode;
 import android.util.Log;
 
+import com.example.v_sat_compass.data.repository.OfflineExamRepository;
 import com.example.v_sat_compass.notification.NotificationHelper;
 import com.example.v_sat_compass.notification.ReminderScheduler;
 
@@ -23,6 +24,7 @@ public class VsatApp extends Application {
         // periodic schedule with whatever the user picked last time.
         NotificationHelper.ensureChannel(this);
         ReminderScheduler.apply(this);
+        OfflineExamRepository.getInstance().clearAllDecryptedAudioCacheAsync(this);
     }
 
     /** StrictMode chỉ bật trong debug build để phát hiện disk I/O trên main thread. */

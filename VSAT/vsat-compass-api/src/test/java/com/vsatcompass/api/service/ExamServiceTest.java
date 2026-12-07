@@ -8,10 +8,12 @@ import com.vsatcompass.api.dto.response.ExamDownloadBundleResponse;
 import com.vsatcompass.api.dto.response.ExamSummaryResponse;
 import com.vsatcompass.api.entity.Exam;
 import com.vsatcompass.api.entity.ExamQuestion;
+import com.vsatcompass.api.entity.ExamWindow;
 import com.vsatcompass.api.entity.Question;
 import com.vsatcompass.api.entity.QuestionMatchingChoice;
 import com.vsatcompass.api.entity.QuestionOption;
 import com.vsatcompass.api.entity.enums.Difficulty;
+import com.vsatcompass.api.entity.enums.ExamDeliveryMode;
 import com.vsatcompass.api.entity.enums.ExamPricingType;
 import com.vsatcompass.api.entity.enums.ExamStatus;
 import com.vsatcompass.api.entity.enums.QuestionStatus;
@@ -19,6 +21,7 @@ import com.vsatcompass.api.entity.enums.QuestionType;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamQuestionRepository;
 import com.vsatcompass.api.repository.ExamRepository;
+import com.vsatcompass.api.repository.ExamWindowRepository;
 import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.repository.QuestionMatchingChoiceRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
@@ -61,6 +64,7 @@ class ExamServiceTest {
     @Mock QuestionOptionRepository questionOptionRepository;
     @Mock QuestionGroupRepository questionGroupRepository;
     @Mock QuestionMatchingChoiceRepository questionMatchingChoiceRepository;
+    @Mock ExamWindowRepository examWindowRepository;
 
     @InjectMocks ExamServiceImpl examService;
 
@@ -589,6 +593,50 @@ class ExamServiceTest {
                 });
         verify(examRepository, never()).findById(any());
         assertThat(sourceStatus).isNotEqualTo(ExamStatus.PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("SEC-4: getDownloadBundle blocks SCHEDULED_MOCK exam before endAt when allowOffline=false")
+    void getDownloadBundle_scheduledMockNotOffline_throwsForbidden() {
+        when(examRepository.findByIdAndStatusAndPricingType(
+                1L, ExamStatus.PUBLISHED, ExamPricingType.FREE))
+                .thenReturn(Optional.of(algebraExam));
+        when(examWindowRepository.findByExamIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(
+                ExamWindow.builder()
+                        .id(90L)
+                        .examId(1L)
+                        .mode(ExamDeliveryMode.SCHEDULED_MOCK)
+                        .allowOffline(false)
+                        .endAt(OffsetDateTime.now().plusHours(2))
+                        .build()
+        ));
+
+        assertThatThrownBy(() -> examService.getDownloadBundle(1L))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        verify(examQuestionRepository, never()).findByExamIdOrderByQuestionOrderAscIdAsc(anyLong());
+    }
+
+    @Test
+    @DisplayName("SEC-4: getDownloadBundle allows SCHEDULED_MOCK exam when allowOffline=true")
+    void getDownloadBundle_scheduledMockAllowOffline_succeeds() {
+        when(examRepository.findByIdAndStatusAndPricingType(
+                1L, ExamStatus.PUBLISHED, ExamPricingType.FREE))
+                .thenReturn(Optional.of(algebraExam));
+        when(examWindowRepository.findByExamIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(
+                ExamWindow.builder()
+                        .id(91L)
+                        .examId(1L)
+                        .mode(ExamDeliveryMode.SCHEDULED_MOCK)
+                        .allowOffline(true)
+                        .endAt(OffsetDateTime.now().plusHours(2))
+                        .build()
+        ));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(1L))
+                .thenReturn(Collections.emptyList());
+
+        ExamDownloadBundleResponse result = examService.getDownloadBundle(1L);
+        assertThat(result.getId()).isEqualTo(1L);
     }
 
     private Exam exam(

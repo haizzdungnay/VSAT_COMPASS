@@ -147,7 +147,7 @@ export const App: React.FC = () => {
     'student-admission': 'Dự đoán trúng tuyển Đại học'
   };
 
-  if (checkingAuth && !currentUser) {
+  if (checkingAuth) {
     return (
       <div className="min-h-screen bg-surface flex items-center justify-center text-outline text-sm">
         Đang xác thực phiên đăng nhập...
@@ -168,7 +168,7 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
       {/* 260px Left Sidebar (Admin only) */}
-      {isAdmin && <Sidebar currentTab={currentTab} onSelectTab={handleSelectTab} />}
+      {isAdmin && <Sidebar currentTab={currentTab} onSelectTab={handleSelectTab} userRole={currentUser?.role} />}
 
       {/* Main Content Area */}
       <div className={isAdmin ? 'pl-[260px]' : 'pl-0'}>

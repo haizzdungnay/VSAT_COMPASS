@@ -95,6 +95,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 || path.equals("/practice/grade")
                 || path.equals("/sessions/start")
                 || path.startsWith("/admissions/")
+                || path.equals("/exams")
+                || path.startsWith("/exams/")
                 || path.equals("/tickets"));
     }
 
@@ -103,14 +105,21 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if ("/auth/login".equals(path)) return new RatePolicy("login", 10, Duration.ofMinutes(1));
             if ("/auth/register".equals(path)) return new RatePolicy("register", 5, Duration.ofHours(1));
             if ("/auth/refresh".equals(path)) return new RatePolicy("refresh", 30, Duration.ofMinutes(1));
+            if ("/auth/logout".equals(path)) return new RatePolicy("logout", 30, Duration.ofMinutes(1));
             if ("/ai/explain".equals(path)) return new RatePolicy("ai_explain", 15, Duration.ofMinutes(1));
             if ("/practice/grade".equals(path)) return new RatePolicy("practice_grade", 60, Duration.ofMinutes(1));
             if ("/sessions/start".equals(path)) return new RatePolicy("session_start", 30, Duration.ofMinutes(1));
+            if ("/admissions/predict".equals(path)) return new RatePolicy("admissions_predict", 30, Duration.ofMinutes(1));
             if ("/tickets".equals(path)) return new RatePolicy("tickets_post", 15, Duration.ofMinutes(1));
             return null;
         }
-        if ("GET".equalsIgnoreCase(method) && path.startsWith("/admissions/")) {
-            return new RatePolicy("admissions_get", 60, Duration.ofMinutes(1));
+        if ("GET".equalsIgnoreCase(method)) {
+            if (path.startsWith("/admissions/")) {
+                return new RatePolicy("admissions_get", 60, Duration.ofMinutes(1));
+            }
+            if (path.equals("/exams") || path.startsWith("/exams/")) {
+                return new RatePolicy("exams_get", 120, Duration.ofMinutes(1));
+            }
         }
         return null;
     }

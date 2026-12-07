@@ -586,9 +586,20 @@ class SessionServiceTest {
     }
 
     @Test
-    @DisplayName("getQuestionForSession: TIMED_OUT session throws BAD_REQUEST")
-    void getQuestionForSession_timedOutSession_throwsBadRequest() {
-        assertQuestionContentStatusRejected(SessionStatus.TIMED_OUT);
+    @DisplayName("getQuestionForSession: TIMED_OUT session returns question content")
+    void getQuestionForSession_timedOutSession_returnsContent() {
+        inProgressSession.setStatus(SessionStatus.TIMED_OUT);
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(questionRepository.findById(QUESTION_ID))
+                .thenReturn(Optional.of(question(QUESTION_ID, "Explanation")));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+                .thenReturn(List.of(option(301L, QUESTION_ID, true, 1)));
+
+        SessionQuestionContentResponse res = sessionService.getQuestionForSession(SESSION_ID, QUESTION_ID, USER_ID);
+        assertThat(res).isNotNull();
+        assertThat(res.getId()).isEqualTo(QUESTION_ID);
     }
 
     @Test
@@ -698,9 +709,40 @@ class SessionServiceTest {
     }
 
     @Test
-    @DisplayName("getAnswerKeysForSession: TIMED_OUT session throws BAD_REQUEST")
-    void getAnswerKeysForSession_timedOutSession_throwsBadRequest() {
-        assertAnswerKeysStatusRejected(SessionStatus.TIMED_OUT);
+    @DisplayName("getAnswerKeysForSession: ABANDONED session throws BAD_REQUEST")
+    void getAnswerKeysForSession_abandonedSession_throwsBadRequest() {
+        assertAnswerKeysStatusRejected(SessionStatus.ABANDONED);
+    }
+
+    @Test
+    @DisplayName("SEC-3: getAnswerKeysForSession allows TIMED_OUT when released and blocks when MANUAL unreleased")
+    void getAnswerKeysForSession_timedOutSession_respectsReleasePolicy() {
+        inProgressSession.setStatus(SessionStatus.TIMED_OUT);
+        inProgressSession.setExamWindowId(80L);
+        com.vsatcompass.api.entity.ExamWindow window = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(80L)
+                .examId(EXAM_ID)
+                .resultPolicy(com.vsatcompass.api.entity.enums.ResultReleasePolicy.MANUAL)
+                .resultsReleased(false)
+                .build();
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examWindowRepository.findById(80L)).thenReturn(Optional.of(window));
+
+        assertThatThrownBy(() -> sessionService.getAnswerKeysForSession(SESSION_ID, USER_ID))
+                .isInstanceOfSatisfying(AppException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(ex.getCode()).isEqualTo("RESULT_NOT_RELEASED");
+                });
+
+        window.setResultsReleased(true);
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(question(QUESTION_ID, "Exp")));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+                .thenReturn(List.of(option(301L, QUESTION_ID, true, 1)));
+
+        SessionAnswerKeysResponse res = sessionService.getAnswerKeysForSession(SESSION_ID, USER_ID);
+        assertThat(res.getQuestions()).hasSize(1);
     }
 
     @Test
@@ -1876,6 +1918,53 @@ class SessionServiceTest {
         assertThat(res.getViolationCount()).isEqualTo(1);
         assertThat(res.getAutoSubmitted()).isFalse();
         verify(examSessionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("SEC-3: recordViolation hides score when ResultReleasePolicy.MANUAL is unreleased")
+    void recordViolation_afterSubmittedManualUnreleased_hidesScore() {
+        com.vsatcompass.api.entity.ExamWindow window = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(81L)
+                .examId(EXAM_ID)
+                .resultPolicy(com.vsatcompass.api.entity.enums.ResultReleasePolicy.MANUAL)
+                .resultsReleased(false)
+                .build();
+        inProgressSession.setStatus(SessionStatus.SUBMITTED);
+        inProgressSession.setExamWindowId(81L);
+        inProgressSession.setScore(BigDecimal.valueOf(95.00));
+        when(examSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examWindowRepository.findById(81L)).thenReturn(Optional.of(window));
+
+        SessionRequest.RecordViolation req = new SessionRequest.RecordViolation();
+        req.setViolationType("TAB_SWITCH");
+        SessionResponse.ViolationResult res = sessionService.recordViolation(USER_ID, SESSION_ID, req);
+
+        assertThat(res.getScore()).isNull();
+    }
+
+    @Test
+    @DisplayName("SEC-3: startSession acquires advisory lock before checking maxAttempts")
+    void startSession_withWindowMaxAttempts_acquiresUserWindowLockFirst() {
+        com.vsatcompass.api.entity.ExamWindow window = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(502L)
+                .examId(EXAM_ID)
+                .mode(com.vsatcompass.api.entity.enums.ExamDeliveryMode.SCHEDULED_MOCK)
+                .startAt(OffsetDateTime.now().minusMinutes(5))
+                .endAt(OffsetDateTime.now().plusMinutes(60))
+                .maxAttempts(1)
+                .build();
+        when(examWindowRepository.findById(502L)).thenReturn(Optional.of(window));
+        when(examSessionRepository.countByUserIdAndExamWindowId(USER_ID, 502L)).thenReturn(0L);
+        mockStartSessionSave();
+        mockOrderedExamQuestions(Collections.emptyList());
+
+        SessionRequest.StartSession req = startReq(EXAM_ID, "SCHEDULED_MOCK", 10);
+        req.setExamWindowId(502L);
+        sessionService.startSession(USER_ID, req);
+
+        var inOrder = org.mockito.Mockito.inOrder(examSessionRepository);
+        inOrder.verify(examSessionRepository).acquireUserWindowStartLock(USER_ID, 502L);
+        inOrder.verify(examSessionRepository).countByUserIdAndExamWindowId(USER_ID, 502L);
     }
 
     private void assertQuestionContentStatusRejected(SessionStatus status) {

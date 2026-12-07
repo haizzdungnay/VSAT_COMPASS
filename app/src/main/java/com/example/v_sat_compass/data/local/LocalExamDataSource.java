@@ -2,6 +2,7 @@ package com.example.v_sat_compass.data.local;
 
 import android.content.Context;
 
+import com.example.v_sat_compass.BuildConfig;
 import com.example.v_sat_compass.data.model.Exam;
 import com.example.v_sat_compass.data.model.Question;
 import com.google.gson.Gson;
@@ -40,11 +41,17 @@ public class LocalExamDataSource {
     }
 
     public synchronized List<Exam> getPublishedExams(Context context) {
+        if (!BuildConfig.DEBUG) {
+            return Collections.emptyList();
+        }
         ensureLoaded(context);
         return new ArrayList<>(exams);
     }
 
     public synchronized Exam getExamDetail(Context context, long examId) {
+        if (!BuildConfig.DEBUG) {
+            return null;
+        }
         ensureLoaded(context);
         for (Exam exam : exams) {
             if (exam.getId() != null && exam.getId() == examId) {
@@ -55,6 +62,9 @@ public class LocalExamDataSource {
     }
 
     public synchronized Question getQuestion(Context context, long questionId) {
+        if (!BuildConfig.DEBUG) {
+            return null;
+        }
         ensureLoaded(context);
         return questionsById.get(questionId);
     }

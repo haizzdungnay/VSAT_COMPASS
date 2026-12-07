@@ -361,6 +361,22 @@ public class OfflineExamRepository {
         }
     }
 
+    public void clearAllDecryptedAudioCacheAsync(Context context) {
+        if (context == null) return;
+        Context appCtx = context.getApplicationContext();
+        executor.execute(() -> {
+            File cacheDir = appCtx.getCacheDir();
+            if (cacheDir == null || !cacheDir.exists()) return;
+            File[] tempFiles = cacheDir.listFiles((dir, name) ->
+                    name.startsWith("vsat_audio_") && name.endsWith(".mp3"));
+            if (tempFiles != null) {
+                for (File f : tempFiles) {
+                    f.delete();
+                }
+            }
+        });
+    }
+
     public synchronized File saveEncryptedAudio(Context ctx, long examId, long groupId, byte[] plainAudioBytes)
             throws IOException {
         if (ctx == null) {

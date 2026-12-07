@@ -37,18 +37,27 @@ public interface SessionAnswerRepository extends JpaRepository<SessionAnswer, Lo
             """)
     long countBySessionId(@Param("sessionId") Long sessionId);
 
-    @Query("""
-            SELECT t.id AS topicId,
-                   t.name AS topicName,
-                   COUNT(sa.id) AS totalAttempts,
-                   SUM(CASE WHEN sa.isCorrect = true THEN 1 ELSE 0 END) AS correctCount
-            FROM SessionAnswer sa
-            JOIN Question q ON q.id = sa.questionId
-            JOIN Topic t ON t.id = q.topicId
-            JOIN ExamSession es ON es.id = sa.sessionId
-            WHERE es.userId = :userId
-            GROUP BY t.id, t.name
-            ORDER BY t.displayOrder ASC, t.name ASC
-            """)
+    @Query(value = """
+            SELECT t.id AS "topicId",
+                   t.name AS "topicName",
+                   COUNT(sa.id) AS "totalAttempts",
+                   SUM(CASE WHEN sa.is_correct = TRUE THEN 1 ELSE 0 END) AS "correctCount"
+            FROM session_answers sa
+            JOIN questions q ON q.id = sa.question_id
+            JOIN topics t ON t.id = q.topic_id
+            JOIN exam_sessions es ON es.id = sa.session_id
+            LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
+            WHERE es.user_id = :userId
+              AND es.status IN ('SUBMITTED', 'TIMED_OUT')
+              AND (
+                  ew.id IS NULL
+                  OR ew.result_policy IN ('IMMEDIATE_FULL', 'IMMEDIATE_SCORE')
+                  OR (ew.result_policy = 'MANUAL' AND ew.results_released = TRUE)
+                  OR (ew.result_policy IN ('AFTER_WINDOW_SCORE', 'AFTER_WINDOW_FULL')
+                      AND ew.end_at IS NOT NULL AND NOW() >= ew.end_at)
+              )
+            GROUP BY t.id, t.name, t.display_order
+            ORDER BY t.display_order ASC, t.name ASC
+            """, nativeQuery = true)
     List<TopicStatsProjection> aggregateTopicStatsByUserId(@Param("userId") Long userId);
 }
