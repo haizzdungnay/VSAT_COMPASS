@@ -10,10 +10,12 @@ import com.vsatcompass.api.repository.ExamSessionRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.service.AiExplanationService;
+import com.vsatcompass.api.service.EntitlementService;
 import com.vsatcompass.api.service.llm.LlmClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -31,7 +33,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AiExplanationServiceImpl implements AiExplanationService {
 
     private static final int MAX_REQUESTS_PER_MINUTE = 10;
-    private static final int MAX_REQUESTS_PER_DAY = 30;
+    private static final int DEFAULT_FREE_DAILY_QUOTA = 10;
+    private static final int DEFAULT_VIP_DAILY_QUOTA = 50;
     private static final int MAX_CACHE_ENTRIES = 1000;
     private static final int MAX_TRACKED_USERS = 10_000;
     private static final Duration CACHE_TTL = Duration.ofHours(24);
@@ -46,6 +49,15 @@ public class AiExplanationServiceImpl implements AiExplanationService {
 
     @Autowired(required = false)
     private ExamSessionRepository examSessionRepository;
+
+    @Autowired(required = false)
+    private EntitlementService entitlementService;
+
+    @Value("${app.ai.quota.free-daily:10}")
+    private int freeDailyQuota = DEFAULT_FREE_DAILY_QUOTA;
+
+    @Value("${app.ai.quota.vip-daily:50}")
+    private int vipDailyQuota = DEFAULT_VIP_DAILY_QUOTA;
 
     private final Map<String, CachedExplanation> cache = new ConcurrentHashMap<>();
     private final Map<Long, UserRateState> requestTimesByUser = new ConcurrentHashMap<>();
@@ -135,8 +147,11 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                     && Duration.between(state.dayWindow().peekFirst(), now).toHours() >= 24) {
                 state.dayWindow().removeFirst();
             }
+            int dailyQuota = (entitlementService != null && entitlementService.isVipUser(userId))
+                    ? vipDailyQuota
+                    : freeDailyQuota;
             if (state.minuteWindow().size() >= MAX_REQUESTS_PER_MINUTE
-                    || state.dayWindow().size() >= MAX_REQUESTS_PER_DAY) {
+                    || state.dayWindow().size() >= dailyQuota) {
                 throw AppException.rateLimitExceeded();
             }
             state.minuteWindow().addLast(now);

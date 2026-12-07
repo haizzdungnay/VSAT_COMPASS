@@ -3,18 +3,25 @@ package com.vsatcompass.api.service.impl;
 import com.vsatcompass.api.dto.response.AdminStatsResponse;
 import com.vsatcompass.api.entity.enums.QuestionStatus;
 import com.vsatcompass.api.entity.enums.SessionStatus;
+import com.vsatcompass.api.entity.enums.TicketStatus;
+import com.vsatcompass.api.entity.enums.TransactionStatus;
+import com.vsatcompass.api.entity.enums.TransactionType;
 import com.vsatcompass.api.repository.ExamRepository;
 import com.vsatcompass.api.repository.ExamSessionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
+import com.vsatcompass.api.repository.TicketRepository;
+import com.vsatcompass.api.repository.TransactionRepository;
 import com.vsatcompass.api.repository.UserRepository;
 import com.vsatcompass.api.service.AdminDashboardService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -24,6 +31,8 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
     private final ExamSessionRepository examSessionRepository;
     private final UserRepository userRepository;
     private final ExamRepository examRepository;
+    private final TransactionRepository transactionRepository;
+    private final TicketRepository ticketRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -42,10 +51,17 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
                     SessionStatus.SUBMITTED, dayStart, dayEnd);
         }
 
+        BigDecimal revenue = transactionRepository.sumAmountByStatusAndTypeBetween(
+                TransactionStatus.COMPLETED, TransactionType.PURCHASE, todayStart, todayEnd);
+        long revenueToday = revenue != null ? revenue.longValue() : 0L;
+
+        int errorTickets = (int) ticketRepository.countByStatusIn(List.of(
+                TicketStatus.OPEN, TicketStatus.IN_PROGRESS));
+
         return AdminStatsResponse.builder()
                 .pendingQuestions((int) questionRepository.countByStatus(QuestionStatus.PENDING_REVIEW))
-                .revenueToday(0L)
-                .errorTickets(0)
+                .revenueToday(revenueToday)
+                .errorTickets(errorTickets)
                 .totalExams((int) examRepository.count())
                 .totalUsers((int) userRepository.count())
                 .totalSessionsToday((int) examSessionRepository.countByStatusAndSubmittedAtBetween(

@@ -11,6 +11,7 @@ import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamSessionRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
+import com.vsatcompass.api.service.EntitlementService;
 import com.vsatcompass.api.service.impl.AiExplanationServiceImpl;
 import com.vsatcompass.api.service.llm.LlmClient;
 import org.junit.jupiter.api.DisplayName;
@@ -105,6 +106,33 @@ class AiExplanationServiceTest {
     void explain_hasNoTransactionalAnnotation() throws NoSuchMethodException {
         var method = AiExplanationServiceImpl.class.getMethod("explain", Long.class, AiExplainRequest.class);
         assertThat(method.isAnnotationPresent(Transactional.class)).isFalse();
+    }
+
+    @Test
+    @DisplayName("MON-1: Free user hits daily quota at 10/day while VIP user exceeds 10/day")
+    void explain_vipVsFreeDailyQuota() {
+        EntitlementService entitlementService = mock(EntitlementService.class);
+        ReflectionTestUtils.setField(service, "entitlementService", entitlementService);
+        ReflectionTestUtils.setField(service, "freeDailyQuota", 2);
+        ReflectionTestUtils.setField(service, "vipDailyQuota", 5);
+
+        when(questionRepository.findById(1L)).thenReturn(Optional.of(question(QuestionStatus.PUBLISHED)));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(1L))
+                .thenReturn(List.of(option(10L, "A", false), option(11L, "B", true)));
+        when(llmClient.complete(anyString())).thenReturn("Explanation");
+
+        when(entitlementService.isVipUser(10L)).thenReturn(false);
+        service.explain(10L, new AiExplainRequest(1L, 10L));
+        service.explain(10L, new AiExplainRequest(1L, 10L));
+        assertThatThrownBy(() -> service.explain(10L, new AiExplainRequest(1L, 10L)))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+
+        when(entitlementService.isVipUser(20L)).thenReturn(true);
+        for (int i = 0; i < 4; i++) {
+            assertThat(service.explain(20L, new AiExplainRequest(1L, 10L)).getExplanation())
+                    .isEqualTo("Explanation");
+        }
     }
 
     private Question question(QuestionStatus status) {

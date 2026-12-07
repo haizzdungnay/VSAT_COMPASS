@@ -97,6 +97,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 || path.startsWith("/admissions/")
                 || path.equals("/exams")
                 || path.startsWith("/exams/")
+                || path.equals("/packages")
+                || path.startsWith("/packages/")
                 || path.equals("/tickets"));
     }
 
@@ -119,6 +121,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
             }
             if (path.equals("/exams") || path.startsWith("/exams/")) {
                 return new RatePolicy("exams_get", 120, Duration.ofMinutes(1));
+            }
+            if (path.equals("/packages") || path.startsWith("/packages/")) {
+                return new RatePolicy("packages_get", 120, Duration.ofMinutes(1));
             }
         }
         return null;

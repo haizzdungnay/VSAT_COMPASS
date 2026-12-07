@@ -110,4 +110,27 @@ class RateLimitFilterTest {
             assertThat(res.getStatus()).isEqualTo(200);
         }
     }
+
+    @Test
+    @DisplayName("MON-1: rate limits GET /packages at 120 requests per minute")
+    void packagesGet_rateLimited() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+
+        for (int i = 0; i < 120; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", "/packages");
+            req.setServletPath("/packages");
+            req.setRemoteAddr("203.0.113.55");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+
+        MockHttpServletRequest blocked = new MockHttpServletRequest("GET", "/packages");
+        blocked.setServletPath("/packages");
+        blocked.setRemoteAddr("203.0.113.55");
+        MockHttpServletResponse blockedRes = new MockHttpServletResponse();
+        filter.doFilter(blocked, blockedRes, new MockFilterChain());
+
+        assertThat(blockedRes.getStatus()).isEqualTo(429);
+    }
 }

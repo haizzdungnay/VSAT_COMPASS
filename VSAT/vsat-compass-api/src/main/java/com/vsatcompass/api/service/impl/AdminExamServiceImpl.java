@@ -138,7 +138,7 @@ public class AdminExamServiceImpl implements AdminExamService {
     @CacheEvict(value = {"publicExams", "publicExamDetail", "publicExamBundle"}, allEntries = true)
     public AdminExamResponse createExam(Long currentUserId, AdminExamCreateRequest req) {
         validateExamCode(req.getExamCode());
-        validateFreeOnlyPricing(req.getPricingType(), req.getPrice());
+        BigDecimal normalizedPrice = validateAndNormalizePricing(req.getPricingType(), req.getPrice());
         Subject subject = loadActiveSubject(req.getSubjectId());
 
         int expectedDuration = VsatFormatRules.expectedDuration(subject.getCode());
@@ -163,8 +163,8 @@ public class AdminExamServiceImpl implements AdminExamService {
                 .questionCount(0)
                 .durationMinutes(req.getDurationMinutes())
                 .difficulty(req.getDifficulty())
-                .pricingType(ExamPricingType.FREE)
-                .price(BigDecimal.ZERO)
+                .pricingType(req.getPricingType())
+                .price(normalizedPrice)
                 .status(ExamStatus.DRAFT)
                 .tags(req.getTags())
                 .publishDate(null)
@@ -200,9 +200,13 @@ public class AdminExamServiceImpl implements AdminExamService {
         }
 
         if (req.getPricingType() != null || req.getPrice() != null) {
-            validateFreeOnlyPricing(
-                    req.getPricingType() != null ? req.getPricingType() : exam.getPricingType(),
-                    req.getPrice() != null ? req.getPrice() : exam.getPrice());
+            ExamPricingType effectivePricingType =
+                    req.getPricingType() != null ? req.getPricingType() : exam.getPricingType();
+            BigDecimal effectivePrice =
+                    req.getPrice() != null ? req.getPrice() : exam.getPrice();
+            BigDecimal normalizedPrice = validateAndNormalizePricing(effectivePricingType, effectivePrice);
+            exam.setPricingType(effectivePricingType);
+            exam.setPrice(normalizedPrice);
         }
 
         Long effectiveSubjectId =
@@ -235,9 +239,6 @@ public class AdminExamServiceImpl implements AdminExamService {
         if (req.getDescription() != null) exam.setDescription(req.getDescription());
         if (req.getDifficulty() != null) exam.setDifficulty(req.getDifficulty());
         if (req.getTags() != null) exam.setTags(req.getTags());
-
-        exam.setPricingType(ExamPricingType.FREE);
-        exam.setPrice(BigDecimal.ZERO);
 
         Exam saved = examRepository.save(exam);
         log.info("Admin exam updated id={} code={}", saved.getId(), saved.getExamCode());
@@ -978,27 +979,38 @@ public class AdminExamServiceImpl implements AdminExamService {
         }
     }
 
-    private void validateFreeOnlyPricing(ExamPricingType pricingType, BigDecimal price) {
-        if (pricingType != null && pricingType != ExamPricingType.FREE) {
-            throw AppException.validationFailed(
-                    "Only FREE pricingType is allowed in this MVP, got " + pricingType);
+    private BigDecimal validateAndNormalizePricing(ExamPricingType pricingType, BigDecimal price) {
+        if (pricingType == null) {
+            throw AppException.validationFailed("pricingType is required");
         }
-        if (price != null && price.compareTo(BigDecimal.ZERO) != 0) {
-            throw AppException.validationFailed(
-                    "Only price=0 is allowed in this MVP, got " + price.toPlainString());
-        }
+        return switch (pricingType) {
+            case FREE -> {
+                if (price != null && price.compareTo(BigDecimal.ZERO) != 0) {
+                    throw AppException.validationFailed(
+                            "FREE exam requires price=0, got " + price.toPlainString());
+                }
+                yield BigDecimal.ZERO;
+            }
+            case PAID -> {
+                if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
+                    String msg = price == null ? "null" : price.toPlainString();
+                    throw AppException.validationFailed(
+                            "PAID exam requires price > 0, got " + msg);
+                }
+                yield price;
+            }
+            case PACKAGE -> {
+                if (price != null && price.compareTo(BigDecimal.ZERO) < 0) {
+                    throw AppException.validationFailed(
+                            "PACKAGE exam requires price >= 0, got " + price.toPlainString());
+                }
+                yield price != null ? price : BigDecimal.ZERO;
+            }
+        };
     }
 
     private void validatePublishPricing(Exam exam) {
-        if (exam.getPricingType() != ExamPricingType.FREE) {
-            throw AppException.validationFailed(
-                    "Only FREE pricingType is allowed for publish, got " + exam.getPricingType());
-        }
-        if (exam.getPrice() == null || exam.getPrice().compareTo(BigDecimal.ZERO) != 0) {
-            String price = exam.getPrice() == null ? "null" : exam.getPrice().toPlainString();
-            throw AppException.validationFailed(
-                    "Only price=0 is allowed for publish, got " + price);
-        }
+        validateAndNormalizePricing(exam.getPricingType(), exam.getPrice());
     }
 
     private Subject loadActiveSubject(Long subjectId) {

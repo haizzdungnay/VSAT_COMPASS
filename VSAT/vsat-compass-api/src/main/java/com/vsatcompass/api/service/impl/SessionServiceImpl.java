@@ -44,6 +44,7 @@ import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.repository.QuestionShortAnswerKeyRepository;
 import com.vsatcompass.api.repository.ScoringProfileRepository;
 import com.vsatcompass.api.repository.SessionAnswerRepository;
+import com.vsatcompass.api.service.EntitlementService;
 import com.vsatcompass.api.service.SessionService;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
@@ -96,6 +97,9 @@ public class SessionServiceImpl implements SessionService {
     @Autowired(required = false)
     private ExamVariantQuestionRepository examVariantQuestionRepository;
 
+    @Autowired(required = false)
+    private EntitlementService entitlementService;
+
     private static final long ANSWER_DEADLINE_GRACE_SECONDS = 60L;
     private static final long SUBMIT_DEADLINE_GRACE_SECONDS = 120L;
 
@@ -125,7 +129,9 @@ public class SessionServiceImpl implements SessionService {
                 throw AppException.forbidden("Đề thi chưa được phát hành");
             }
             if (exam.getPricingType() != null && exam.getPricingType() != ExamPricingType.FREE) {
-                throw AppException.forbidden("Đề thi yêu cầu mua quyền truy cập");
+                if (entitlementService == null || !entitlementService.hasExamAccess(userId, exam)) {
+                    throw AppException.forbidden("Đề thi yêu cầu mua quyền truy cập");
+                }
             }
         }
 
@@ -165,6 +171,13 @@ public class SessionServiceImpl implements SessionService {
                     && windows.stream().allMatch(w -> w.getMode() == ExamDeliveryMode.SCHEDULED_MOCK)) {
                 throw AppException.badRequest("Đề thi này chỉ mở theo ca thi tập trung (bắt buộc chọn examWindowId)");
             }
+        }
+
+        if (exam != null && exam.getPricingType() != null && exam.getPricingType() != ExamPricingType.FREE) {
+            if (entitlementService == null) {
+                throw AppException.forbidden("Đề thi yêu cầu mua quyền truy cập");
+            }
+            entitlementService.consumeExamAccessIfPaid(userId, exam);
         }
 
         OffsetDateTime startedAt = OffsetDateTime.now();

@@ -169,8 +169,8 @@ class AdminExamServiceTest {
     }
 
     @Test
-    @DisplayName("create: PAID pricingType → 400 VALIDATION_FAILED")
-    void create_nonFreePricing_throwsValidation() {
+    @DisplayName("create: PAID pricingType with zero price → 400 VALIDATION_FAILED")
+    void create_paidWithZeroPrice_throwsValidation() {
         AdminExamCreateRequest req = baseCreateRequest();
         req.setPricingType(ExamPricingType.PAID);
 
@@ -183,6 +183,38 @@ class AdminExamServiceTest {
                 });
 
         verify(examRepository, never()).save(any(Exam.class));
+    }
+
+    @Test
+    @DisplayName("create: PAID pricingType with positive price → persists PAID and price")
+    void create_paidWithPositivePrice_succeeds() {
+        AdminExamCreateRequest req = baseCreateRequest();
+        req.setPricingType(ExamPricingType.PAID);
+        req.setPrice(new BigDecimal("50000.00"));
+        when(subjectRepository.findById(SUBJECT_ACTIVE_ID)).thenReturn(Optional.of(activeSubject));
+        when(examRepository.existsByExamCode(req.getExamCode())).thenReturn(false);
+        when(examRepository.save(any(Exam.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminExamResponse result = adminExamService.createExam(ADMIN_USER_ID, req);
+
+        assertThat(result.getPricingType()).isEqualTo(ExamPricingType.PAID);
+        assertThat(result.getPrice()).isEqualByComparingTo("50000.00");
+    }
+
+    @Test
+    @DisplayName("create: PACKAGE pricingType with null price → normalizes to 0")
+    void create_packageNullPrice_normalizesZero() {
+        AdminExamCreateRequest req = baseCreateRequest();
+        req.setPricingType(ExamPricingType.PACKAGE);
+        req.setPrice(null);
+        when(subjectRepository.findById(SUBJECT_ACTIVE_ID)).thenReturn(Optional.of(activeSubject));
+        when(examRepository.existsByExamCode(req.getExamCode())).thenReturn(false);
+        when(examRepository.save(any(Exam.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminExamResponse result = adminExamService.createExam(ADMIN_USER_ID, req);
+
+        assertThat(result.getPricingType()).isEqualTo(ExamPricingType.PACKAGE);
+        assertThat(result.getPrice()).isEqualByComparingTo(BigDecimal.ZERO);
     }
 
     @Test
@@ -328,7 +360,27 @@ class AdminExamServiceTest {
     }
 
     @Test
-    @DisplayName("update: PAID pricing in body → 400 VALIDATION_FAILED, no save")
+    @DisplayName("update: PAID pricing with positive price → persists PAID and price")
+    void update_paidWithPositivePrice_succeeds() {
+        Exam existing = baseExam(11L, ExamStatus.DRAFT);
+        when(examRepository.findById(11L)).thenReturn(Optional.of(existing));
+        when(subjectRepository.findById(SUBJECT_ACTIVE_ID)).thenReturn(Optional.of(activeSubject));
+        when(examQuestionRepository.countByExamId(11L)).thenReturn(0L);
+        when(examRepository.save(any(Exam.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminExamUpdateRequest req = AdminExamUpdateRequest.builder()
+                .pricingType(ExamPricingType.PAID)
+                .price(new BigDecimal("49000.00"))
+                .build();
+
+        AdminExamResponse result = adminExamService.updateExam(11L, req);
+
+        assertThat(result.getPricingType()).isEqualTo(ExamPricingType.PAID);
+        assertThat(result.getPrice()).isEqualByComparingTo("49000.00");
+    }
+
+    @Test
+    @DisplayName("update: PAID pricing without positive price → 400 VALIDATION_FAILED, no save")
     void update_nonFreePricing_throwsValidation() {
         Exam existing = baseExam(11L, ExamStatus.DRAFT);
         when(examRepository.findById(11L)).thenReturn(Optional.of(existing));
@@ -822,7 +874,7 @@ class AdminExamServiceTest {
     }
 
     @Test
-    @DisplayName("WF-10 publish when pricingType != FREE -> 400 VALIDATION_FAILED")
+    @DisplayName("WF-10 publish when pricingType=PAID and price=0 -> 400 VALIDATION_FAILED")
     void wf10_publishWithPaidPricing_rejectedValidation() {
         Exam exam = publishableExam(48L, ExamStatus.PENDING_REVIEW, 1);
         exam.setPricingType(ExamPricingType.PAID);

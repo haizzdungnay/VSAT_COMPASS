@@ -23,6 +23,8 @@ public interface ExamRepository extends JpaRepository<Exam, Long> {
             ExamStatus status,
             ExamPricingType pricingType);
 
+    Optional<Exam> findByIdAndStatus(Long id, ExamStatus status);
+
     boolean existsByExamCode(String examCode);
 
     Page<Exam> findByStatus(ExamStatus status, Pageable pageable);

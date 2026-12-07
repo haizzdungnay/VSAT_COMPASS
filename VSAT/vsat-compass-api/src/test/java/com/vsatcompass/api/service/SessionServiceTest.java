@@ -1967,6 +1967,45 @@ class SessionServiceTest {
         inOrder.verify(examSessionRepository).countByUserIdAndExamWindowId(USER_ID, 502L);
     }
 
+    @Test
+    @DisplayName("MON-1: startSession blocks unentitled PAID exam with 403 and consumes attempt when entitled")
+    void startSession_paidExamChecksAndConsumesEntitlement() {
+        var examRepo = org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamRepository.class);
+        var entitlementService = org.mockito.Mockito.mock(com.vsatcompass.api.service.EntitlementService.class);
+        ReflectionTestUtils.setField(sessionService, "examRepository", examRepo);
+        ReflectionTestUtils.setField(sessionService, "entitlementService", entitlementService);
+
+        com.vsatcompass.api.entity.Exam paidExam = com.vsatcompass.api.entity.Exam.builder()
+                .id(EXAM_ID)
+                .examCode("PAID_01")
+                .title("Paid Math")
+                .subjectId(1L)
+                .durationMinutes(90)
+                .pricingType(com.vsatcompass.api.entity.enums.ExamPricingType.PAID)
+                .price(new BigDecimal("50000.00"))
+                .status(com.vsatcompass.api.entity.enums.ExamStatus.PUBLISHED)
+                .build();
+        when(examRepo.findById(EXAM_ID)).thenReturn(Optional.of(paidExam));
+        when(entitlementService.hasExamAccess(USER_ID, paidExam)).thenReturn(false);
+
+        SessionRequest.StartSession req = startReq(EXAM_ID, "MOCK_EXAM", 25);
+        assertThatThrownBy(() -> sessionService.startSession(USER_ID, req))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+        verify(entitlementService, never()).consumeExamAccessIfPaid(any(), any());
+
+        when(entitlementService.hasExamAccess(USER_ID, paidExam)).thenReturn(true);
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> {
+            ExamSession s = inv.getArgument(0);
+            s.setId(888L);
+            return s;
+        });
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID)).thenReturn(List.of());
+
+        SessionResponse.SessionInfo started = sessionService.startSession(USER_ID, req);
+        assertThat(started.getId()).isEqualTo(888L);
+        verify(entitlementService).consumeExamAccessIfPaid(USER_ID, paidExam);
+    }
+
     private void assertQuestionContentStatusRejected(SessionStatus status) {
         inProgressSession.setStatus(status);
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));

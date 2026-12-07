@@ -26,6 +26,7 @@ import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.repository.QuestionMatchingChoiceRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
+import com.vsatcompass.api.service.EntitlementService;
 import com.vsatcompass.api.service.impl.ExamServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -396,15 +398,15 @@ class ExamServiceTest {
         String json = objectMapper.writeValueAsString(dto);
 
         assertThat(json).contains("\"examCode\"", "\"subjectId\"", "\"questionCount\"",
-                "\"durationMinutes\"", "\"pricingType\":\"FREE\"");
-        assertThat(json).doesNotContain("\"status\"", "\"price\"", "\"publishDate\"",
+                "\"durationMinutes\"", "\"pricingType\":\"FREE\"", "\"price\"", "\"hasAccess\"");
+        assertThat(json).doesNotContain("\"status\"", "\"publishDate\"",
                 "\"createdBy\"", "\"reviewedBy\"", "\"version\"", "\"totalAttempts\"",
                 "\"avgScore\"", "\"createdAt\"", "\"updatedAt\"");
         assertThat(ExamSummaryResponse.class.getDeclaredFields())
                 .extracting(java.lang.reflect.Field::getName)
                 .containsExactlyInAnyOrder("id", "examCode", "title", "subjectId",
                         "description", "questionCount", "durationMinutes", "difficulty",
-                        "pricingType", "tags");
+                        "pricingType", "price", "hasAccess", "tags");
     }
 
     @Test
@@ -427,15 +429,15 @@ class ExamServiceTest {
         String json = objectMapper.writeValueAsString(dto);
 
         assertThat(json).contains("\"examCode\"", "\"subjectId\"", "\"questionCount\"",
-                "\"durationMinutes\"", "\"pricingType\":\"FREE\"", "\"publishDate\"");
-        assertThat(json).doesNotContain("\"questions\"", "\"status\"", "\"price\"",
+                "\"durationMinutes\"", "\"pricingType\":\"FREE\"", "\"price\"", "\"hasAccess\"", "\"publishDate\"");
+        assertThat(json).doesNotContain("\"questions\"", "\"status\"",
                 "\"createdBy\"", "\"reviewedBy\"", "\"version\"", "\"totalAttempts\"",
                 "\"avgScore\"", "\"createdAt\"", "\"updatedAt\"");
         assertThat(ExamDetailResponse.class.getDeclaredFields())
                 .extracting(java.lang.reflect.Field::getName)
                 .containsExactlyInAnyOrder("id", "examCode", "title", "subjectId",
                         "description", "questionCount", "durationMinutes", "difficulty",
-                        "pricingType", "tags", "publishDate");
+                        "pricingType", "price", "hasAccess", "tags", "publishDate");
     }
 
     @Test
@@ -637,6 +639,58 @@ class ExamServiceTest {
 
         ExamDownloadBundleResponse result = examService.getDownloadBundle(1L);
         assertThat(result.getId()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("MON-1: listPublishedExamsForUser returns FREE and PAID exams with per-user hasAccess")
+    void listPublishedExamsForUser_marksAccessCorrectly() {
+        EntitlementService entitlementService = org.mockito.Mockito.mock(EntitlementService.class);
+        ReflectionTestUtils.setField(examService, "entitlementService", entitlementService);
+
+        Exam paidOwned = exam(3L, "PAID_OWNED", "Paid Owned", Difficulty.HARD,
+                ExamStatus.PUBLISHED, ExamPricingType.PAID, "paid", OffsetDateTime.now());
+        paidOwned.setPrice(new BigDecimal("50000.00"));
+        Exam paidLocked = exam(4L, "PAID_LOCKED", "Paid Locked", Difficulty.HARD,
+                ExamStatus.PUBLISHED, ExamPricingType.PAID, "paid", OffsetDateTime.now());
+        paidLocked.setPrice(new BigDecimal("60000.00"));
+
+        Pageable pageable = PageRequest.of(0, 20);
+        when(entitlementService.getAccessibleExamIds(7L)).thenReturn(java.util.Set.of(3L));
+        when(examRepository.findByStatus(ExamStatus.PUBLISHED, pageable))
+                .thenReturn(new PageImpl<>(List.of(algebraExam, paidOwned, paidLocked), pageable, 3));
+        when(examQuestionRepository.countByExamId(anyLong())).thenReturn(25L);
+
+        Page<ExamSummaryResponse> result = examService.listPublishedExamsForUser(pageable, 7L);
+
+        assertThat(result.getContent()).hasSize(3);
+        assertThat(result.getContent().get(0).getHasAccess()).isTrue();
+        assertThat(result.getContent().get(1).getHasAccess()).isTrue();
+        assertThat(result.getContent().get(1).getPrice()).isEqualByComparingTo("50000.00");
+        assertThat(result.getContent().get(2).getHasAccess()).isFalse();
+    }
+
+    @Test
+    @DisplayName("MON-1: getDownloadBundleForUser blocks unentitled PAID exam with 403 and allows entitled user")
+    void getDownloadBundleForUser_checksEntitlement() {
+        EntitlementService entitlementService = org.mockito.Mockito.mock(EntitlementService.class);
+        ReflectionTestUtils.setField(examService, "entitlementService", entitlementService);
+
+        Exam paidExam = exam(5L, "PAID_EX", "Paid Exam", Difficulty.MEDIUM,
+                ExamStatus.PUBLISHED, ExamPricingType.PAID, "paid", OffsetDateTime.now());
+        paidExam.setPrice(new BigDecimal("50000.00"));
+
+        when(examRepository.findByIdAndStatus(5L, ExamStatus.PUBLISHED)).thenReturn(Optional.of(paidExam));
+        when(entitlementService.hasExamAccess(7L, paidExam)).thenReturn(false);
+
+        assertThatThrownBy(() -> examService.getDownloadBundleForUser(5L, 7L))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        when(entitlementService.hasExamAccess(8L, paidExam)).thenReturn(true);
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(5L)).thenReturn(Collections.emptyList());
+
+        ExamDownloadBundleResponse bundle = examService.getDownloadBundleForUser(5L, 8L);
+        assertThat(bundle.getId()).isEqualTo(5L);
+        assertThat(bundle.getPricingType()).isEqualTo(ExamPricingType.PAID);
     }
 
     private Exam exam(

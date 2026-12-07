@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.io.Serializable;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
 @Getter
@@ -27,6 +28,8 @@ public class ExamDetailResponse implements Serializable {
     private Integer durationMinutes;
     private Difficulty difficulty;
     private ExamPricingType pricingType;
+    private BigDecimal price;
+    private Boolean hasAccess;
     private String tags;
     private OffsetDateTime publishDate;
 }

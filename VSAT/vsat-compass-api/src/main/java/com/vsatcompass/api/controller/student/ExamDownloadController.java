@@ -3,6 +3,7 @@ package com.vsatcompass.api.controller.student;
 import com.vsatcompass.api.dto.common.ApiResponse;
 import com.vsatcompass.api.dto.response.ExamDownloadBundleResponse;
 import com.vsatcompass.api.service.ExamService;
+import com.vsatcompass.api.util.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -21,10 +22,11 @@ public class ExamDownloadController {
     private final ExamService examService;
 
     @GetMapping("/{id}/download-bundle")
-    @Operation(summary = "EX-F1: Download published free exam bundle for offline use")
+    @Operation(summary = "EX-F1: Download published exam bundle for offline use")
     public ResponseEntity<ApiResponse<ExamDownloadBundleResponse>> downloadBundle(
             @PathVariable Long id) {
-        ExamDownloadBundleResponse result = examService.getDownloadBundle(id);
+        ExamDownloadBundleResponse result = examService.getDownloadBundleForUser(
+                id, SecurityUtils.getCurrentUserId());
         return ResponseEntity.ok(ApiResponse.success(result));
     }
 }

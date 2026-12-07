@@ -111,7 +111,9 @@ public class SecurityConfig {
                     .requestMatchers("/admissions/**").permitAll()
                     .requestMatchers(HttpMethod.GET, "/exams/*/download-bundle").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/exams", "/exams/**").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/packages", "/packages/**").permitAll()
                     .requestMatchers(HttpMethod.GET, "/exam-windows").permitAll()
+                    .requestMatchers("/entitlements/me/**").hasRole("STUDENT")
                     .requestMatchers("/practice/**").hasRole("STUDENT")
                     .requestMatchers("/ai/**").hasAnyRole("STUDENT", "CONTENT_ADMIN", "SUPER_ADMIN")
                     .requestMatchers(HttpMethod.POST, "/tickets").hasRole("STUDENT")
@@ -122,6 +124,9 @@ public class SecurityConfig {
 
                     // Admin endpoints
                     .requestMatchers("/admin/tickets/**").hasAnyRole("CONTENT_ADMIN", "SUPER_ADMIN")
+                    .requestMatchers("/admin/packages/**").hasAnyRole("CONTENT_ADMIN", "SUPER_ADMIN")
+                    .requestMatchers("/admin/entitlements/**").hasRole("SUPER_ADMIN")
+                    .requestMatchers("/admin/transactions/**").hasRole("SUPER_ADMIN")
                     .requestMatchers("/admin/users/**").hasRole("SUPER_ADMIN")
                     .requestMatchers("/admin/audit-logs/**").hasRole("SUPER_ADMIN")
                     .requestMatchers("/admin/configs/**").hasRole("SUPER_ADMIN")

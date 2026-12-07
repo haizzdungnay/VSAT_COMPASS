@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.io.Serializable;
+import java.math.BigDecimal;
 
 @Getter
 @Setter
@@ -26,5 +27,7 @@ public class ExamSummaryResponse implements Serializable {
     private Integer durationMinutes;
     private Difficulty difficulty;
     private ExamPricingType pricingType;
+    private BigDecimal price;
+    private Boolean hasAccess;
     private String tags;
 }

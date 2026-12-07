@@ -169,7 +169,18 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>,
                         JOIN exams e2 ON e2.id = eq2.exam_id
                         WHERE eq2.question_id = :questionId
                           AND e2.status = 'PUBLISHED'
-                          AND e2.pricing_type = 'FREE'
+                          AND (
+                              e2.pricing_type = 'FREE'
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM user_exam_access uea
+                                  WHERE uea.user_id = :userId
+                                    AND uea.exam_id = e2.id
+                                    AND uea.revoked_at IS NULL
+                                    AND (uea.expires_at IS NULL OR uea.expires_at > NOW())
+                                    AND (uea.max_attempts IS NULL OR uea.used_attempts < uea.max_attempts)
+                              )
+                          )
                     )
                 )
             )

@@ -13,4 +13,10 @@ public interface ExamService {
     ExamDetailResponse getPublicExam(Long id);
 
     ExamDownloadBundleResponse getDownloadBundle(Long id);
+
+    Page<ExamSummaryResponse> listPublishedExamsForUser(Pageable pageable, Long userId);
+
+    ExamDetailResponse getPublicExamForUser(Long id, Long userId);
+
+    ExamDownloadBundleResponse getDownloadBundleForUser(Long id, Long userId);
 }

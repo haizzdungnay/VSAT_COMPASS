@@ -23,10 +23,12 @@ import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.repository.QuestionMatchingChoiceRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
+import com.vsatcompass.api.service.EntitlementService;
 import com.vsatcompass.api.service.ExamService;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -58,12 +60,25 @@ public class ExamServiceImpl implements ExamService {
     private final QuestionMatchingChoiceRepository questionMatchingChoiceRepository;
     private final ExamWindowRepository examWindowRepository;
 
+    @Autowired(required = false)
+    private EntitlementService entitlementService;
+
     @Override
     @Cacheable(value = "publicExams", key = "#pageable.pageNumber + '-' + #pageable.pageSize + '-' + #pageable.sort")
     public Page<ExamSummaryResponse> listPublishedFreeExams(Pageable pageable) {
         return examRepository
                 .findByStatusAndPricingType(ExamStatus.PUBLISHED, ExamPricingType.FREE, pageable)
-                .map(this::toSummaryResponse);
+                .map(exam -> toSummaryResponse(exam, true));
+    }
+
+    @Override
+    public Page<ExamSummaryResponse> listPublishedExamsForUser(Pageable pageable, Long userId) {
+        Set<Long> accessibleIds = (userId != null && entitlementService != null)
+                ? entitlementService.getAccessibleExamIds(userId)
+                : Collections.emptySet();
+        return examRepository
+                .findByStatus(ExamStatus.PUBLISHED, pageable)
+                .map(exam -> toSummaryResponse(exam, computeHasAccess(exam, accessibleIds)));
     }
 
     @Override
@@ -72,7 +87,16 @@ public class ExamServiceImpl implements ExamService {
         Exam exam = examRepository
                 .findByIdAndStatusAndPricingType(id, ExamStatus.PUBLISHED, ExamPricingType.FREE)
                 .orElseThrow(() -> AppException.notFound("Exam", id));
-        return toDetailResponse(exam);
+        return toDetailResponse(exam, true);
+    }
+
+    @Override
+    public ExamDetailResponse getPublicExamForUser(Long id, Long userId) {
+        Exam exam = examRepository
+                .findByIdAndStatus(id, ExamStatus.PUBLISHED)
+                .orElseThrow(() -> AppException.notFound("Exam", id));
+        boolean hasAccess = computeHasAccess(exam, userId);
+        return toDetailResponse(exam, hasAccess);
     }
 
     @Override
@@ -82,6 +106,21 @@ public class ExamServiceImpl implements ExamService {
                 .findByIdAndStatusAndPricingType(id, ExamStatus.PUBLISHED, ExamPricingType.FREE)
                 .filter(this::isZeroPrice)
                 .orElseThrow(() -> AppException.notFound("Exam", id));
+        return buildDownloadBundle(exam);
+    }
+
+    @Override
+    public ExamDownloadBundleResponse getDownloadBundleForUser(Long id, Long userId) {
+        Exam exam = examRepository
+                .findByIdAndStatus(id, ExamStatus.PUBLISHED)
+                .orElseThrow(() -> AppException.notFound("Exam", id));
+        if (!computeHasAccess(exam, userId)) {
+            throw AppException.forbidden("Đề thi yêu cầu mua quyền truy cập");
+        }
+        return buildDownloadBundle(exam);
+    }
+
+    private ExamDownloadBundleResponse buildDownloadBundle(Exam exam) {
 
         List<ExamWindow> windows = examWindowRepository.findByExamIdOrderByCreatedAtDesc(exam.getId());
         if (windows != null && !windows.isEmpty()) {
@@ -137,7 +176,24 @@ public class ExamServiceImpl implements ExamService {
                 .build();
     }
 
-    private ExamSummaryResponse toSummaryResponse(Exam exam) {
+    private boolean computeHasAccess(Exam exam, Long userId) {
+        if (exam.getPricingType() == null || exam.getPricingType() == ExamPricingType.FREE) {
+            return true;
+        }
+        if (userId == null || entitlementService == null) {
+            return false;
+        }
+        return entitlementService.hasExamAccess(userId, exam);
+    }
+
+    private boolean computeHasAccess(Exam exam, Set<Long> accessibleIds) {
+        if (exam.getPricingType() == null || exam.getPricingType() == ExamPricingType.FREE) {
+            return true;
+        }
+        return accessibleIds != null && accessibleIds.contains(exam.getId());
+    }
+
+    private ExamSummaryResponse toSummaryResponse(Exam exam, boolean hasAccess) {
         return ExamSummaryResponse.builder()
                 .id(exam.getId())
                 .examCode(exam.getExamCode())
@@ -148,11 +204,13 @@ public class ExamServiceImpl implements ExamService {
                 .durationMinutes(exam.getDurationMinutes())
                 .difficulty(exam.getDifficulty())
                 .pricingType(exam.getPricingType())
+                .price(exam.getPrice())
+                .hasAccess(hasAccess)
                 .tags(exam.getTags())
                 .build();
     }
 
-    private ExamDetailResponse toDetailResponse(Exam exam) {
+    private ExamDetailResponse toDetailResponse(Exam exam, boolean hasAccess) {
         return ExamDetailResponse.builder()
                 .id(exam.getId())
                 .examCode(exam.getExamCode())
@@ -163,6 +221,8 @@ public class ExamServiceImpl implements ExamService {
                 .durationMinutes(exam.getDurationMinutes())
                 .difficulty(exam.getDifficulty())
                 .pricingType(exam.getPricingType())
+                .price(exam.getPrice())
+                .hasAccess(hasAccess)
                 .tags(exam.getTags())
                 .publishDate(exam.getPublishDate())
                 .build();
