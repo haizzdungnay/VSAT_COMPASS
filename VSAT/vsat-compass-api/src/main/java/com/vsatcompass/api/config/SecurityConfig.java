@@ -113,6 +113,8 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.GET, "/exams", "/exams/**").permitAll()
                     .requestMatchers(HttpMethod.GET, "/packages", "/packages/**").permitAll()
                     .requestMatchers(HttpMethod.GET, "/exam-windows").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/payments/webhook/**").permitAll()
+                    .requestMatchers("/payments/orders/**").hasRole("STUDENT")
                     .requestMatchers("/entitlements/me/**").hasRole("STUDENT")
                     .requestMatchers("/practice/**").hasRole("STUDENT")
                     .requestMatchers("/ai/**").hasAnyRole("STUDENT", "CONTENT_ADMIN", "SUPER_ADMIN")

@@ -51,6 +51,20 @@ app:
     refresh-token-expiration-ms: 2592000000  # 30 days
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173,https://vsat-admin.onrender.com,https://vsat-compass.vercel.app}
+  payment:
+    provider: ${PAYMENT_PROVIDER:SEPAY}
+    order-ttl-minutes: ${PAYMENT_ORDER_TTL_MINUTES:15}
+    expire-check-ms: ${PAYMENT_EXPIRE_CHECK_MS:300000}
+    vietqr:
+      bank-code: ${VIETQR_BANK_CODE:}
+      account-number: ${VIETQR_ACCOUNT_NUMBER:}
+      account-name: ${VIETQR_ACCOUNT_NAME:}
+      qr-base-url: ${VIETQR_QR_BASE_URL:https://img.vietqr.io/image}
+      template: ${VIETQR_TEMPLATE:compact2}
+    sepay:
+      api-key: ${SEPAY_WEBHOOK_API_KEY:}
+    casso:
+      secure-token: ${CASSO_WEBHOOK_SECURE_TOKEN:}
 
 # Swagger
 springdoc:

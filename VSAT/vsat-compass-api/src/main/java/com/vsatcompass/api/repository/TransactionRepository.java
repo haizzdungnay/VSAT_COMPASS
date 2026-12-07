@@ -8,6 +8,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -24,6 +25,33 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM Transaction t WHERE t.transactionCode = :code")
     Optional<Transaction> findByTransactionCodeForUpdate(@Param("code") String code);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM Transaction t WHERE t.id = :id")
+    Optional<Transaction> findByIdForUpdate(@Param("id") Long id);
+
+    Optional<Transaction> findFirstByUserIdAndExamIdAndStatusAndExpiresAtAfterOrderByCreatedAtDesc(
+            Long userId,
+            Long examId,
+            TransactionStatus status,
+            OffsetDateTime now);
+
+    Optional<Transaction> findFirstByUserIdAndPackageIdAndStatusAndExpiresAtAfterOrderByCreatedAtDesc(
+            Long userId,
+            Long packageId,
+            TransactionStatus status,
+            OffsetDateTime now);
+
+    @Modifying
+    @Query("""
+            UPDATE Transaction t
+            SET t.status = com.vsatcompass.api.entity.enums.TransactionStatus.EXPIRED,
+                t.updatedAt = :now
+            WHERE t.status = com.vsatcompass.api.entity.enums.TransactionStatus.PENDING
+              AND t.expiresAt IS NOT NULL
+              AND t.expiresAt <= :now
+            """)
+    int expireOverduePendingTransactions(@Param("now") OffsetDateTime now);
 
     boolean existsByProviderAndProviderTxId(String provider, String providerTxId);
 

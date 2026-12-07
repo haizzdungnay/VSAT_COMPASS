@@ -99,6 +99,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 || path.startsWith("/exams/")
                 || path.equals("/packages")
                 || path.startsWith("/packages/")
+                || path.equals("/payments/orders")
+                || path.startsWith("/payments/webhook/")
                 || path.equals("/tickets"));
     }
 
@@ -112,6 +114,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if ("/practice/grade".equals(path)) return new RatePolicy("practice_grade", 60, Duration.ofMinutes(1));
             if ("/sessions/start".equals(path)) return new RatePolicy("session_start", 30, Duration.ofMinutes(1));
             if ("/admissions/predict".equals(path)) return new RatePolicy("admissions_predict", 30, Duration.ofMinutes(1));
+            if ("/payments/orders".equals(path)) return new RatePolicy("payment_order_create", 15, Duration.ofMinutes(1));
+            if (path.startsWith("/payments/webhook/")) return new RatePolicy("payment_webhook", 120, Duration.ofMinutes(1));
             if ("/tickets".equals(path)) return new RatePolicy("tickets_post", 15, Duration.ofMinutes(1));
             return null;
         }

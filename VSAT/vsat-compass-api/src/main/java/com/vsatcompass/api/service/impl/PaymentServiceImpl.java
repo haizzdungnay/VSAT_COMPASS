@@ -1,0 +1,687 @@
+package com.vsatcompass.api.service.impl;
+
+import com.vsatcompass.api.config.PaymentProperties;
+import com.vsatcompass.api.dto.request.CassoWebhookPayload;
+import com.vsatcompass.api.dto.request.CreatePaymentOrderRequest;
+import com.vsatcompass.api.dto.request.SepayWebhookPayload;
+import com.vsatcompass.api.dto.response.PaymentOrderResponse;
+import com.vsatcompass.api.dto.response.TransactionResponse;
+import com.vsatcompass.api.dto.response.WebhookProcessResponse;
+import com.vsatcompass.api.entity.Exam;
+import com.vsatcompass.api.entity.ExamPackage;
+import com.vsatcompass.api.entity.Transaction;
+import com.vsatcompass.api.entity.enums.ExamPricingType;
+import com.vsatcompass.api.entity.enums.ExamStatus;
+import com.vsatcompass.api.entity.enums.TransactionStatus;
+import com.vsatcompass.api.entity.enums.TransactionType;
+import com.vsatcompass.api.exception.AppException;
+import com.vsatcompass.api.repository.ExamPackageRepository;
+import com.vsatcompass.api.repository.ExamRepository;
+import com.vsatcompass.api.repository.PackageExamRepository;
+import com.vsatcompass.api.repository.TransactionRepository;
+import com.vsatcompass.api.repository.UserRepository;
+import com.vsatcompass.api.service.EntitlementService;
+import com.vsatcompass.api.service.PaymentService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.OffsetDateTime;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PaymentServiceImpl implements PaymentService {
+
+    private static final String ORDER_PREFIX = "VSAT";
+    private static final String CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final int RANDOM_SUFFIX_LENGTH = 8;
+    private static final Pattern ORDER_CODE_PATTERN =
+            Pattern.compile("(?<![A-Z0-9])(VSAT[A-Z0-9]{8})(?![A-Z0-9])");
+    private static final int MAX_DESCRIPTION_LEN = 500;
+    private static final int MAX_RAW_PAYLOAD_LEN = 4000;
+
+    private final SecureRandom secureRandom = new SecureRandom();
+
+    private final TransactionRepository transactionRepository;
+    private final ExamRepository examRepository;
+    private final ExamPackageRepository examPackageRepository;
+    private final PackageExamRepository packageExamRepository;
+    private final UserRepository userRepository;
+    private final EntitlementService entitlementService;
+    private final PaymentProperties paymentProperties;
+
+    @Override
+    @Transactional
+    public PaymentOrderResponse createOrder(Long userId, CreatePaymentOrderRequest req) {
+        if (userId == null || userRepository.findById(userId).isEmpty()) {
+            throw AppException.notFound("User", userId);
+        }
+
+        PaymentProperties.VietQr vietqr = paymentProperties.getVietqr();
+        if (isBlank(vietqr.getBankCode()) || isBlank(vietqr.getAccountNumber())) {
+            throw AppException.serviceUnavailable("Cổng thanh toán VietQR chưa được cấu hình");
+        }
+
+        boolean hasExam = req != null && req.getExamId() != null;
+        boolean hasPackage = req != null && req.getPackageId() != null;
+        if (hasExam == hasPackage) {
+            throw AppException.validationFailed("Vui lòng chọn đúng 1 đề thi hoặc 1 gói đề thi");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        BigDecimal amount;
+        String itemName;
+        String description;
+
+        if (hasExam) {
+            Exam exam = examRepository.findByIdAndStatus(req.getExamId(), ExamStatus.PUBLISHED)
+                    .orElseThrow(() -> AppException.notFound("Exam", req.getExamId()));
+            if (exam.getPricingType() != ExamPricingType.PAID
+                    || exam.getPrice() == null
+                    || exam.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+                throw AppException.validationFailed("Đề thi này không hỗ trợ mua lẻ");
+            }
+            if (entitlementService.hasExamAccess(userId, exam)) {
+                throw AppException.conflict("Bạn đã sở hữu quyền truy cập đề thi này");
+            }
+
+            Optional<Transaction> existingPending = transactionRepository
+                    .findFirstByUserIdAndExamIdAndStatusAndExpiresAtAfterOrderByCreatedAtDesc(
+                            userId, exam.getId(), TransactionStatus.PENDING, now);
+            if (existingPending.isPresent()
+                    && existingPending.get().getAmount().compareTo(exam.getPrice()) == 0) {
+                return toOrderResponse(existingPending.get(), exam.getTitle());
+            }
+
+            amount = exam.getPrice();
+            itemName = exam.getTitle();
+            description = truncate("Thanh toán đề thi " + exam.getExamCode(), MAX_DESCRIPTION_LEN);
+        } else {
+            ExamPackage pkg = examPackageRepository.findByIdAndIsActiveTrue(req.getPackageId())
+                    .orElseThrow(() -> AppException.notFound("ExamPackage", req.getPackageId()));
+            if (pkg.getPrice() == null || pkg.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+                throw AppException.validationFailed("Gói đề thi chưa có giá hợp lệ");
+            }
+            if (packageExamRepository.findByPackageId(pkg.getId()).isEmpty()) {
+                throw AppException.validationFailed("Gói đề thi chưa có đề nào được gán");
+            }
+
+            Optional<Transaction> existingPending = transactionRepository
+                    .findFirstByUserIdAndPackageIdAndStatusAndExpiresAtAfterOrderByCreatedAtDesc(
+                            userId, pkg.getId(), TransactionStatus.PENDING, now);
+            if (existingPending.isPresent()
+                    && existingPending.get().getAmount().compareTo(pkg.getPrice()) == 0) {
+                return toOrderResponse(existingPending.get(), pkg.getName());
+            }
+
+            amount = pkg.getPrice();
+            itemName = pkg.getName();
+            description = truncate("Thanh toán gói " + pkg.getCode(), MAX_DESCRIPTION_LEN);
+        }
+
+        int ttlMinutes = Math.max(1, paymentProperties.getOrderTtlMinutes());
+        String orderCode = generateUniqueOrderCode();
+        String provider = normalizeProvider(paymentProperties.getProvider());
+
+        Transaction tx = Transaction.builder()
+                .transactionCode(orderCode)
+                .userId(userId)
+                .transactionType(TransactionType.PURCHASE)
+                .amount(amount)
+                .balanceBefore(BigDecimal.ZERO)
+                .balanceAfter(BigDecimal.ZERO)
+                .status(TransactionStatus.PENDING)
+                .examId(hasExam ? req.getExamId() : null)
+                .packageId(hasPackage ? req.getPackageId() : null)
+                .description(description)
+                .paymentMethod("VIETQR")
+                .provider(provider)
+                .expiresAt(now.plusMinutes(ttlMinutes))
+                .build();
+
+        Transaction saved = transactionRepository.save(tx);
+        log.info("Created VietQR order code={} userId={} amount={} provider={}",
+                orderCode, userId, amount, provider);
+        return toOrderResponse(saved, itemName);
+    }
+
+    @Override
+    @Transactional
+    public PaymentOrderResponse getOrderStatus(Long userId, String orderCode) {
+        String normalizedCode = normalizeCode(orderCode);
+        Transaction tx = transactionRepository.findByTransactionCode(normalizedCode)
+                .filter(t -> t.getUserId().equals(userId))
+                .orElseThrow(() -> AppException.notFound("PaymentOrder", normalizedCode));
+
+        OffsetDateTime now = OffsetDateTime.now();
+        if (tx.getStatus() == TransactionStatus.PENDING
+                && tx.getExpiresAt() != null
+                && !tx.getExpiresAt().isAfter(now)) {
+            tx.setStatus(TransactionStatus.EXPIRED);
+            tx = transactionRepository.save(tx);
+        }
+
+        return toOrderResponse(tx, resolveItemName(tx));
+    }
+
+    @Override
+    @Transactional
+    public PaymentOrderResponse cancelOrder(Long userId, String orderCode) {
+        String normalizedCode = normalizeCode(orderCode);
+        Transaction tx = transactionRepository.findByTransactionCodeForUpdate(normalizedCode)
+                .filter(t -> t.getUserId().equals(userId))
+                .orElseThrow(() -> AppException.notFound("PaymentOrder", normalizedCode));
+
+        if (tx.getStatus() != TransactionStatus.PENDING) {
+            throw AppException.conflict("Chỉ có thể hủy đơn hàng đang chờ thanh toán (hiện tại: " + tx.getStatus() + ")");
+        }
+
+        tx.setStatus(TransactionStatus.FAILED);
+        tx.setDescription(appendNote(tx.getDescription(), "[USER_CANCELLED]"));
+        Transaction saved = transactionRepository.save(tx);
+        log.info("Cancelled VietQR order code={} userId={}", normalizedCode, userId);
+        return toOrderResponse(saved, resolveItemName(saved));
+    }
+
+    @Override
+    @Transactional
+    public WebhookProcessResponse handleSepayWebhook(
+            String authorizationHeader,
+            SepayWebhookPayload payload,
+            String rawBody) {
+        String configuredKey = paymentProperties.getSepay().getApiKey();
+        if (isBlank(configuredKey) || !matchesBearerApiKey(authorizationHeader, configuredKey)) {
+            throw AppException.unauthorized("Invalid SePay webhook credentials");
+        }
+
+        if (payload == null || !"in".equalsIgnoreCase(trimToNull(payload.getTransferType()))) {
+            return WebhookProcessResponse.builder()
+                    .success(true)
+                    .processed(false)
+                    .reason("ignored_non_incoming")
+                    .processedCount(0)
+                    .build();
+        }
+
+        String providerTxId = payload.getId() != null
+                ? String.valueOf(payload.getId())
+                : trimToNull(payload.getReferenceCode());
+        String combinedContent = combine(payload.getContent(), payload.getDescription());
+
+        return processIncomingTransfer(
+                "SEPAY",
+                providerTxId,
+                payload.getCode(),
+                combinedContent,
+                payload.getTransferAmount(),
+                payload.getAccountNumber(),
+                payload.getReferenceCode(),
+                rawBody);
+    }
+
+    @Override
+    @Transactional
+    public WebhookProcessResponse handleCassoWebhook(
+            String secureTokenHeader,
+            CassoWebhookPayload payload,
+            String rawBody) {
+        String configuredToken = paymentProperties.getCasso().getSecureToken();
+        if (isBlank(configuredToken) || !constantTimeEquals(secureTokenHeader, configuredToken.trim())) {
+            throw AppException.unauthorized("Invalid Casso webhook credentials");
+        }
+
+        if (payload == null || payload.getData() == null || payload.getData().isEmpty()) {
+            return WebhookProcessResponse.builder()
+                    .success(true)
+                    .processed(false)
+                    .reason("empty_data")
+                    .processedCount(0)
+                    .build();
+        }
+
+        int processedCount = 0;
+        String lastOrderCode = null;
+        String lastStatus = null;
+        for (CassoWebhookPayload.CassoTransactionItem item : payload.getData()) {
+            if (item == null) {
+                continue;
+            }
+            String providerTxId = item.getId() != null
+                    ? String.valueOf(item.getId())
+                    : trimToNull(item.getTid());
+            String account = !isBlank(item.getBankSubAccId()) ? item.getBankSubAccId() : item.getSubAccId();
+            WebhookProcessResponse itemResult = processIncomingTransfer(
+                    "CASSO",
+                    providerTxId,
+                    null,
+                    item.getDescription(),
+                    item.getAmount(),
+                    account,
+                    item.getTid(),
+                    rawBody);
+            if (itemResult.isProcessed()) {
+                processedCount++;
+                lastOrderCode = itemResult.getOrderCode();
+                lastStatus = itemResult.getStatus();
+            } else if (lastOrderCode == null && itemResult.getOrderCode() != null) {
+                lastOrderCode = itemResult.getOrderCode();
+                lastStatus = itemResult.getStatus();
+            }
+        }
+
+        return WebhookProcessResponse.builder()
+                .success(true)
+                .processed(processedCount > 0)
+                .status(lastStatus)
+                .orderCode(lastOrderCode)
+                .reason(processedCount > 0 ? "completed" : "no_matching_orders")
+                .processedCount(processedCount)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public TransactionResponse adminApproveTransaction(Long adminUserId, Long transactionId, String note) {
+        Transaction tx = transactionRepository.findByIdForUpdate(transactionId)
+                .orElseThrow(() -> AppException.notFound("Transaction", transactionId));
+
+        if (tx.getStatus() != TransactionStatus.PENDING
+                && tx.getStatus() != TransactionStatus.MANUAL_REVIEW
+                && tx.getStatus() != TransactionStatus.EXPIRED) {
+            throw AppException.conflict("Không thể duyệt giao dịch ở trạng thái " + tx.getStatus());
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        tx.setStatus(TransactionStatus.COMPLETED);
+        tx.setPaidAt(now);
+        String adminNote = !isBlank(note) ? "[ADMIN_APPROVED: " + note.trim() + "]" : "[ADMIN_APPROVED]";
+        tx.setDescription(appendNote(tx.getDescription(), adminNote));
+        Transaction saved = transactionRepository.save(tx);
+
+        grantEntitlementForTransaction(saved, adminUserId);
+        log.info("Admin {} approved transaction id={} code={}", adminUserId, saved.getId(), saved.getTransactionCode());
+        return toTransactionResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public TransactionResponse adminRejectTransaction(Long adminUserId, Long transactionId, String note) {
+        Transaction tx = transactionRepository.findByIdForUpdate(transactionId)
+                .orElseThrow(() -> AppException.notFound("Transaction", transactionId));
+
+        if (tx.getStatus() != TransactionStatus.PENDING && tx.getStatus() != TransactionStatus.MANUAL_REVIEW) {
+            throw AppException.conflict("Không thể từ chối giao dịch ở trạng thái " + tx.getStatus());
+        }
+
+        tx.setStatus(TransactionStatus.FAILED);
+        String adminNote = !isBlank(note) ? "[ADMIN_REJECTED: " + note.trim() + "]" : "[ADMIN_REJECTED]";
+        tx.setDescription(appendNote(tx.getDescription(), adminNote));
+        Transaction saved = transactionRepository.save(tx);
+
+        log.info("Admin {} rejected transaction id={} code={}", adminUserId, saved.getId(), saved.getTransactionCode());
+        return toTransactionResponse(saved);
+    }
+
+    private WebhookProcessResponse processIncomingTransfer(
+            String provider,
+            String providerTxId,
+            String codeHint,
+            String content,
+            BigDecimal amount,
+            String accountNumber,
+            String referenceCode,
+            String rawBody) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return ignored("non_positive_amount");
+        }
+
+        String configuredAccount = normalizeDigits(paymentProperties.getVietqr().getAccountNumber());
+        String incomingAccount = normalizeDigits(accountNumber);
+        if (!configuredAccount.isEmpty() && !incomingAccount.isEmpty()
+                && !configuredAccount.equals(incomingAccount)) {
+            log.warn("Webhook {} account mismatch: expected {}, got {}", provider, configuredAccount, incomingAccount);
+            return ignored("account_mismatch");
+        }
+
+        if (providerTxId != null && transactionRepository.existsByProviderAndProviderTxId(provider, providerTxId)) {
+            return WebhookProcessResponse.builder()
+                    .success(true)
+                    .processed(false)
+                    .reason("already_processed")
+                    .processedCount(0)
+                    .build();
+        }
+
+        String orderCode = extractOrderCode(codeHint, content);
+        if (orderCode == null) {
+            return ignored("no_order_code");
+        }
+
+        Optional<Transaction> maybeTx = transactionRepository.findByTransactionCodeForUpdate(orderCode);
+        if (maybeTx.isEmpty()) {
+            return WebhookProcessResponse.builder()
+                    .success(true)
+                    .processed(false)
+                    .orderCode(orderCode)
+                    .reason("order_not_found")
+                    .processedCount(0)
+                    .build();
+        }
+
+        Transaction tx = maybeTx.get();
+        if (tx.getStatus() == TransactionStatus.COMPLETED) {
+            return WebhookProcessResponse.builder()
+                    .success(true)
+                    .processed(false)
+                    .status("COMPLETED")
+                    .orderCode(orderCode)
+                    .reason("already_completed")
+                    .processedCount(0)
+                    .build();
+        }
+        if (tx.getStatus() == TransactionStatus.REFUNDED) {
+            return WebhookProcessResponse.builder()
+                    .success(true)
+                    .processed(false)
+                    .status("REFUNDED")
+                    .orderCode(orderCode)
+                    .reason("already_refunded")
+                    .processedCount(0)
+                    .build();
+        }
+
+        tx.setProvider(provider);
+        if (isBlank(tx.getProviderTxId()) && providerTxId != null) {
+            tx.setProviderTxId(providerTxId);
+        }
+        if (!isBlank(referenceCode)) {
+            tx.setExternalRef(truncate(referenceCode.trim(), 255));
+        }
+        if (!isBlank(rawBody)) {
+            tx.setRawPayload(truncate(rawBody, MAX_RAW_PAYLOAD_LEN));
+        }
+
+        if (amount.compareTo(tx.getAmount()) < 0) {
+            tx.setStatus(TransactionStatus.MANUAL_REVIEW);
+            tx.setDescription(appendNote(
+                    tx.getDescription(),
+                    "[UNDERPAID: received=" + amount.toPlainString() + ", expected=" + tx.getAmount().toPlainString() + "]"));
+            transactionRepository.save(tx);
+            log.warn("Webhook {} underpayment for order={} received={} expected={}",
+                    provider, orderCode, amount, tx.getAmount());
+            return WebhookProcessResponse.builder()
+                    .success(true)
+                    .processed(false)
+                    .status("MANUAL_REVIEW")
+                    .orderCode(orderCode)
+                    .reason("underpayment")
+                    .processedCount(0)
+                    .build();
+        }
+
+        if (tx.getStatus() == TransactionStatus.FAILED || tx.getStatus() == TransactionStatus.MANUAL_REVIEW) {
+            TransactionStatus priorStatus = tx.getStatus();
+            tx.setStatus(TransactionStatus.MANUAL_REVIEW);
+            tx.setDescription(appendNote(tx.getDescription(), "[PAID_ON_" + priorStatus + "]"));
+            transactionRepository.save(tx);
+            log.warn("Webhook {} received transfer for {} order={}; marked MANUAL_REVIEW",
+                    provider, priorStatus, orderCode);
+            return WebhookProcessResponse.builder()
+                    .success(true)
+                    .processed(false)
+                    .status("MANUAL_REVIEW")
+                    .orderCode(orderCode)
+                    .reason("manual_review_required")
+                    .processedCount(0)
+                    .build();
+        }
+
+        tx.setStatus(TransactionStatus.COMPLETED);
+        tx.setPaidAt(OffsetDateTime.now());
+        Transaction saved = transactionRepository.saveAndFlush(tx);
+
+        grantEntitlementForTransaction(saved, null);
+        log.info("Webhook {} completed order={} amount={} userId={}",
+                provider, orderCode, amount, saved.getUserId());
+
+        return WebhookProcessResponse.builder()
+                .success(true)
+                .processed(true)
+                .status("COMPLETED")
+                .orderCode(orderCode)
+                .reason("completed")
+                .processedCount(1)
+                .build();
+    }
+
+    private void grantEntitlementForTransaction(Transaction tx, Long grantedBy) {
+        if (tx.getExamId() != null) {
+            entitlementService.grantExamAccess(
+                    tx.getUserId(),
+                    tx.getExamId(),
+                    tx.getId(),
+                    null,
+                    grantedBy,
+                    null,
+                    null);
+        } else if (tx.getPackageId() != null) {
+            entitlementService.grantPackageAccess(
+                    tx.getUserId(),
+                    tx.getPackageId(),
+                    tx.getId(),
+                    grantedBy,
+                    null,
+                    null);
+        }
+    }
+
+    private PaymentOrderResponse toOrderResponse(Transaction tx, String itemName) {
+        PaymentProperties.VietQr vietqr = paymentProperties.getVietqr();
+        String qrUrl = tx.getStatus() == TransactionStatus.PENDING
+                ? buildQrUrl(vietqr, tx.getAmount(), tx.getTransactionCode())
+                : null;
+        return PaymentOrderResponse.builder()
+                .transactionId(tx.getId())
+                .orderCode(tx.getTransactionCode())
+                .amount(tx.getAmount())
+                .status(tx.getStatus())
+                .examId(tx.getExamId())
+                .packageId(tx.getPackageId())
+                .itemName(itemName)
+                .paymentMethod(tx.getPaymentMethod())
+                .provider(tx.getProvider())
+                .bankCode(vietqr.getBankCode())
+                .accountNumber(vietqr.getAccountNumber())
+                .accountName(vietqr.getAccountName())
+                .transferContent(tx.getTransactionCode())
+                .qrImageUrl(qrUrl)
+                .expiresAt(tx.getExpiresAt())
+                .paidAt(tx.getPaidAt())
+                .createdAt(tx.getCreatedAt())
+                .build();
+    }
+
+    private String resolveItemName(Transaction tx) {
+        if (tx.getExamId() != null) {
+            return examRepository.findById(tx.getExamId())
+                    .map(Exam::getTitle)
+                    .orElse(tx.getDescription());
+        }
+        if (tx.getPackageId() != null) {
+            return examPackageRepository.findById(tx.getPackageId())
+                    .map(ExamPackage::getName)
+                    .orElse(tx.getDescription());
+        }
+        return tx.getDescription();
+    }
+
+    private TransactionResponse toTransactionResponse(Transaction tx) {
+        return TransactionResponse.builder()
+                .id(tx.getId())
+                .transactionCode(tx.getTransactionCode())
+                .userId(tx.getUserId())
+                .transactionType(tx.getTransactionType())
+                .amount(tx.getAmount())
+                .status(tx.getStatus())
+                .examId(tx.getExamId())
+                .packageId(tx.getPackageId())
+                .description(tx.getDescription())
+                .paymentMethod(tx.getPaymentMethod())
+                .provider(tx.getProvider())
+                .providerTxId(tx.getProviderTxId())
+                .expiresAt(tx.getExpiresAt())
+                .paidAt(tx.getPaidAt())
+                .createdAt(tx.getCreatedAt())
+                .build();
+    }
+
+    private String generateUniqueOrderCode() {
+        for (int attempt = 0; attempt < 10; attempt++) {
+            StringBuilder sb = new StringBuilder(ORDER_PREFIX.length() + RANDOM_SUFFIX_LENGTH);
+            sb.append(ORDER_PREFIX);
+            for (int i = 0; i < RANDOM_SUFFIX_LENGTH; i++) {
+                sb.append(CODE_ALPHABET.charAt(secureRandom.nextInt(CODE_ALPHABET.length())));
+            }
+            String candidate = sb.toString();
+            if (transactionRepository.findByTransactionCode(candidate).isEmpty()) {
+                return candidate;
+            }
+        }
+        throw new AppException(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR",
+                "Không thể sinh mã đơn hàng duy nhất");
+    }
+
+    private static String buildQrUrl(
+            PaymentProperties.VietQr vietqr,
+            BigDecimal amount,
+            String orderCode) {
+        String base = !isBlank(vietqr.getQrBaseUrl())
+                ? vietqr.getQrBaseUrl().replaceAll("/+$", "")
+                : "https://img.vietqr.io/image";
+        String template = !isBlank(vietqr.getTemplate()) ? vietqr.getTemplate().trim() : "compact2";
+        String amountStr = amount.setScale(0, RoundingMode.HALF_UP).toPlainString();
+
+        StringBuilder url = new StringBuilder();
+        url.append(base)
+                .append('/')
+                .append(vietqr.getBankCode().trim())
+                .append('-')
+                .append(vietqr.getAccountNumber().trim())
+                .append('-')
+                .append(template)
+                .append(".png?amount=")
+                .append(amountStr)
+                .append("&addInfo=")
+                .append(encodeUrl(orderCode));
+        if (!isBlank(vietqr.getAccountName())) {
+            url.append("&accountName=").append(encodeUrl(vietqr.getAccountName().trim()));
+        }
+        return url.toString();
+    }
+
+    private static String encodeUrl(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private static String extractOrderCode(String codeHint, String content) {
+        String fromHint = matchOrderCode(codeHint);
+        if (fromHint != null) {
+            return fromHint;
+        }
+        return matchOrderCode(content);
+    }
+
+    private static String matchOrderCode(String text) {
+        if (isBlank(text)) {
+            return null;
+        }
+        Matcher m = ORDER_CODE_PATTERN.matcher(text.toUpperCase(Locale.ROOT));
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static boolean matchesBearerApiKey(String authHeader, String expectedApiKey) {
+        if (isBlank(authHeader) || isBlank(expectedApiKey)) {
+            return false;
+        }
+        String trimmed = authHeader.trim();
+        if (trimmed.length() < 7 || !trimmed.regionMatches(true, 0, "Apikey ", 0, 7)) {
+            return false;
+        }
+        String providedKey = trimmed.substring(7).trim();
+        return constantTimeEquals(providedKey, expectedApiKey.trim());
+    }
+
+    private static boolean constantTimeEquals(String a, String b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                a.getBytes(StandardCharsets.UTF_8),
+                b.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String normalizeProvider(String provider) {
+        if ("CASSO".equalsIgnoreCase(trimToNull(provider))) {
+            return "CASSO";
+        }
+        return "SEPAY";
+    }
+
+    private static String normalizeCode(String orderCode) {
+        return orderCode == null ? "" : orderCode.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String normalizeDigits(String input) {
+        return input == null ? "" : input.replaceAll("\\D+", "");
+    }
+
+    private static String combine(String a, String b) {
+        if (isBlank(a)) return b;
+        if (isBlank(b)) return a;
+        return a + " " + b;
+    }
+
+    private static String appendNote(String existing, String note) {
+        String base = isBlank(existing) ? "" : existing.trim() + " ";
+        return truncate(base + note, MAX_DESCRIPTION_LEN);
+    }
+
+    private static String truncate(String s, int maxLen) {
+        if (s == null || s.length() <= maxLen) {
+            return s;
+        }
+        return s.substring(0, maxLen);
+    }
+
+    private static String trimToNull(String s) {
+        if (s == null) return null;
+        String trimmed = s.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.trim().isEmpty();
+    }
+
+    private static WebhookProcessResponse ignored(String reason) {
+        return WebhookProcessResponse.builder()
+                .success(true)
+                .processed(false)
+                .reason(reason)
+                .processedCount(0)
+                .build();
+    }
+}

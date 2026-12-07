@@ -133,4 +133,27 @@ class RateLimitFilterTest {
 
         assertThat(blockedRes.getStatus()).isEqualTo(429);
     }
+
+    @Test
+    @DisplayName("MON-2: rate limits POST /payments/orders at 15 requests per minute")
+    void paymentOrdersPost_rateLimited() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+
+        for (int i = 0; i < 15; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/payments/orders");
+            req.setServletPath("/payments/orders");
+            req.setRemoteAddr("203.0.113.88");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+
+        MockHttpServletRequest blocked = new MockHttpServletRequest("POST", "/payments/orders");
+        blocked.setServletPath("/payments/orders");
+        blocked.setRemoteAddr("203.0.113.88");
+        MockHttpServletResponse blockedRes = new MockHttpServletResponse();
+        filter.doFilter(blocked, blockedRes, new MockFilterChain());
+
+        assertThat(blockedRes.getStatus()).isEqualTo(429);
+    }
 }

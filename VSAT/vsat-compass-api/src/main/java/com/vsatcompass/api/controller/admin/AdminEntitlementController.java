@@ -3,10 +3,12 @@ package com.vsatcompass.api.controller.admin;
 import com.vsatcompass.api.dto.common.ApiResponse;
 import com.vsatcompass.api.dto.request.AdminGrantAccessRequest;
 import com.vsatcompass.api.dto.request.AdminRevokeAccessRequest;
+import com.vsatcompass.api.dto.request.AdminTransactionActionRequest;
 import com.vsatcompass.api.dto.response.TransactionResponse;
 import com.vsatcompass.api.dto.response.UserExamAccessResponse;
 import com.vsatcompass.api.entity.enums.TransactionStatus;
 import com.vsatcompass.api.service.EntitlementService;
+import com.vsatcompass.api.service.PaymentService;
 import com.vsatcompass.api.util.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -34,6 +36,7 @@ import java.util.List;
 public class AdminEntitlementController {
 
     private final EntitlementService entitlementService;
+    private final PaymentService paymentService;
 
     @PostMapping("/entitlements/grant")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
@@ -70,5 +73,29 @@ public class AdminEntitlementController {
             @PageableDefault(size = 20) Pageable pageable) {
         return ResponseEntity.ok(ApiResponse.success(
                 entitlementService.listAdminTransactions(status, pageable)));
+    }
+
+    @PostMapping("/transactions/{id}/approve")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Manually approve pending/manual-review transaction and grant access")
+    public ResponseEntity<ApiResponse<TransactionResponse>> approveTransaction(
+            @PathVariable Long id,
+            @Valid @RequestBody(required = false) AdminTransactionActionRequest request) {
+        String note = request != null ? request.getNote() : null;
+        return ResponseEntity.ok(ApiResponse.success(
+                paymentService.adminApproveTransaction(SecurityUtils.getCurrentUserId(), id, note),
+                "Đã duyệt giao dịch và cấp quyền"));
+    }
+
+    @PostMapping("/transactions/{id}/reject")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Manually reject pending/manual-review transaction")
+    public ResponseEntity<ApiResponse<TransactionResponse>> rejectTransaction(
+            @PathVariable Long id,
+            @Valid @RequestBody(required = false) AdminTransactionActionRequest request) {
+        String note = request != null ? request.getNote() : null;
+        return ResponseEntity.ok(ApiResponse.success(
+                paymentService.adminRejectTransaction(SecurityUtils.getCurrentUserId(), id, note),
+                "Đã từ chối giao dịch"));
     }
 }
