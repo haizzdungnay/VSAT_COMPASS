@@ -57,6 +57,7 @@ public interface UserExamAccessRepository extends JpaRepository<UserExamAccess, 
             WHERE uea.userId = :userId
               AND uea.revokedAt IS NULL
               AND (uea.expiresAt IS NULL OR uea.expiresAt > :now)
+              AND (uea.maxAttempts IS NULL OR uea.usedAttempts < uea.maxAttempts)
             """)
     boolean hasAnyActiveEntitlement(@Param("userId") Long userId, @Param("now") OffsetDateTime now);
 

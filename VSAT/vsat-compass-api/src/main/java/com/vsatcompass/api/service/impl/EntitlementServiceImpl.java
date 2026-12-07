@@ -310,9 +310,9 @@ public class EntitlementServiceImpl implements EntitlementService {
             existing.setExpiresAt(null);
         }
 
-        if (maxAttempts == null) {
+        if (maxAttempts == null || (wasActive && existing.getMaxAttempts() == null)) {
             existing.setMaxAttempts(null);
-        } else if (wasActive && existing.getMaxAttempts() != null) {
+        } else if (wasActive) {
             existing.setMaxAttempts(existing.getMaxAttempts() + maxAttempts);
         } else {
             existing.setMaxAttempts(maxAttempts);

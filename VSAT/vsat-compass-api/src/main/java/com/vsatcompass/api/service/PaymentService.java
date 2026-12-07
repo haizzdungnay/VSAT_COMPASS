@@ -15,6 +15,14 @@ public interface PaymentService {
 
     PaymentOrderResponse cancelOrder(Long userId, String orderCode);
 
+    WebhookProcessResponse handleSepayWebhookRaw(
+            String authorizationHeader,
+            String rawBody);
+
+    WebhookProcessResponse handleCassoWebhookRaw(
+            String secureTokenHeader,
+            String rawBody);
+
     WebhookProcessResponse handleSepayWebhook(
             String authorizationHeader,
             SepayWebhookPayload payload,

@@ -1,5 +1,7 @@
 package com.vsatcompass.api.service.impl;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vsatcompass.api.config.PaymentProperties;
 import com.vsatcompass.api.dto.request.CassoWebhookPayload;
 import com.vsatcompass.api.dto.request.CreatePaymentOrderRequest;
@@ -24,9 +26,14 @@ import com.vsatcompass.api.service.EntitlementService;
 import com.vsatcompass.api.service.PaymentService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -37,6 +44,7 @@ import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -50,6 +58,10 @@ public class PaymentServiceImpl implements PaymentService {
     private static final int RANDOM_SUFFIX_LENGTH = 8;
     private static final Pattern ORDER_CODE_PATTERN =
             Pattern.compile("(?<![A-Z0-9])(VSAT[A-Z0-9]{8})(?![A-Z0-9])");
+    private static final Pattern FALLBACK_ORDER_CODE_PATTERN =
+            Pattern.compile("(VSAT[A-HJ-NP-Z2-9]{8})");
+    private static final ObjectMapper DEFAULT_OBJECT_MAPPER =
+            new ObjectMapper().findAndRegisterModules();
     private static final int MAX_DESCRIPTION_LEN = 500;
     private static final int MAX_RAW_PAYLOAD_LEN = 4000;
 
@@ -62,6 +74,12 @@ public class PaymentServiceImpl implements PaymentService {
     private final UserRepository userRepository;
     private final EntitlementService entitlementService;
     private final PaymentProperties paymentProperties;
+
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired(required = false)
+    private ObjectMapper objectMapper;
 
     @Override
     @Transactional
@@ -101,9 +119,13 @@ public class PaymentServiceImpl implements PaymentService {
             Optional<Transaction> existingPending = transactionRepository
                     .findFirstByUserIdAndExamIdAndStatusAndExpiresAtAfterOrderByCreatedAtDesc(
                             userId, exam.getId(), TransactionStatus.PENDING, now);
-            if (existingPending.isPresent()
-                    && existingPending.get().getAmount().compareTo(exam.getPrice()) == 0) {
-                return toOrderResponse(existingPending.get(), exam.getTitle());
+            if (existingPending.isPresent()) {
+                Transaction existingTx = existingPending.get();
+                if (existingTx.getAmount().compareTo(exam.getPrice()) == 0) {
+                    return toOrderResponse(existingTx, exam.getTitle());
+                }
+                transactionRepository.expirePendingTransactionById(
+                        existingTx.getId(), TransactionStatus.PENDING, TransactionStatus.EXPIRED, now);
             }
 
             amount = exam.getPrice();
@@ -122,9 +144,13 @@ public class PaymentServiceImpl implements PaymentService {
             Optional<Transaction> existingPending = transactionRepository
                     .findFirstByUserIdAndPackageIdAndStatusAndExpiresAtAfterOrderByCreatedAtDesc(
                             userId, pkg.getId(), TransactionStatus.PENDING, now);
-            if (existingPending.isPresent()
-                    && existingPending.get().getAmount().compareTo(pkg.getPrice()) == 0) {
-                return toOrderResponse(existingPending.get(), pkg.getName());
+            if (existingPending.isPresent()) {
+                Transaction existingTx = existingPending.get();
+                if (existingTx.getAmount().compareTo(pkg.getPrice()) == 0) {
+                    return toOrderResponse(existingTx, pkg.getName());
+                }
+                transactionRepository.expirePendingTransactionById(
+                        existingTx.getId(), TransactionStatus.PENDING, TransactionStatus.EXPIRED, now);
             }
 
             amount = pkg.getPrice();
@@ -170,8 +196,15 @@ public class PaymentServiceImpl implements PaymentService {
         if (tx.getStatus() == TransactionStatus.PENDING
                 && tx.getExpiresAt() != null
                 && !tx.getExpiresAt().isAfter(now)) {
-            tx.setStatus(TransactionStatus.EXPIRED);
-            tx = transactionRepository.save(tx);
+            int updated = transactionRepository.expireOverduePendingTransactionById(
+                    tx.getId(), TransactionStatus.PENDING, TransactionStatus.EXPIRED, now);
+            if (updated > 0) {
+                tx.setStatus(TransactionStatus.EXPIRED);
+            } else {
+                tx = transactionRepository.findByTransactionCode(normalizedCode)
+                        .filter(t -> t.getUserId().equals(userId))
+                        .orElse(tx);
+            }
         }
 
         return toOrderResponse(tx, resolveItemName(tx));
@@ -197,16 +230,64 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     @Override
-    @Transactional
+    public WebhookProcessResponse handleSepayWebhookRaw(String authorizationHeader, String rawBody) {
+        verifySepayAuth(authorizationHeader);
+        SepayWebhookPayload payload = parseJson(rawBody, SepayWebhookPayload.class);
+        return processSepayPayload(payload, rawBody);
+    }
+
+    @Override
+    public WebhookProcessResponse handleCassoWebhookRaw(String secureTokenHeader, String rawBody) {
+        verifyCassoAuth(secureTokenHeader);
+        CassoWebhookPayload payload = parseJson(rawBody, CassoWebhookPayload.class);
+        return processCassoPayload(payload, rawBody);
+    }
+
+    @Override
     public WebhookProcessResponse handleSepayWebhook(
             String authorizationHeader,
             SepayWebhookPayload payload,
             String rawBody) {
+        verifySepayAuth(authorizationHeader);
+        return processSepayPayload(payload, rawBody);
+    }
+
+    @Override
+    public WebhookProcessResponse handleCassoWebhook(
+            String secureTokenHeader,
+            CassoWebhookPayload payload,
+            String rawBody) {
+        verifyCassoAuth(secureTokenHeader);
+        return processCassoPayload(payload, rawBody);
+    }
+
+    private void verifySepayAuth(String authorizationHeader) {
         String configuredKey = paymentProperties.getSepay().getApiKey();
         if (isBlank(configuredKey) || !matchesBearerApiKey(authorizationHeader, configuredKey)) {
             throw AppException.unauthorized("Invalid SePay webhook credentials");
         }
+    }
 
+    private void verifyCassoAuth(String secureTokenHeader) {
+        String configuredToken = paymentProperties.getCasso().getSecureToken();
+        if (isBlank(configuredToken) || !constantTimeEquals(secureTokenHeader, configuredToken.trim())) {
+            throw AppException.unauthorized("Invalid Casso webhook credentials");
+        }
+    }
+
+    private <T> T parseJson(String rawBody, Class<T> type) {
+        if (rawBody == null || rawBody.isBlank()) {
+            return null;
+        }
+        ObjectMapper mapper = objectMapper != null ? objectMapper : DEFAULT_OBJECT_MAPPER;
+        try {
+            return mapper.readValue(rawBody, type);
+        } catch (JsonProcessingException ex) {
+            throw AppException.badRequest("Invalid webhook JSON payload");
+        }
+    }
+
+    private WebhookProcessResponse processSepayPayload(SepayWebhookPayload payload, String rawBody) {
         if (payload == null || !"in".equalsIgnoreCase(trimToNull(payload.getTransferType()))) {
             return WebhookProcessResponse.builder()
                     .success(true)
@@ -221,28 +302,24 @@ public class PaymentServiceImpl implements PaymentService {
                 : trimToNull(payload.getReferenceCode());
         String combinedContent = combine(payload.getContent(), payload.getDescription());
 
-        return processIncomingTransfer(
-                "SEPAY",
-                providerTxId,
-                payload.getCode(),
-                combinedContent,
-                payload.getTransferAmount(),
-                payload.getAccountNumber(),
-                payload.getReferenceCode(),
-                rawBody);
+        try {
+            return executeInNewTransaction(() -> processIncomingTransfer(
+                    "SEPAY",
+                    providerTxId,
+                    payload.getCode(),
+                    combinedContent,
+                    payload.getTransferAmount(),
+                    payload.getAccountNumber(),
+                    payload.getReferenceCode(),
+                    rawBody));
+        } catch (DataIntegrityViolationException ex) {
+            log.warn("Duplicate SePay webhook detected via constraint for providerTxId={}: {}",
+                    providerTxId, ex.getMessage());
+            return ignored("already_processed");
+        }
     }
 
-    @Override
-    @Transactional
-    public WebhookProcessResponse handleCassoWebhook(
-            String secureTokenHeader,
-            CassoWebhookPayload payload,
-            String rawBody) {
-        String configuredToken = paymentProperties.getCasso().getSecureToken();
-        if (isBlank(configuredToken) || !constantTimeEquals(secureTokenHeader, configuredToken.trim())) {
-            throw AppException.unauthorized("Invalid Casso webhook credentials");
-        }
-
+    private WebhookProcessResponse processCassoPayload(CassoWebhookPayload payload, String rawBody) {
         if (payload == null || payload.getData() == null || payload.getData().isEmpty()) {
             return WebhookProcessResponse.builder()
                     .success(true)
@@ -263,22 +340,30 @@ public class PaymentServiceImpl implements PaymentService {
                     ? String.valueOf(item.getId())
                     : trimToNull(item.getTid());
             String account = !isBlank(item.getBankSubAccId()) ? item.getBankSubAccId() : item.getSubAccId();
-            WebhookProcessResponse itemResult = processIncomingTransfer(
-                    "CASSO",
-                    providerTxId,
-                    null,
-                    item.getDescription(),
-                    item.getAmount(),
-                    account,
-                    item.getTid(),
-                    rawBody);
-            if (itemResult.isProcessed()) {
-                processedCount++;
-                lastOrderCode = itemResult.getOrderCode();
-                lastStatus = itemResult.getStatus();
-            } else if (lastOrderCode == null && itemResult.getOrderCode() != null) {
-                lastOrderCode = itemResult.getOrderCode();
-                lastStatus = itemResult.getStatus();
+            try {
+                WebhookProcessResponse itemResult = executeInNewTransaction(() -> processIncomingTransfer(
+                        "CASSO",
+                        providerTxId,
+                        null,
+                        item.getDescription(),
+                        item.getAmount(),
+                        account,
+                        item.getTid(),
+                        rawBody));
+                if (itemResult.isProcessed()) {
+                    processedCount++;
+                    lastOrderCode = itemResult.getOrderCode();
+                    lastStatus = itemResult.getStatus();
+                } else if (lastOrderCode == null && itemResult.getOrderCode() != null) {
+                    lastOrderCode = itemResult.getOrderCode();
+                    lastStatus = itemResult.getStatus();
+                }
+            } catch (DataIntegrityViolationException ex) {
+                log.warn("Casso item already processed providerTxId={} tid={}: {}",
+                        providerTxId, item.getTid(), ex.getMessage());
+            } catch (RuntimeException ex) {
+                log.error("Casso item failed unexpectedly providerTxId={} tid={}; continuing batch",
+                        providerTxId, item.getTid(), ex);
             }
         }
 
@@ -290,6 +375,15 @@ public class PaymentServiceImpl implements PaymentService {
                 .reason(processedCount > 0 ? "completed" : "no_matching_orders")
                 .processedCount(processedCount)
                 .build();
+    }
+
+    private WebhookProcessResponse executeInNewTransaction(Supplier<WebhookProcessResponse> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template.execute(status -> action.get());
     }
 
     @Override
@@ -350,8 +444,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         String configuredAccount = normalizeDigits(paymentProperties.getVietqr().getAccountNumber());
         String incomingAccount = normalizeDigits(accountNumber);
-        if (!configuredAccount.isEmpty() && !incomingAccount.isEmpty()
-                && !configuredAccount.equals(incomingAccount)) {
+        if (!configuredAccount.isEmpty() && (incomingAccount.isEmpty() || !configuredAccount.equals(incomingAccount))) {
             log.warn("Webhook {} account mismatch: expected {}, got {}", provider, configuredAccount, incomingAccount);
             return ignored("account_mismatch");
         }
@@ -367,11 +460,15 @@ public class PaymentServiceImpl implements PaymentService {
 
         String orderCode = extractOrderCode(codeHint, content);
         if (orderCode == null) {
+            log.warn("Webhook {} unmatched transfer (no_order_code): providerTxId={} amount={} ref={} content={}",
+                    provider, providerTxId, amount, referenceCode, truncate(content, 200));
             return ignored("no_order_code");
         }
 
         Optional<Transaction> maybeTx = transactionRepository.findByTransactionCodeForUpdate(orderCode);
         if (maybeTx.isEmpty()) {
+            log.warn("Webhook {} unmatched transfer (order_not_found): orderCode={} providerTxId={} amount={} ref={}",
+                    provider, orderCode, providerTxId, amount, referenceCode);
             return WebhookProcessResponse.builder()
                     .success(true)
                     .processed(false)
@@ -403,9 +500,11 @@ public class PaymentServiceImpl implements PaymentService {
                     .build();
         }
 
-        tx.setProvider(provider);
         if (isBlank(tx.getProviderTxId()) && providerTxId != null) {
+            tx.setProvider(provider);
             tx.setProviderTxId(providerTxId);
+        } else if (isBlank(tx.getProvider())) {
+            tx.setProvider(provider);
         }
         if (!isBlank(referenceCode)) {
             tx.setExternalRef(truncate(referenceCode.trim(), 255));
@@ -432,13 +531,37 @@ public class PaymentServiceImpl implements PaymentService {
                     .build();
         }
 
-        if (tx.getStatus() == TransactionStatus.FAILED || tx.getStatus() == TransactionStatus.MANUAL_REVIEW) {
+        OffsetDateTime now = OffsetDateTime.now();
+        boolean isExpired = tx.getStatus() == TransactionStatus.EXPIRED
+                || (tx.getStatus() == TransactionStatus.PENDING
+                        && tx.getExpiresAt() != null
+                        && !tx.getExpiresAt().isAfter(now));
+        if (tx.getStatus() == TransactionStatus.FAILED
+                || tx.getStatus() == TransactionStatus.MANUAL_REVIEW
+                || isExpired) {
             TransactionStatus priorStatus = tx.getStatus();
             tx.setStatus(TransactionStatus.MANUAL_REVIEW);
-            tx.setDescription(appendNote(tx.getDescription(), "[PAID_ON_" + priorStatus + "]"));
+            String note = isExpired ? "[PAID_AFTER_EXPIRED]" : "[PAID_ON_" + priorStatus + "]";
+            tx.setDescription(appendNote(tx.getDescription(), note));
             transactionRepository.save(tx);
-            log.warn("Webhook {} received transfer for {} order={}; marked MANUAL_REVIEW",
-                    provider, priorStatus, orderCode);
+            log.warn("Webhook {} received transfer for {} order={} (expired={}); marked MANUAL_REVIEW",
+                    provider, priorStatus, orderCode, isExpired);
+            return WebhookProcessResponse.builder()
+                    .success(true)
+                    .processed(false)
+                    .status("MANUAL_REVIEW")
+                    .orderCode(orderCode)
+                    .reason(isExpired ? "paid_after_expired" : "manual_review_required")
+                    .processedCount(0)
+                    .build();
+        }
+
+        if (!isOrderTargetSellable(tx)) {
+            tx.setStatus(TransactionStatus.MANUAL_REVIEW);
+            tx.setDescription(appendNote(tx.getDescription(), "[ITEM_UNAVAILABLE]"));
+            transactionRepository.save(tx);
+            log.warn("Webhook {} target item no longer sellable for order={}; marked MANUAL_REVIEW",
+                    provider, orderCode);
             return WebhookProcessResponse.builder()
                     .success(true)
                     .processed(false)
@@ -450,7 +573,7 @@ public class PaymentServiceImpl implements PaymentService {
         }
 
         tx.setStatus(TransactionStatus.COMPLETED);
-        tx.setPaidAt(OffsetDateTime.now());
+        tx.setPaidAt(now);
         Transaction saved = transactionRepository.saveAndFlush(tx);
 
         grantEntitlementForTransaction(saved, null);
@@ -465,6 +588,19 @@ public class PaymentServiceImpl implements PaymentService {
                 .reason("completed")
                 .processedCount(1)
                 .build();
+    }
+
+    private boolean isOrderTargetSellable(Transaction tx) {
+        if (tx.getExamId() != null) {
+            return examRepository.findByIdAndStatus(tx.getExamId(), ExamStatus.PUBLISHED)
+                    .filter(e -> e.getPricingType() == ExamPricingType.PAID)
+                    .isPresent();
+        }
+        if (tx.getPackageId() != null) {
+            return examPackageRepository.findByIdAndIsActiveTrue(tx.getPackageId()).isPresent()
+                    && !packageExamRepository.findByPackageId(tx.getPackageId()).isEmpty();
+        }
+        return false;
     }
 
     private void grantEntitlementForTransaction(Transaction tx, Long grantedBy) {
@@ -608,8 +744,13 @@ public class PaymentServiceImpl implements PaymentService {
         if (isBlank(text)) {
             return null;
         }
-        Matcher m = ORDER_CODE_PATTERN.matcher(text.toUpperCase(Locale.ROOT));
-        return m.find() ? m.group(1) : null;
+        String upper = text.toUpperCase(Locale.ROOT);
+        Matcher m = ORDER_CODE_PATTERN.matcher(upper);
+        if (m.find()) {
+            return m.group(1);
+        }
+        Matcher fallback = FALLBACK_ORDER_CODE_PATTERN.matcher(upper);
+        return fallback.find() ? fallback.group(1) : null;
     }
 
     private static boolean matchesBearerApiKey(String authHeader, String expectedApiKey) {

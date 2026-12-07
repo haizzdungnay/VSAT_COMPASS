@@ -34,6 +34,10 @@ public class PracticeServiceImpl implements PracticeService {
             QuestionStatus.APPROVED,
             QuestionStatus.PUBLISHED
     );
+    private static final List<String> VISIBLE_STATUS_NAMES = List.of(
+            QuestionStatus.APPROVED.name(),
+            QuestionStatus.PUBLISHED.name()
+    );
 
     private final QuestionRepository questionRepository;
     private final QuestionOptionRepository questionOptionRepository;
@@ -50,12 +54,35 @@ public class PracticeServiceImpl implements PracticeService {
             Difficulty difficulty,
             int limit
     ) {
+        return getQuestions(null, subtopicId, topicId, difficulty, limit);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SessionQuestionContentResponse> getQuestions(
+            Long userId,
+            Long subtopicId,
+            Long topicId,
+            Difficulty difficulty,
+            int limit
+    ) {
         Difficulty effectiveDifficulty = difficulty != null ? difficulty : Difficulty.MEDIUM;
         int boundedLimit = Math.max(1, Math.min(limit, 50));
-        return questionRepository
-                .findPracticeQuestions(subtopicId, topicId, effectiveDifficulty, VISIBLE_STATUSES,
-                        PageRequest.of(0, boundedLimit))
-                .stream()
+        List<Question> questions = userId != null
+                ? questionRepository.findAccessiblePracticeQuestionsForUser(
+                        userId,
+                        subtopicId,
+                        topicId,
+                        effectiveDifficulty.name(),
+                        VISIBLE_STATUS_NAMES,
+                        boundedLimit)
+                : questionRepository.findPracticeQuestions(
+                        subtopicId,
+                        topicId,
+                        effectiveDifficulty,
+                        VISIBLE_STATUSES,
+                        PageRequest.of(0, boundedLimit));
+        return questions.stream()
                 .map(this::toQuestionContent)
                 .toList();
     }

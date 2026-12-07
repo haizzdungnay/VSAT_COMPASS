@@ -172,4 +172,30 @@ class EntitlementServiceTest {
         assertThat(access.getRevokedAt()).isNotNull();
         verify(userExamAccessRepository).save(access);
     }
+
+    @Test
+    @DisplayName("P1-2: grantExamAccess preserves unlimited maxAttempts=null when active entitlement already unlimited")
+    void grantExamAccess_preservesUnlimitedAttemptsWhenActive() {
+        Exam exam = Exam.builder().id(2L).examCode("PAID_1").title("Paid 1").build();
+        UserExamAccess unlimited = UserExamAccess.builder()
+                .id(51L)
+                .userId(10L)
+                .examId(2L)
+                .usedAttempts(5)
+                .maxAttempts(null)
+                .expiresAt(null)
+                .revokedAt(null)
+                .build();
+
+        when(examRepository.findById(2L)).thenReturn(Optional.of(exam));
+        when(userExamAccessRepository.findByUserIdAndExamId(10L, 2L)).thenReturn(Optional.of(unlimited));
+        when(userExamAccessRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        UserExamAccessResponse resp = entitlementService.grantExamAccess(10L, 2L, 100L, 7L, null, 30, 3);
+
+        assertThat(resp.isActive()).isTrue();
+        assertThat(resp.getMaxAttempts()).isNull();
+        assertThat(resp.getExpiresAt()).isNull();
+        assertThat(resp.getUsedAttempts()).isEqualTo(5);
+    }
 }

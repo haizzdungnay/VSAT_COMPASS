@@ -36,7 +36,8 @@ public class PracticeController {
             @RequestParam(defaultValue = "1") int limit
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                practiceService.getQuestions(subtopicId, topicId, difficulty, limit)));
+                practiceService.getQuestions(
+                        SecurityUtils.getCurrentUserId(), subtopicId, topicId, difficulty, limit)));
     }
 
     @PostMapping("/grade")

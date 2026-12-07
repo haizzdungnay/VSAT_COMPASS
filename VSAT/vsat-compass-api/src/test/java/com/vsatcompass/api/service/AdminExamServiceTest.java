@@ -1737,4 +1737,24 @@ class AdminExamServiceTest {
                 );
         verify(examQuestionRepository).saveAll(any());
     }
+
+    @Test
+    @DisplayName("P1-4: createExam rejects fractional VND price for PAID exam")
+    void createExam_fractionalPaidPriceRejected() {
+        AdminExamCreateRequest req = AdminExamCreateRequest.builder()
+                .examCode("PAID_FRAC_01")
+                .title("Fractional Exam")
+                .subjectId(SUBJECT_ACTIVE_ID)
+                .durationMinutes(60)
+                .difficulty(Difficulty.MEDIUM)
+                .pricingType(ExamPricingType.PAID)
+                .price(new BigDecimal("50000.40"))
+                .build();
+
+        assertAppException(
+                () -> adminExamService.createExam(ADMIN_USER_ID, req),
+                HttpStatus.BAD_REQUEST,
+                "VALIDATION_FAILED");
+        verify(examRepository, never()).save(any(Exam.class));
+    }
 }

@@ -42,16 +42,49 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
             TransactionStatus status,
             OffsetDateTime now);
 
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE Transaction t
-            SET t.status = com.vsatcompass.api.entity.enums.TransactionStatus.EXPIRED,
+            SET t.status = :expiredStatus,
                 t.updatedAt = :now
-            WHERE t.status = com.vsatcompass.api.entity.enums.TransactionStatus.PENDING
+            WHERE t.status = :pendingStatus
               AND t.expiresAt IS NOT NULL
               AND t.expiresAt <= :now
             """)
-    int expireOverduePendingTransactions(@Param("now") OffsetDateTime now);
+    int expireOverduePendingTransactions(
+            @Param("pendingStatus") TransactionStatus pendingStatus,
+            @Param("expiredStatus") TransactionStatus expiredStatus,
+            @Param("now") OffsetDateTime now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Transaction t
+            SET t.status = :expiredStatus,
+                t.updatedAt = :now
+            WHERE t.id = :id
+              AND t.status = :pendingStatus
+              AND t.expiresAt IS NOT NULL
+              AND t.expiresAt <= :now
+            """)
+    int expireOverduePendingTransactionById(
+            @Param("id") Long id,
+            @Param("pendingStatus") TransactionStatus pendingStatus,
+            @Param("expiredStatus") TransactionStatus expiredStatus,
+            @Param("now") OffsetDateTime now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Transaction t
+            SET t.status = :expiredStatus,
+                t.updatedAt = :now
+            WHERE t.id = :id
+              AND t.status = :pendingStatus
+            """)
+    int expirePendingTransactionById(
+            @Param("id") Long id,
+            @Param("pendingStatus") TransactionStatus pendingStatus,
+            @Param("expiredStatus") TransactionStatus expiredStatus,
+            @Param("now") OffsetDateTime now);
 
     boolean existsByProviderAndProviderTxId(String provider, String providerTxId);
 

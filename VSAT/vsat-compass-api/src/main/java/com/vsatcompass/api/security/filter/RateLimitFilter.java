@@ -100,6 +100,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 || path.equals("/packages")
                 || path.startsWith("/packages/")
                 || path.equals("/payments/orders")
+                || path.startsWith("/payments/orders/")
                 || path.startsWith("/payments/webhook/")
                 || path.equals("/tickets"));
     }
@@ -115,7 +116,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if ("/sessions/start".equals(path)) return new RatePolicy("session_start", 30, Duration.ofMinutes(1));
             if ("/admissions/predict".equals(path)) return new RatePolicy("admissions_predict", 30, Duration.ofMinutes(1));
             if ("/payments/orders".equals(path)) return new RatePolicy("payment_order_create", 15, Duration.ofMinutes(1));
-            if (path.startsWith("/payments/webhook/")) return new RatePolicy("payment_webhook", 120, Duration.ofMinutes(1));
+            if (path.startsWith("/payments/orders/") && path.endsWith("/cancel")) {
+                return new RatePolicy("payment_order_cancel", 15, Duration.ofMinutes(1));
+            }
+            if (path.startsWith("/payments/webhook/")) return new RatePolicy("payment_webhook", 600, Duration.ofMinutes(1));
             if ("/tickets".equals(path)) return new RatePolicy("tickets_post", 15, Duration.ofMinutes(1));
             return null;
         }
@@ -128,6 +132,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
             }
             if (path.equals("/packages") || path.startsWith("/packages/")) {
                 return new RatePolicy("packages_get", 120, Duration.ofMinutes(1));
+            }
+            if (path.startsWith("/payments/orders/")) {
+                return new RatePolicy("payment_order_status", 60, Duration.ofMinutes(1));
             }
         }
         return null;

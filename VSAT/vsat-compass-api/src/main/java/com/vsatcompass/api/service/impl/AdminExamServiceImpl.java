@@ -997,12 +997,20 @@ public class AdminExamServiceImpl implements AdminExamService {
                     throw AppException.validationFailed(
                             "PAID exam requires price > 0, got " + msg);
                 }
+                if (price.remainder(BigDecimal.ONE).compareTo(BigDecimal.ZERO) != 0) {
+                    throw AppException.validationFailed(
+                            "VND price must be an integer without decimals, got " + price.toPlainString());
+                }
                 yield price;
             }
             case PACKAGE -> {
                 if (price != null && price.compareTo(BigDecimal.ZERO) < 0) {
                     throw AppException.validationFailed(
                             "PACKAGE exam requires price >= 0, got " + price.toPlainString());
+                }
+                if (price != null && price.remainder(BigDecimal.ONE).compareTo(BigDecimal.ZERO) != 0) {
+                    throw AppException.validationFailed(
+                            "VND price must be an integer without decimals, got " + price.toPlainString());
                 }
                 yield price != null ? price : BigDecimal.ZERO;
             }

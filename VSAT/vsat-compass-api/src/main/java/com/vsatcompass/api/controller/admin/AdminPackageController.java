@@ -50,7 +50,7 @@ public class AdminPackageController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Create exam package")
     public ResponseEntity<ApiResponse<PackageDetailResponse>> create(
             @Valid @RequestBody AdminPackageCreateRequest request) {
@@ -60,7 +60,7 @@ public class AdminPackageController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Update exam package")
     public ResponseEntity<ApiResponse<PackageDetailResponse>> update(
             @PathVariable Long id,
@@ -69,7 +69,7 @@ public class AdminPackageController {
     }
 
     @PatchMapping("/{id}/status")
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Activate or deactivate exam package")
     public ResponseEntity<ApiResponse<PackageDetailResponse>> setStatus(
             @PathVariable Long id,

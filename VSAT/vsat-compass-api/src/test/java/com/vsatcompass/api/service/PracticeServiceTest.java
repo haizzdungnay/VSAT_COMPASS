@@ -151,6 +151,24 @@ class PracticeServiceTest {
         verifyNoInteractions(questionRepository, questionOptionRepository);
     }
 
+    @Test
+    @DisplayName("P0-5: getQuestions(userId, ...) enforces user entitlement & exam lock filtering")
+    void getQuestions_forUser_usesAccessibleFilterQuery() {
+        Question freeQuestion = question(1L, QuestionStatus.PUBLISHED, Difficulty.MEDIUM);
+        when(questionRepository.findAccessiblePracticeQuestionsForUser(
+                eq(55L), eq(30L), eq(null), eq("MEDIUM"), any(), eq(10)))
+                .thenReturn(List.of(freeQuestion));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(1L))
+                .thenReturn(List.of(option(10L, false), option(11L, true)));
+
+        List<SessionQuestionContentResponse> result =
+                practiceService.getQuestions(55L, 30L, null, Difficulty.MEDIUM, 10);
+
+        assertThat(result).hasSize(1);
+        verify(questionRepository).findAccessiblePracticeQuestionsForUser(
+                eq(55L), eq(30L), eq(null), eq("MEDIUM"), any(), eq(10));
+    }
+
     private Question question(Long id, QuestionStatus status, Difficulty difficulty) {
         return Question.builder()
                 .id(id)

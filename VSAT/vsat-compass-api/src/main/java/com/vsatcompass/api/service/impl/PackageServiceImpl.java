@@ -176,6 +176,12 @@ public class PackageServiceImpl implements PackageService {
         if (price == null || price.compareTo(BigDecimal.ZERO) < 0) {
             throw AppException.validationFailed("Package price must be >= 0");
         }
+        if (price.remainder(BigDecimal.ONE).compareTo(BigDecimal.ZERO) != 0) {
+            throw AppException.validationFailed("Package VND price must be an integer without decimals");
+        }
+        if (originalPrice != null && originalPrice.remainder(BigDecimal.ONE).compareTo(BigDecimal.ZERO) != 0) {
+            throw AppException.validationFailed("Package originalPrice must be an integer without decimals");
+        }
         if (originalPrice != null && originalPrice.compareTo(price) < 0) {
             throw AppException.validationFailed("originalPrice must be >= price");
         }

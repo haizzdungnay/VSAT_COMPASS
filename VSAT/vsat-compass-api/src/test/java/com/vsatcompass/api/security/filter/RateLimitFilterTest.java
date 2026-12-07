@@ -156,4 +156,49 @@ class RateLimitFilterTest {
 
         assertThat(blockedRes.getStatus()).isEqualTo(429);
     }
+
+    @Test
+    @DisplayName("P1-6: rate limits GET /payments/orders/{code}, POST /payments/orders/{code}/cancel, and webhook allows >120/min")
+    void paymentOrderStatusCancelAndWebhookLimits() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+
+        for (int i = 0; i < 60; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", "/payments/orders/VSATABCD1234");
+            req.setServletPath("/payments/orders/VSATABCD1234");
+            req.setRemoteAddr("203.0.113.89");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest statusBlocked = new MockHttpServletRequest("GET", "/payments/orders/VSATABCD1234");
+        statusBlocked.setServletPath("/payments/orders/VSATABCD1234");
+        statusBlocked.setRemoteAddr("203.0.113.89");
+        MockHttpServletResponse statusBlockedRes = new MockHttpServletResponse();
+        filter.doFilter(statusBlocked, statusBlockedRes, new MockFilterChain());
+        assertThat(statusBlockedRes.getStatus()).isEqualTo(429);
+
+        for (int i = 0; i < 15; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/payments/orders/VSATABCD1234/cancel");
+            req.setServletPath("/payments/orders/VSATABCD1234/cancel");
+            req.setRemoteAddr("203.0.113.90");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest cancelBlocked = new MockHttpServletRequest("POST", "/payments/orders/VSATABCD1234/cancel");
+        cancelBlocked.setServletPath("/payments/orders/VSATABCD1234/cancel");
+        cancelBlocked.setRemoteAddr("203.0.113.90");
+        MockHttpServletResponse cancelBlockedRes = new MockHttpServletResponse();
+        filter.doFilter(cancelBlocked, cancelBlockedRes, new MockFilterChain());
+        assertThat(cancelBlockedRes.getStatus()).isEqualTo(429);
+
+        for (int i = 0; i < 150; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/payments/webhook/sepay");
+            req.setServletPath("/payments/webhook/sepay");
+            req.setRemoteAddr("203.0.113.91");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+    }
 }

@@ -126,7 +126,8 @@ public class SecurityConfig {
 
                     // Admin endpoints
                     .requestMatchers("/admin/tickets/**").hasAnyRole("CONTENT_ADMIN", "SUPER_ADMIN")
-                    .requestMatchers("/admin/packages/**").hasAnyRole("CONTENT_ADMIN", "SUPER_ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/admin/packages/**").hasAnyRole("CONTENT_ADMIN", "SUPER_ADMIN")
+                    .requestMatchers("/admin/packages/**").hasRole("SUPER_ADMIN")
                     .requestMatchers("/admin/entitlements/**").hasRole("SUPER_ADMIN")
                     .requestMatchers("/admin/transactions/**").hasRole("SUPER_ADMIN")
                     .requestMatchers("/admin/users/**").hasRole("SUPER_ADMIN")

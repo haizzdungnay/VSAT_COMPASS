@@ -134,4 +134,23 @@ class PackageServiceTest {
         assertThat(updated.getExamCount()).isEqualTo(1);
         verify(packageExamRepository).deleteByPackageId(5L);
     }
+
+    @Test
+    @DisplayName("P1-4: createPackage rejects fractional VND price or originalPrice")
+    void createPackage_fractionalPriceThrowsValidation() {
+        when(examPackageRepository.existsByCode("FRAC_PRICE")).thenReturn(false);
+
+        AdminPackageCreateRequest req = AdminPackageCreateRequest.builder()
+                .code("FRAC_PRICE")
+                .name("Fractional VND")
+                .packageType(PackageType.COMBO_PACK)
+                .price(new BigDecimal("50000.40"))
+                .build();
+
+        assertThatThrownBy(() -> packageService.createPackage(req))
+                .isInstanceOfSatisfying(AppException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(ex.getCode()).isEqualTo("VALIDATION_FAILED");
+                });
+    }
 }

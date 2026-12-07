@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
@@ -41,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -183,7 +185,9 @@ class PaymentServiceTest {
 
         when(transactionRepository.findByTransactionCode("VSATABCD1234"))
                 .thenReturn(Optional.of(expiredPending));
-        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(transactionRepository.expireOverduePendingTransactionById(
+                eq(12L), eq(TransactionStatus.PENDING), eq(TransactionStatus.EXPIRED), any()))
+                .thenReturn(1);
         when(examPackageRepository.findById(3L)).thenReturn(Optional.of(
                 ExamPackage.builder().id(3L).name("Combo VIP").packageType(PackageType.COMBO_PACK).build()));
 
@@ -194,6 +198,7 @@ class PaymentServiceTest {
         PaymentOrderResponse polled = paymentService.getOrderStatus(10L, "vsatabcd1234");
         assertThat(polled.getStatus()).isEqualTo(TransactionStatus.EXPIRED);
         assertThat(polled.getQrImageUrl()).isNull();
+        verify(transactionRepository, never()).save(any(Transaction.class));
     }
 
     @Test
@@ -240,6 +245,9 @@ class PaymentServiceTest {
 
         when(transactionRepository.existsByProviderAndProviderTxId("SEPAY", "9001")).thenReturn(false);
         when(transactionRepository.findByTransactionCodeForUpdate("VSATABCD1234")).thenReturn(Optional.of(tx));
+        when(examRepository.findByIdAndStatus(5L, ExamStatus.PUBLISHED)).thenReturn(Optional.of(
+                Exam.builder().id(5L).status(ExamStatus.PUBLISHED).pricingType(ExamPricingType.PAID)
+                        .price(new BigDecimal("50000.00")).build()));
         when(transactionRepository.saveAndFlush(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
 
         WebhookProcessResponse first = paymentService.handleSepayWebhook(
@@ -280,6 +288,7 @@ class PaymentServiceTest {
         SepayWebhookPayload payload = SepayWebhookPayload.builder()
                 .id(9002L)
                 .transferType("in")
+                .accountNumber("0901234567")
                 .transferAmount(new BigDecimal("10000"))
                 .content("VSATUNDR1234")
                 .build();
@@ -299,7 +308,7 @@ class PaymentServiceTest {
     }
 
     @Test
-    @DisplayName("handleCassoWebhook verifies secure-token and unlocks package order")
+    @DisplayName("handleCassoWebhook verifies secure-token and unlocks active PENDING package order")
     void cassoWebhook_unlocksPackageOrder() {
         Transaction tx = Transaction.builder()
                 .id(60L)
@@ -307,7 +316,8 @@ class PaymentServiceTest {
                 .userId(22L)
                 .transactionType(TransactionType.PURCHASE)
                 .amount(new BigDecimal("99000.00"))
-                .status(TransactionStatus.EXPIRED) // late exact payment after QR TTL still unlocks cleanly
+                .status(TransactionStatus.PENDING)
+                .expiresAt(OffsetDateTime.now().plusMinutes(10))
                 .packageId(7L)
                 .build();
 
@@ -329,6 +339,10 @@ class PaymentServiceTest {
 
         when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "7001")).thenReturn(false);
         when(transactionRepository.findByTransactionCodeForUpdate("VSATPACK9988")).thenReturn(Optional.of(tx));
+        when(examPackageRepository.findByIdAndIsActiveTrue(7L)).thenReturn(Optional.of(
+                ExamPackage.builder().id(7L).isActive(true).build()));
+        when(packageExamRepository.findByPackageId(7L)).thenReturn(List.of(
+                PackageExam.builder().packageId(7L).examId(101L).build()));
         when(transactionRepository.saveAndFlush(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
 
         WebhookProcessResponse resp = paymentService.handleCassoWebhook("casso-secret-token", payload, "{}");
@@ -383,5 +397,248 @@ class PaymentServiceTest {
                 .isInstanceOfSatisfying(AppException.class,
                         ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT));
         verify(entitlementService, never()).grantExamAccess(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("P0-1: handleCassoWebhook isolates failing batch items so valid items still commit")
+    void cassoWebhook_batchIsolatesPoisonPill() {
+        Transaction validTx = Transaction.builder()
+                .id(61L)
+                .transactionCode("VSATGOOD2233")
+                .userId(22L)
+                .transactionType(TransactionType.PURCHASE)
+                .amount(new BigDecimal("50000.00"))
+                .status(TransactionStatus.PENDING)
+                .expiresAt(OffsetDateTime.now().plusMinutes(10))
+                .examId(5L)
+                .build();
+
+        CassoWebhookPayload payload = CassoWebhookPayload.builder()
+                .error(0)
+                .data(List.of(
+                        CassoWebhookPayload.CassoTransactionItem.builder()
+                                .id(7101L)
+                                .tid("TID-POISON")
+                                .description("VSATBAD99999")
+                                .amount(new BigDecimal("50000"))
+                                .bankSubAccId("0901234567")
+                                .build(),
+                        CassoWebhookPayload.CassoTransactionItem.builder()
+                                .id(7102L)
+                                .tid("TID-GOOD")
+                                .description("VSATGOOD2233")
+                                .amount(new BigDecimal("50000"))
+                                .bankSubAccId("0901234567")
+                                .build()))
+                .build();
+
+        when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "7101")).thenReturn(false);
+        when(transactionRepository.findByTransactionCodeForUpdate("VSATBAD99999"))
+                .thenThrow(new DataIntegrityViolationException("simulated constraint violation"));
+        when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "7102")).thenReturn(false);
+        when(transactionRepository.findByTransactionCodeForUpdate("VSATGOOD2233")).thenReturn(Optional.of(validTx));
+        when(examRepository.findByIdAndStatus(5L, ExamStatus.PUBLISHED)).thenReturn(Optional.of(
+                Exam.builder().id(5L).status(ExamStatus.PUBLISHED).pricingType(ExamPricingType.PAID)
+                        .price(new BigDecimal("50000.00")).build()));
+        when(transactionRepository.saveAndFlush(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        WebhookProcessResponse resp = paymentService.handleCassoWebhook("casso-secret-token", payload, "{}");
+
+        assertThat(resp.isProcessed()).isTrue();
+        assertThat(resp.getProcessedCount()).isEqualTo(1);
+        assertThat(resp.getOrderCode()).isEqualTo("VSATGOOD2233");
+        verify(entitlementService).grantExamAccess(22L, 5L, 61L, null, null, null, null);
+    }
+
+    @Test
+    @DisplayName("P0-2: getOrderStatus preserves concurrent COMPLETED commit when atomic expire updates 0 rows")
+    void getOrderStatus_preservesConcurrentCompleted() {
+        Transaction staleRead = Transaction.builder()
+                .id(13L)
+                .transactionCode("VSATRACE2233")
+                .userId(10L)
+                .examId(5L)
+                .amount(new BigDecimal("50000.00"))
+                .status(TransactionStatus.PENDING)
+                .expiresAt(OffsetDateTime.now().minusSeconds(5))
+                .build();
+        Transaction committedCompleted = Transaction.builder()
+                .id(13L)
+                .transactionCode("VSATRACE2233")
+                .userId(10L)
+                .examId(5L)
+                .amount(new BigDecimal("50000.00"))
+                .status(TransactionStatus.COMPLETED)
+                .paidAt(OffsetDateTime.now())
+                .build();
+
+        when(transactionRepository.findByTransactionCode("VSATRACE2233"))
+                .thenReturn(Optional.of(staleRead))
+                .thenReturn(Optional.of(committedCompleted));
+        when(transactionRepository.expireOverduePendingTransactionById(
+                eq(13L), eq(TransactionStatus.PENDING), eq(TransactionStatus.EXPIRED), any()))
+                .thenReturn(0);
+        when(examRepository.findById(5L)).thenReturn(Optional.of(Exam.builder().id(5L).title("Math").build()));
+
+        PaymentOrderResponse polled = paymentService.getOrderStatus(10L, "VSATRACE2233");
+
+        assertThat(polled.getStatus()).isEqualTo(TransactionStatus.COMPLETED);
+        assertThat(polled.getPaidAt()).isNotNull();
+        verify(transactionRepository, never()).save(any(Transaction.class));
+    }
+
+    @Test
+    @DisplayName("P0-3: expired and overdue PENDING orders go to MANUAL_REVIEW instead of auto-unlocking")
+    void sepayWebhook_expiredOrderMarkedManualReview() {
+        Transaction expiredTx = Transaction.builder()
+                .id(62L)
+                .transactionCode("VSATEXPR1234")
+                .userId(10L)
+                .transactionType(TransactionType.PURCHASE)
+                .amount(new BigDecimal("50000.00"))
+                .status(TransactionStatus.EXPIRED)
+                .examId(5L)
+                .build();
+
+        SepayWebhookPayload payload = SepayWebhookPayload.builder()
+                .id(9010L)
+                .transferType("in")
+                .accountNumber("0901234567")
+                .transferAmount(new BigDecimal("50000"))
+                .content("VSATEXPR1234")
+                .build();
+
+        when(transactionRepository.existsByProviderAndProviderTxId("SEPAY", "9010")).thenReturn(false);
+        when(transactionRepository.findByTransactionCodeForUpdate("VSATEXPR1234")).thenReturn(Optional.of(expiredTx));
+        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        WebhookProcessResponse resp = paymentService.handleSepayWebhook("Apikey sepay-secret-key", payload, "{}");
+
+        assertThat(resp.isProcessed()).isFalse();
+        assertThat(resp.getStatus()).isEqualTo("MANUAL_REVIEW");
+        assertThat(resp.getReason()).isEqualTo("paid_after_expired");
+        assertThat(expiredTx.getStatus()).isEqualTo(TransactionStatus.MANUAL_REVIEW);
+        assertThat(expiredTx.getDescription()).contains("[PAID_AFTER_EXPIRED]");
+        verifyNoInteractions(entitlementService);
+    }
+
+    @Test
+    @DisplayName("P0-4: missing or non-numeric incoming accountNumber is rejected fail-closed")
+    void sepayWebhook_missingAccountNumberRejected() {
+        SepayWebhookPayload payload = SepayWebhookPayload.builder()
+                .id(9011L)
+                .transferType("in")
+                .accountNumber("")
+                .transferAmount(new BigDecimal("50000"))
+                .content("VSATABCD2233")
+                .build();
+
+        WebhookProcessResponse resp = paymentService.handleSepayWebhook("Apikey sepay-secret-key", payload, "{}");
+
+        assertThat(resp.isProcessed()).isFalse();
+        assertThat(resp.getReason()).isEqualTo("account_mismatch");
+        verify(transactionRepository, never()).findByTransactionCodeForUpdate(any());
+        verifyNoInteractions(entitlementService);
+    }
+
+    @Test
+    @DisplayName("P1-1: raw webhook verifies auth before JSON parsing (malformed JSON + bad auth returns 401)")
+    void webhookRaw_authCheckedBeforeJsonParse() {
+        assertThatThrownBy(() -> paymentService.handleSepayWebhookRaw("Apikey wrong", "{bad"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
+
+        assertThatThrownBy(() -> paymentService.handleCassoWebhookRaw("wrong-token", "{bad"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
+
+        assertThatThrownBy(() -> paymentService.handleSepayWebhookRaw("Apikey sepay-secret-key", "{bad"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    @DisplayName("P1-3 & P2-3: concatenated bank memo matches fallback regex and existing provider is preserved")
+    void sepayWebhook_concatenatedMemoAndProviderPreserved() {
+        Transaction existingManual = Transaction.builder()
+                .id(63L)
+                .transactionCode("VSATABCD2345")
+                .userId(10L)
+                .transactionType(TransactionType.PURCHASE)
+                .amount(new BigDecimal("50000.00"))
+                .status(TransactionStatus.PENDING)
+                .provider("SEPAY")
+                .providerTxId("SEPAY-FIRST")
+                .expiresAt(OffsetDateTime.now().plusMinutes(10))
+                .examId(5L)
+                .build();
+
+        CassoWebhookPayload payload = CassoWebhookPayload.builder()
+                .error(0)
+                .data(List.of(CassoWebhookPayload.CassoTransactionItem.builder()
+                        .id(8801L)
+                        .tid("TID-8801")
+                        .description("CTVSATABCD2345FT")
+                        .amount(new BigDecimal("50000"))
+                        .bankSubAccId("0901234567")
+                        .build()))
+                .build();
+
+        when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "8801")).thenReturn(false);
+        when(transactionRepository.findByTransactionCodeForUpdate("VSATABCD2345")).thenReturn(Optional.of(existingManual));
+        when(examRepository.findByIdAndStatus(5L, ExamStatus.PUBLISHED)).thenReturn(Optional.of(
+                Exam.builder().id(5L).status(ExamStatus.PUBLISHED).pricingType(ExamPricingType.PAID)
+                        .price(new BigDecimal("50000.00")).build()));
+        when(transactionRepository.saveAndFlush(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        WebhookProcessResponse resp = paymentService.handleCassoWebhook("casso-secret-token", payload, "{}");
+
+        assertThat(resp.isProcessed()).isTrue();
+        assertThat(existingManual.getProvider()).isEqualTo("SEPAY");
+        assertThat(existingManual.getProviderTxId()).isEqualTo("SEPAY-FIRST");
+    }
+
+    @Test
+    @DisplayName("P2-2: createOrder expires stale PENDING order when price changed")
+    void createOrder_priceChangeExpiresOldPending() {
+        Exam repricedExam = Exam.builder()
+                .id(5L)
+                .examCode("MATH_VIP_01")
+                .title("De Toan VIP")
+                .status(ExamStatus.PUBLISHED)
+                .pricingType(ExamPricingType.PAID)
+                .price(new BigDecimal("80000"))
+                .build();
+        Transaction oldPending = Transaction.builder()
+                .id(77L)
+                .transactionCode("VSATOLD12345")
+                .userId(10L)
+                .examId(5L)
+                .amount(new BigDecimal("50000"))
+                .status(TransactionStatus.PENDING)
+                .expiresAt(OffsetDateTime.now().plusMinutes(10))
+                .build();
+
+        when(userRepository.findById(10L)).thenReturn(Optional.of(User.builder().id(10L).build()));
+        when(examRepository.findByIdAndStatus(5L, ExamStatus.PUBLISHED)).thenReturn(Optional.of(repricedExam));
+        when(entitlementService.hasExamAccess(10L, repricedExam)).thenReturn(false);
+        when(transactionRepository.findFirstByUserIdAndExamIdAndStatusAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq(10L), eq(5L), eq(TransactionStatus.PENDING), any()))
+                .thenReturn(Optional.of(oldPending));
+        when(transactionRepository.findByTransactionCode(any())).thenReturn(Optional.empty());
+        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> {
+            Transaction saved = inv.getArgument(0);
+            saved.setId(78L);
+            return saved;
+        });
+
+        PaymentOrderResponse fresh = paymentService.createOrder(10L,
+                CreatePaymentOrderRequest.builder().examId(5L).build());
+
+        verify(transactionRepository).expirePendingTransactionById(
+                eq(77L), eq(TransactionStatus.PENDING), eq(TransactionStatus.EXPIRED), any());
+        assertThat(fresh.getOrderCode()).isNotEqualTo("VSATOLD12345");
+        assertThat(fresh.getAmount()).isEqualByComparingTo("80000");
+        lenient().when(packageExamRepository.findByPackageId(any())).thenReturn(List.of());
     }
 }
