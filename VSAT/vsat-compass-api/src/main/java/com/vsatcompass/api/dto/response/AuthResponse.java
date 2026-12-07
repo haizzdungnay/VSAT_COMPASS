@@ -33,5 +33,6 @@ public class AuthResponse {
         // F9 — exposed so the client can render the opt-in toggle correctly
         // right after login/refresh without an extra round-trip.
         private Boolean leaderboardOptIn;
+        private Boolean hasGoogleLinked;
     }
 }

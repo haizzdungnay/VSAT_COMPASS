@@ -18,4 +18,16 @@ public interface AuthService {
     AuthResponse.UserInfo updateProfile(Long userId, AuthRequest.UpdateProfile request);
 
     void changePassword(Long userId, AuthRequest.ChangePassword request);
+
+    void forgotPassword(AuthRequest.ForgotPassword request);
+
+    void resetPassword(AuthRequest.ResetPassword request);
+
+    void sendEmailVerification(Long userId);
+
+    AuthResponse.UserInfo confirmEmailVerification(Long userId, AuthRequest.VerifyEmailConfirm request);
+
+    AuthResponse.TokenPair loginWithGoogle(AuthRequest.GoogleLogin request);
+
+    void deleteMyAccount(Long userId, AuthRequest.DeleteAccount request);
 }

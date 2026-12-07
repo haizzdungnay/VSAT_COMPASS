@@ -63,6 +63,12 @@ public class User {
     @Column(name = "last_login_at")
     private OffsetDateTime lastLoginAt;
 
+    @Column(name = "google_sub", length = 255)
+    private String googleSub;
+
+    @Column(name = "deleted_at")
+    private OffsetDateTime deletedAt;
+
     // F9 — leaderboard opt-in. Default false (hidden). Per-row gate.
     @Column(name = "leaderboard_opt_in", nullable = false)
     @Builder.Default

@@ -101,7 +101,8 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> {
                 // Public endpoints — only truly unauthenticated endpoints; /auth/me and /auth/me/password require Bearer
                 auth.requestMatchers(HttpMethod.GET, "/").permitAll()
-                    .requestMatchers("/auth/login", "/auth/register", "/auth/refresh", "/auth/logout").permitAll();
+                    .requestMatchers("/auth/login", "/auth/register", "/auth/refresh", "/auth/logout",
+                            "/auth/forgot-password", "/auth/reset-password", "/auth/google").permitAll();
                 if (swaggerEnabled) {
                     auth.requestMatchers("/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
                 } else {

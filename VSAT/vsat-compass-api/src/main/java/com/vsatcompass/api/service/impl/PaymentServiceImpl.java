@@ -2,6 +2,7 @@ package com.vsatcompass.api.service.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.vsatcompass.api.config.AuthProperties;
 import com.vsatcompass.api.config.PaymentProperties;
 import com.vsatcompass.api.dto.request.CassoWebhookPayload;
 import com.vsatcompass.api.dto.request.CreatePaymentOrderRequest;
@@ -81,11 +82,22 @@ public class PaymentServiceImpl implements PaymentService {
     @Autowired(required = false)
     private ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private AuthProperties authProperties;
+
     @Override
     @Transactional
     public PaymentOrderResponse createOrder(Long userId, CreatePaymentOrderRequest req) {
-        if (userId == null || userRepository.findById(userId).isEmpty()) {
-            throw AppException.notFound("User", userId);
+        if (userId == null) {
+            throw AppException.notFound("User", null);
+        }
+        var user = userRepository.findById(userId)
+                .orElseThrow(() -> AppException.notFound("User", userId));
+        if (authProperties != null
+                && authProperties.isRequireEmailVerifiedForPurchase()
+                && !Boolean.TRUE.equals(user.getEmailVerified())) {
+            throw new AppException(HttpStatus.FORBIDDEN, "EMAIL_NOT_VERIFIED",
+                    "Vui lòng xác thực email trước khi thực hiện thanh toán");
         }
 
         PaymentProperties.VietQr vietqr = paymentProperties.getVietqr();

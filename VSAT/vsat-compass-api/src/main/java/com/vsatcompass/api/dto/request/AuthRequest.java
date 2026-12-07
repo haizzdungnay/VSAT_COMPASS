@@ -98,4 +98,25 @@ public class AuthRequest {
         private String dateOfBirth;
         private String avatarUrl;
     }
+
+    @Data
+    public static class VerifyEmailConfirm {
+        @NotBlank(message = "Mã OTP không được để trống")
+        @Pattern(regexp = "^[0-9]{6}$", message = "Mã OTP phải gồm đúng 6 chữ số")
+        private String otp;
+    }
+
+    @Data
+    public static class GoogleLogin {
+        @NotBlank(message = "Google ID token không được để trống")
+        private String idToken;
+
+        private String deviceInfo;
+    }
+
+    @Data
+    public static class DeleteAccount {
+        private String password;
+        private String googleIdToken;
+    }
 }

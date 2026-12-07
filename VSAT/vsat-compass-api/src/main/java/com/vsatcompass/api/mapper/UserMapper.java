@@ -22,6 +22,7 @@ public class UserMapper {
                 .lastLoginAt(user.getLastLoginAt())
                 .createdAt(user.getCreatedAt())
                 .leaderboardOptIn(Boolean.TRUE.equals(user.getLeaderboardOptIn()))
+                .hasGoogleLinked(user.getGoogleSub() != null)
                 .build();
     }
 }

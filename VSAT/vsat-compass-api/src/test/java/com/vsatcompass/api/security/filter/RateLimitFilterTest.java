@@ -201,4 +201,55 @@ class RateLimitFilterTest {
             assertThat(res.getStatus()).isEqualTo(200);
         }
     }
+
+    @Test
+    @DisplayName("AUTH-1: rate limits /auth/forgot-password (5/15m), /auth/google (15/1m), DELETE /auth/me (5/1h)")
+    void authLifecycleEndpoints_rateLimited() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+
+        for (int i = 0; i < 5; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/auth/forgot-password");
+            req.setServletPath("/auth/forgot-password");
+            req.setRemoteAddr("203.0.113.95");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest forgotBlocked = new MockHttpServletRequest("POST", "/auth/forgot-password");
+        forgotBlocked.setServletPath("/auth/forgot-password");
+        forgotBlocked.setRemoteAddr("203.0.113.95");
+        MockHttpServletResponse forgotRes = new MockHttpServletResponse();
+        filter.doFilter(forgotBlocked, forgotRes, new MockFilterChain());
+        assertThat(forgotRes.getStatus()).isEqualTo(429);
+
+        for (int i = 0; i < 15; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/auth/google");
+            req.setServletPath("/auth/google");
+            req.setRemoteAddr("203.0.113.96");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest googleBlocked = new MockHttpServletRequest("POST", "/auth/google");
+        googleBlocked.setServletPath("/auth/google");
+        googleBlocked.setRemoteAddr("203.0.113.96");
+        MockHttpServletResponse googleRes = new MockHttpServletResponse();
+        filter.doFilter(googleBlocked, googleRes, new MockFilterChain());
+        assertThat(googleRes.getStatus()).isEqualTo(429);
+
+        for (int i = 0; i < 5; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("DELETE", "/auth/me");
+            req.setServletPath("/auth/me");
+            req.setRemoteAddr("203.0.113.97");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest deleteBlocked = new MockHttpServletRequest("DELETE", "/auth/me");
+        deleteBlocked.setServletPath("/auth/me");
+        deleteBlocked.setRemoteAddr("203.0.113.97");
+        MockHttpServletResponse deleteRes = new MockHttpServletResponse();
+        filter.doFilter(deleteBlocked, deleteRes, new MockFilterChain());
+        assertThat(deleteRes.getStatus()).isEqualTo(429);
+    }
 }

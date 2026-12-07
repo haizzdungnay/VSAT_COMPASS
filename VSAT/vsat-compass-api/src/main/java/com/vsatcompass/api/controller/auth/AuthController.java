@@ -83,6 +83,57 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.success(null, "Đổi mật khẩu thành công"));
     }
 
+    @PostMapping("/forgot-password")
+    @Operation(summary = "AUTH-1: Yêu cầu đặt lại mật khẩu qua email")
+    public ResponseEntity<ApiResponse<Void>> forgotPassword(
+            @Valid @RequestBody AuthRequest.ForgotPassword request) {
+        authService.forgotPassword(request);
+        return ResponseEntity.ok(ApiResponse.success(null,
+                "Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi"));
+    }
+
+    @PostMapping("/reset-password")
+    @Operation(summary = "AUTH-1: Đặt lại mật khẩu bằng token")
+    public ResponseEntity<ApiResponse<Void>> resetPassword(
+            @Valid @RequestBody AuthRequest.ResetPassword request) {
+        authService.resetPassword(request);
+        return ResponseEntity.ok(ApiResponse.success(null, "Đặt lại mật khẩu thành công"));
+    }
+
+    @PostMapping("/verify-email/send")
+    @Operation(summary = "AUTH-1: Gửi mã OTP xác thực email")
+    public ResponseEntity<ApiResponse<Void>> sendEmailVerification() {
+        Long userId = SecurityUtils.getCurrentUserId();
+        authService.sendEmailVerification(userId);
+        return ResponseEntity.ok(ApiResponse.success(null, "Đã gửi mã OTP xác thực tới email của bạn"));
+    }
+
+    @PostMapping("/verify-email/confirm")
+    @Operation(summary = "AUTH-1: Xác nhận mã OTP email")
+    public ResponseEntity<ApiResponse<AuthResponse.UserInfo>> confirmEmailVerification(
+            @Valid @RequestBody AuthRequest.VerifyEmailConfirm request) {
+        Long userId = SecurityUtils.getCurrentUserId();
+        AuthResponse.UserInfo updated = authService.confirmEmailVerification(userId, request);
+        return ResponseEntity.ok(ApiResponse.success(updated, "Xác thực email thành công"));
+    }
+
+    @PostMapping("/google")
+    @Operation(summary = "AUTH-1: Đăng nhập bằng Google ID Token")
+    public ResponseEntity<ApiResponse<AuthResponse.TokenPair>> loginWithGoogle(
+            @Valid @RequestBody AuthRequest.GoogleLogin request) {
+        AuthResponse.TokenPair pair = authService.loginWithGoogle(request);
+        return ResponseEntity.ok(ApiResponse.success(pair, "Đăng nhập Google thành công"));
+    }
+
+    @DeleteMapping("/me")
+    @Operation(summary = "AUTH-1: Tự xóa và ẩn danh hóa tài khoản")
+    public ResponseEntity<ApiResponse<Void>> deleteMyAccount(
+            @RequestBody(required = false) AuthRequest.DeleteAccount request) {
+        Long userId = SecurityUtils.getCurrentUserId();
+        authService.deleteMyAccount(userId, request);
+        return ResponseEntity.ok(ApiResponse.success(null, "Tài khoản đã được xóa"));
+    }
+
     // ── F9 — leaderboard opt-in ───────────────────────────────────────────
 
     @GetMapping("/me/leaderboard")

@@ -111,6 +111,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if ("/auth/register".equals(path)) return new RatePolicy("register", 5, Duration.ofHours(1));
             if ("/auth/refresh".equals(path)) return new RatePolicy("refresh", 30, Duration.ofMinutes(1));
             if ("/auth/logout".equals(path)) return new RatePolicy("logout", 30, Duration.ofMinutes(1));
+            if ("/auth/forgot-password".equals(path)) return new RatePolicy("forgot_password", 5, Duration.ofMinutes(15));
+            if ("/auth/reset-password".equals(path)) return new RatePolicy("reset_password", 10, Duration.ofMinutes(15));
+            if ("/auth/verify-email/send".equals(path)) return new RatePolicy("verify_email_send", 5, Duration.ofMinutes(15));
+            if ("/auth/verify-email/confirm".equals(path)) return new RatePolicy("verify_email_confirm", 10, Duration.ofMinutes(15));
+            if ("/auth/google".equals(path)) return new RatePolicy("google_login", 15, Duration.ofMinutes(1));
             if ("/ai/explain".equals(path)) return new RatePolicy("ai_explain", 15, Duration.ofMinutes(1));
             if ("/practice/grade".equals(path)) return new RatePolicy("practice_grade", 60, Duration.ofMinutes(1));
             if ("/sessions/start".equals(path)) return new RatePolicy("session_start", 30, Duration.ofMinutes(1));
@@ -122,6 +127,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if (path.startsWith("/payments/webhook/")) return new RatePolicy("payment_webhook", 600, Duration.ofMinutes(1));
             if ("/tickets".equals(path)) return new RatePolicy("tickets_post", 15, Duration.ofMinutes(1));
             return null;
+        }
+        if ("DELETE".equalsIgnoreCase(method)) {
+            if ("/auth/me".equals(path)) {
+                return new RatePolicy("delete_account", 5, Duration.ofHours(1));
+            }
         }
         if ("GET".equalsIgnoreCase(method)) {
             if (path.startsWith("/admissions/")) {

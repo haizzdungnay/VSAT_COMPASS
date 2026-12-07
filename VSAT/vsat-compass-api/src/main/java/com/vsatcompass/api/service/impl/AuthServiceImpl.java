@@ -1,7 +1,10 @@
 package com.vsatcompass.api.service.impl;
 
+import com.vsatcompass.api.config.AuthProperties;
 import com.vsatcompass.api.dto.request.AuthRequest;
 import com.vsatcompass.api.dto.response.AuthResponse;
+import com.vsatcompass.api.entity.EmailVerificationToken;
+import com.vsatcompass.api.entity.PasswordResetToken;
 import com.vsatcompass.api.entity.RefreshToken;
 import com.vsatcompass.api.entity.User;
 import com.vsatcompass.api.entity.enums.GenderType;
@@ -9,33 +12,68 @@ import com.vsatcompass.api.entity.enums.UserRole;
 import com.vsatcompass.api.entity.enums.UserStatus;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.mapper.UserMapper;
+import com.vsatcompass.api.repository.EmailVerificationTokenRepository;
+import com.vsatcompass.api.repository.PasswordResetTokenRepository;
 import com.vsatcompass.api.repository.RefreshTokenRepository;
 import com.vsatcompass.api.repository.UserRepository;
 import com.vsatcompass.api.security.jwt.JwtUtils;
 import com.vsatcompass.api.service.AuthService;
+import com.vsatcompass.api.service.EmailService;
+import com.vsatcompass.api.service.GoogleTokenVerifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
 
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
     private final UserMapper userMapper;
+
+    @Autowired(required = false)
+    private PasswordResetTokenRepository passwordResetTokenRepository;
+
+    @Autowired(required = false)
+    private EmailVerificationTokenRepository emailVerificationTokenRepository;
+
+    @Autowired(required = false)
+    private EmailService emailService;
+
+    @Autowired(required = false)
+    private GoogleTokenVerifier googleTokenVerifier;
+
+    @Autowired(required = false)
+    private AuthProperties authProperties;
+
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
 
     @Override
     @Transactional
@@ -200,6 +238,325 @@ public class AuthServiceImpl implements AuthService {
         log.info("Password changed for user id={}, all tokens revoked", userId);
     }
 
+    @Override
+    public void forgotPassword(AuthRequest.ForgotPassword request) {
+        if (request == null || isBlank(request.getEmail()) || passwordResetTokenRepository == null) {
+            return;
+        }
+        String normalizedEmail = request.getEmail().trim().toLowerCase(Locale.ROOT);
+        PendingEmailDispatch dispatch = executeInTransaction(() -> {
+            Optional<User> maybeUser = userRepository.findByEmail(normalizedEmail);
+            if (maybeUser.isEmpty()) {
+                return null;
+            }
+            User user = maybeUser.get();
+            if (user.getStatus() != UserStatus.ACTIVE) {
+                return null;
+            }
+
+            OffsetDateTime now = OffsetDateTime.now();
+            int cooldownSec = authProperties != null ? Math.max(0, authProperties.getTokenCooldownSeconds()) : 60;
+            int maxPerHour = authProperties != null ? Math.max(1, authProperties.getTokenMaxPerHour()) : 5;
+            int ttlMinutes = authProperties != null ? Math.max(1, authProperties.getPasswordResetTtlMinutes()) : 15;
+
+            if (cooldownSec > 0) {
+                Optional<PasswordResetToken> latest = passwordResetTokenRepository.findFirstByUserIdOrderByCreatedAtDesc(user.getId());
+                if (latest.isPresent() && latest.get().getCreatedAt() != null
+                        && Duration.between(latest.get().getCreatedAt(), now).getSeconds() < cooldownSec) {
+                    log.debug("Password reset suppressed by cooldown for userId={}", user.getId());
+                    return null;
+                }
+            }
+            if (passwordResetTokenRepository.countByUserIdAndCreatedAtAfter(user.getId(), now.minusHours(1)) >= maxPerHour) {
+                log.warn("Password reset hourly cap reached for userId={}", user.getId());
+                return null;
+            }
+
+            passwordResetTokenRepository.invalidateAllUnusedByUserId(user.getId(), now);
+            String rawToken = generateUrlToken(32);
+            PasswordResetToken tokenEntity = PasswordResetToken.builder()
+                    .userId(user.getId())
+                    .tokenHash(hashRefreshToken(rawToken))
+                    .expiresAt(now.plusMinutes(ttlMinutes))
+                    .build();
+            passwordResetTokenRepository.save(tokenEntity);
+            return new PendingEmailDispatch(user.getEmail(), user.getFullName(), rawToken, ttlMinutes);
+        });
+
+        if (dispatch != null && emailService != null) {
+            try {
+                emailService.sendPasswordReset(dispatch.email(), dispatch.fullName(), dispatch.secret(), dispatch.ttlMinutes());
+            } catch (Exception ex) {
+                // Keep forgotPassword anti-enumeration silent even if email delivery fails
+                log.error("Failed to dispatch password reset email: {}", ex.getMessage());
+            }
+        }
+    }
+
+    @Override
+    @Transactional
+    public void resetPassword(AuthRequest.ResetPassword request) {
+        if (passwordResetTokenRepository == null) {
+            throw AppException.serviceUnavailable("Tính năng đặt lại mật khẩu chưa sẵn sàng");
+        }
+        String tokenHash = hashRefreshToken(request.getToken().trim());
+        PasswordResetToken resetToken = passwordResetTokenRepository.findByTokenHashForUpdate(tokenHash)
+                .orElseThrow(() -> AppException.badRequest("Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn"));
+
+        OffsetDateTime now = OffsetDateTime.now();
+        if (resetToken.getUsedAt() != null || !resetToken.getExpiresAt().isAfter(now)) {
+            throw AppException.badRequest("Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn");
+        }
+
+        User user = findUserById(resetToken.getUserId());
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw AppException.badRequest("Tài khoản hiện không thể đặt lại mật khẩu");
+        }
+
+        resetToken.setUsedAt(now);
+        passwordResetTokenRepository.save(resetToken);
+        passwordResetTokenRepository.invalidateAllUnusedByUserId(user.getId(), now);
+
+        user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        userRepository.save(user);
+        refreshTokenRepository.revokeAllByUserId(user.getId());
+        log.info("Password reset completed for userId={}, all refresh tokens revoked", user.getId());
+    }
+
+    @Override
+    public void sendEmailVerification(Long userId) {
+        if (emailVerificationTokenRepository == null) {
+            throw AppException.serviceUnavailable("Tính năng xác thực email chưa sẵn sàng");
+        }
+        PendingEmailDispatch dispatch = executeInTransaction(() -> {
+            User user = findUserById(userId);
+            if (user.getStatus() != UserStatus.ACTIVE) {
+                throw AppException.forbidden("Tài khoản đã bị khóa hoặc vô hiệu hóa.");
+            }
+            if (Boolean.TRUE.equals(user.getEmailVerified())) {
+                throw AppException.conflict("Email của bạn đã được xác thực trước đó");
+            }
+
+            OffsetDateTime now = OffsetDateTime.now();
+            int cooldownSec = authProperties != null ? Math.max(0, authProperties.getTokenCooldownSeconds()) : 60;
+            int maxPerHour = authProperties != null ? Math.max(1, authProperties.getTokenMaxPerHour()) : 5;
+            int ttlMinutes = authProperties != null ? Math.max(1, authProperties.getEmailVerifyTtlMinutes()) : 15;
+
+            if (cooldownSec > 0) {
+                Optional<EmailVerificationToken> latest =
+                        emailVerificationTokenRepository.findFirstByUserIdOrderByCreatedAtDesc(userId);
+                if (latest.isPresent() && latest.get().getCreatedAt() != null
+                        && Duration.between(latest.get().getCreatedAt(), now).getSeconds() < cooldownSec) {
+                    throw AppException.rateLimitExceeded();
+                }
+            }
+            if (emailVerificationTokenRepository.countByUserIdAndCreatedAtAfter(userId, now.minusHours(1)) >= maxPerHour) {
+                throw AppException.rateLimitExceeded();
+            }
+
+            emailVerificationTokenRepository.invalidateAllUnusedByUserId(userId, now);
+            String otp = generateNumericOtp();
+            EmailVerificationToken token = EmailVerificationToken.builder()
+                    .userId(userId)
+                    .email(user.getEmail())
+                    .codeHash(hashOtp(userId, user.getEmail(), otp))
+                    .attempts(0)
+                    .expiresAt(now.plusMinutes(ttlMinutes))
+                    .build();
+            emailVerificationTokenRepository.save(token);
+            return new PendingEmailDispatch(user.getEmail(), user.getFullName(), otp, ttlMinutes);
+        });
+
+        if (emailService == null) {
+            throw AppException.serviceUnavailable("Dịch vụ email chưa được cấu hình");
+        }
+        emailService.sendEmailVerificationOtp(
+                dispatch.email(), dispatch.fullName(), dispatch.secret(), dispatch.ttlMinutes());
+    }
+
+    @Override
+    @Transactional(noRollbackFor = AppException.class)
+    public AuthResponse.UserInfo confirmEmailVerification(Long userId, AuthRequest.VerifyEmailConfirm request) {
+        if (emailVerificationTokenRepository == null) {
+            throw AppException.serviceUnavailable("Tính năng xác thực email chưa sẵn sàng");
+        }
+        User user = findUserById(userId);
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw AppException.forbidden("Tài khoản đã bị khóa hoặc vô hiệu hóa.");
+        }
+        if (Boolean.TRUE.equals(user.getEmailVerified())) {
+            return userMapper.toUserInfo(user);
+        }
+
+        List<EmailVerificationToken> activeTokens =
+                emailVerificationTokenRepository.findActiveByUserIdForUpdate(userId);
+        if (activeTokens.isEmpty()) {
+            throw AppException.badRequest("Không tìm thấy mã OTP xác thực còn hiệu lực");
+        }
+
+        EmailVerificationToken token = activeTokens.get(0);
+        OffsetDateTime now = OffsetDateTime.now();
+        if (!token.getExpiresAt().isAfter(now) || !token.getEmail().equalsIgnoreCase(user.getEmail())) {
+            token.setUsedAt(now);
+            emailVerificationTokenRepository.save(token);
+            throw AppException.badRequest("Mã OTP đã hết hạn hoặc không còn hợp lệ");
+        }
+
+        int maxAttempts = authProperties != null ? Math.max(1, authProperties.getEmailVerifyMaxAttempts()) : 5;
+        int currentAttempts = token.getAttempts() != null ? token.getAttempts() : 0;
+        if (currentAttempts >= maxAttempts) {
+            token.setUsedAt(now);
+            emailVerificationTokenRepository.save(token);
+            throw AppException.badRequest("Mã OTP đã bị khóa do nhập sai quá số lần quy định");
+        }
+
+        String candidateHash = hashOtp(userId, user.getEmail(), request.getOtp().trim());
+        boolean matches = MessageDigest.isEqual(
+                candidateHash.getBytes(StandardCharsets.UTF_8),
+                token.getCodeHash().getBytes(StandardCharsets.UTF_8));
+        if (!matches) {
+            int nextAttempts = currentAttempts + 1;
+            token.setAttempts(nextAttempts);
+            if (nextAttempts >= maxAttempts) {
+                token.setUsedAt(now);
+            }
+            emailVerificationTokenRepository.save(token);
+            throw AppException.badRequest(nextAttempts >= maxAttempts
+                    ? "Mã OTP không chính xác và đã bị vô hiệu hóa. Vui lòng gửi lại mã mới."
+                    : "Mã OTP không chính xác");
+        }
+
+        token.setUsedAt(now);
+        emailVerificationTokenRepository.save(token);
+        emailVerificationTokenRepository.invalidateAllUnusedByUserId(userId, now);
+
+        user.setEmailVerified(true);
+        user = userRepository.save(user);
+        log.info("Email verified successfully for userId={}", userId);
+        return userMapper.toUserInfo(user);
+    }
+
+    @Override
+    public AuthResponse.TokenPair loginWithGoogle(AuthRequest.GoogleLogin request) {
+        if (googleTokenVerifier == null) {
+            throw AppException.serviceUnavailable("Đăng nhập Google chưa được cấu hình");
+        }
+        GoogleTokenVerifier.GoogleUserClaims claims = googleTokenVerifier.verify(request.getIdToken());
+        String normalizedEmail = claims.email().trim().toLowerCase(Locale.ROOT);
+
+        return executeInTransaction(() -> {
+            OffsetDateTime now = OffsetDateTime.now();
+            User user = userRepository.findByGoogleSub(claims.sub())
+                    .or(() -> userRepository.findByEmail(normalizedEmail))
+                    .orElse(null);
+
+            if (user != null) {
+                if (user.getStatus() == UserStatus.LOCKED) {
+                    throw AppException.forbidden("Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.");
+                }
+                if (user.getStatus() != UserStatus.ACTIVE) {
+                    throw AppException.forbidden("Tài khoản đã bị vô hiệu hóa hoặc tạm ngưng.");
+                }
+                if (user.getGoogleSub() != null && !user.getGoogleSub().equals(claims.sub())) {
+                    throw AppException.conflict("Email này đã được liên kết với một tài khoản Google khác");
+                }
+                user.setGoogleSub(claims.sub());
+                user.setEmailVerified(true);
+                if (isBlank(user.getAvatarUrl()) && !isBlank(claims.avatarUrl())) {
+                    user.setAvatarUrl(truncate(claims.avatarUrl(), 500));
+                }
+                user.setLastLoginAt(now);
+                user = userRepository.saveAndFlush(user);
+            } else {
+                String fallbackName = normalizedEmail.contains("@")
+                        ? normalizedEmail.substring(0, normalizedEmail.indexOf('@'))
+                        : "Học viên V-SAT";
+                String resolvedName = !isBlank(claims.fullName())
+                        ? truncate(claims.fullName().trim(), 150)
+                        : truncate(fallbackName, 150);
+
+                user = User.builder()
+                        .email(normalizedEmail)
+                        .passwordHash(passwordEncoder.encode(generateUrlToken(32)))
+                        .fullName(resolvedName)
+                        .avatarUrl(!isBlank(claims.avatarUrl()) ? truncate(claims.avatarUrl(), 500) : null)
+                        .role(UserRole.STUDENT)
+                        .status(UserStatus.ACTIVE)
+                        .emailVerified(true)
+                        .googleSub(claims.sub())
+                        .lastLoginAt(now)
+                        .build();
+                user = userRepository.saveAndFlush(user);
+                log.info("New user created via Google Sign-In: id={}", user.getId());
+            }
+
+            return generateTokenPair(user, request.getDeviceInfo());
+        });
+    }
+
+    @Override
+    public void deleteMyAccount(Long userId, AuthRequest.DeleteAccount request) {
+        boolean hasPassword = request != null && !isBlank(request.getPassword());
+        boolean hasGoogleToken = request != null && !isBlank(request.getGoogleIdToken());
+        if (!hasPassword && !hasGoogleToken) {
+            throw AppException.badRequest("Vui lòng nhập mật khẩu hoặc xác thực Google để xác nhận xóa tài khoản");
+        }
+
+        GoogleTokenVerifier.GoogleUserClaims googleClaims = null;
+        if (!hasPassword && hasGoogleToken) {
+            if (googleTokenVerifier == null) {
+                throw AppException.serviceUnavailable("Xác thực Google chưa được cấu hình");
+            }
+            googleClaims = googleTokenVerifier.verify(request.getGoogleIdToken());
+        }
+
+        final GoogleTokenVerifier.GoogleUserClaims verifiedClaims = googleClaims;
+        executeVoidInTransaction(() -> {
+            User user = findUserById(userId);
+            if (user.getStatus() != UserStatus.ACTIVE) {
+                throw AppException.forbidden("Tài khoản đã bị khóa hoặc vô hiệu hóa trước đó.");
+            }
+            if (user.getRole() == UserRole.SUPER_ADMIN) {
+                throw AppException.forbidden("Tài khoản quản trị viên cấp cao không thể tự xóa qua API này.");
+            }
+
+            if (hasPassword) {
+                if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+                    throw AppException.unauthorized("Mật khẩu xác nhận không chính xác");
+                }
+            } else {
+                if (isBlank(user.getGoogleSub()) || verifiedClaims == null
+                        || !user.getGoogleSub().equals(verifiedClaims.sub())) {
+                    throw AppException.unauthorized("Xác thực Google không khớp với tài khoản hiện tại");
+                }
+            }
+
+            OffsetDateTime now = OffsetDateTime.now();
+            user.setEmail("deleted_" + userId + "_" + generateRandomHex(4) + "@deleted.vsat.local");
+            user.setFullName("Người dùng đã xóa");
+            user.setPhone(null);
+            user.setGender(null);
+            user.setDateOfBirth(null);
+            user.setAvatarUrl(null);
+            user.setGoogleSub(null);
+            user.setEmailVerified(false);
+            user.setLeaderboardOptIn(false);
+            user.setStatus(UserStatus.DEACTIVATED);
+            user.setDeletedAt(now);
+            user.setPasswordHash(passwordEncoder.encode(generateUrlToken(32)));
+            userRepository.saveAndFlush(user);
+
+            refreshTokenRepository.revokeAllByUserId(userId);
+            if (passwordResetTokenRepository != null) {
+                passwordResetTokenRepository.invalidateAllUnusedByUserId(userId, now);
+            }
+            if (emailVerificationTokenRepository != null) {
+                emailVerificationTokenRepository.invalidateAllUnusedByUserId(userId, now);
+            }
+            log.info("User self-deleted and anonymized PII: userId={}", userId);
+        });
+    }
+
     // ========== Private helpers ==========
 
     private AuthResponse.TokenPair generateTokenPair(User user, String deviceInfo) {
@@ -240,4 +597,55 @@ public class AuthServiceImpl implements AuthService {
         return userRepository.findById(userId)
                 .orElseThrow(() -> AppException.notFound("User", userId));
     }
+
+    private <T> T executeInTransaction(Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        return template.execute(status -> action.get());
+    }
+
+    private void executeVoidInTransaction(Runnable action) {
+        if (transactionManager == null) {
+            action.run();
+            return;
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.executeWithoutResult(status -> action.run());
+    }
+
+    private static String generateUrlToken(int numBytes) {
+        byte[] bytes = new byte[numBytes];
+        SECURE_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static String generateRandomHex(int numBytes) {
+        byte[] bytes = new byte[numBytes];
+        SECURE_RANDOM.nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
+    }
+
+    private static String generateNumericOtp() {
+        return String.format(Locale.ROOT, "%06d", SECURE_RANDOM.nextInt(1_000_000));
+    }
+
+    public static String hashOtp(Long userId, String email, String otp) {
+        String normalizedEmail = email != null ? email.trim().toLowerCase(Locale.ROOT) : "";
+        return hashRefreshToken(userId + ":" + normalizedEmail + ":" + otp);
+    }
+
+    private static String truncate(String s, int maxLen) {
+        if (s == null || s.length() <= maxLen) {
+            return s;
+        }
+        return s.substring(0, maxLen);
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.trim().isEmpty();
+    }
+
+    private record PendingEmailDispatch(String email, String fullName, String secret, int ttlMinutes) {}
 }
