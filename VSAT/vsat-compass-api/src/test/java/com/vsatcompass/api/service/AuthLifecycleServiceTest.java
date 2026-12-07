@@ -25,6 +25,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -33,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,7 +44,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -60,6 +66,7 @@ class AuthLifecycleServiceTest {
     @Mock EmailVerificationTokenRepository emailVerificationTokenRepository;
     @Mock EmailService emailService;
     @Mock GoogleTokenVerifier googleTokenVerifier;
+    @Mock CacheManager cacheManager;
 
     @InjectMocks AuthServiceImpl authService;
 
@@ -80,6 +87,8 @@ class AuthLifecycleServiceTest {
         ReflectionTestUtils.setField(authService, "emailService", emailService);
         ReflectionTestUtils.setField(authService, "googleTokenVerifier", googleTokenVerifier);
         ReflectionTestUtils.setField(authService, "authProperties", authProperties);
+        ReflectionTestUtils.setField(authService, "cacheManager", cacheManager);
+        ReflectionTestUtils.setField(authService, "asyncEmailExecutor", (Executor) Runnable::run);
 
         activeStudent = User.builder()
                 .id(10L)
@@ -110,13 +119,13 @@ class AuthLifecycleServiceTest {
     void forgotPassword_antiEnumerationAndCooldown() {
         AuthRequest.ForgotPassword missingReq = new AuthRequest.ForgotPassword();
         missingReq.setEmail("unknown@vsat.com");
-        when(userRepository.findByEmail("unknown@vsat.com")).thenReturn(Optional.empty());
+        when(userRepository.findByEmailForUpdate("unknown@vsat.com")).thenReturn(Optional.empty());
         authService.forgotPassword(missingReq);
         verifyNoInteractions(emailService);
 
         AuthRequest.ForgotPassword validReq = new AuthRequest.ForgotPassword();
         validReq.setEmail("Student@vsat.com");
-        when(userRepository.findByEmail("student@vsat.com")).thenReturn(Optional.of(activeStudent));
+        when(userRepository.findByEmailForUpdate("student@vsat.com")).thenReturn(Optional.of(activeStudent));
         when(passwordResetTokenRepository.findFirstByUserIdOrderByCreatedAtDesc(10L)).thenReturn(Optional.empty());
         when(passwordResetTokenRepository.countByUserIdAndCreatedAtAfter(eq(10L), any())).thenReturn(0L);
         when(passwordResetTokenRepository.save(any(PasswordResetToken.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -174,11 +183,16 @@ class AuthLifecycleServiceTest {
     @Test
     @DisplayName("sendEmailVerification dispatches 6-digit OTP and confirmEmailVerification locks out after 5 bad tries")
     void emailVerification_otpAndLockout() {
+        when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(activeStudent));
         when(userRepository.findById(10L)).thenReturn(Optional.of(activeStudent));
         when(emailVerificationTokenRepository.findFirstByUserIdOrderByCreatedAtDesc(10L)).thenReturn(Optional.empty());
         when(emailVerificationTokenRepository.countByUserIdAndCreatedAtAfter(eq(10L), any())).thenReturn(0L);
         when(emailVerificationTokenRepository.save(any(EmailVerificationToken.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+                .thenAnswer(inv -> {
+                    EmailVerificationToken t = inv.getArgument(0);
+                    t.setId(5L);
+                    return t;
+                });
 
         authService.sendEmailVerification(10L);
 
@@ -330,8 +344,165 @@ class AuthLifecycleServiceTest {
         assertThat(activeStudent.getPhone()).isNull();
         assertThat(activeStudent.getLeaderboardOptIn()).isFalse();
         verify(refreshTokenRepository).revokeAllByUserId(10L);
-        verify(passwordResetTokenRepository).invalidateAllUnusedByUserId(eq(10L), any());
-        verify(emailVerificationTokenRepository).invalidateAllUnusedByUserId(eq(10L), any());
+        verify(passwordResetTokenRepository).deleteAllByUserId(10L);
+        verify(emailVerificationTokenRepository).deleteAllByUserId(10L);
+    }
+
+    @Test
+    @DisplayName("P0-A1: Google login matching unverified local STUDENT overwrites attacker password, phone, and revokes old tokens; blocks admin auto-link")
+    void loginWithGoogle_preventsOAuthPreAccountTakeoverAndAdminLink() {
+        User preRegistered = User.builder()
+                .id(44L)
+                .email("victim@gmail.com")
+                .passwordHash("$2a$10$attackerHash")
+                .fullName("Attacker Name")
+                .phone("0999888777")
+                .role(UserRole.STUDENT)
+                .status(UserStatus.ACTIVE)
+                .emailVerified(false)
+                .build();
+        var victimClaims = new GoogleTokenVerifier.GoogleUserClaims(
+                "google-sub-victim", "victim@gmail.com", "Real Victim", "https://pic", true);
+        when(googleTokenVerifier.verify("tok-victim")).thenReturn(victimClaims);
+        when(userRepository.findByGoogleSub("google-sub-victim")).thenReturn(Optional.empty());
+        when(userRepository.findByEmail("victim@gmail.com")).thenReturn(Optional.of(preRegistered));
+        when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$freshWipedHash");
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(jwtUtils.generateAccessToken(eq(44L), eq("victim@gmail.com"), eq("STUDENT"))).thenReturn("V_ACC");
+        when(jwtUtils.generateRefreshToken(44L)).thenReturn("V_REF");
+        when(jwtUtils.getRefreshTokenExpirationMs()).thenReturn(604_800_000L);
+
+        AuthRequest.GoogleLogin req = new AuthRequest.GoogleLogin();
+        req.setIdToken("tok-victim");
+        AuthResponse.TokenPair pair = authService.loginWithGoogle(req);
+
+        assertThat(pair.getAccessToken()).isEqualTo("V_ACC");
+        assertThat(preRegistered.getPasswordHash()).isEqualTo("$2a$10$freshWipedHash");
+        assertThat(preRegistered.getFullName()).isEqualTo("Real Victim");
+        assertThat(preRegistered.getPhone()).isNull();
+        assertThat(preRegistered.getGoogleSub()).isEqualTo("google-sub-victim");
+        assertThat(preRegistered.getEmailVerified()).isTrue();
+        verify(refreshTokenRepository).revokeAllByUserId(44L);
+        verify(passwordResetTokenRepository).invalidateAllUnusedByUserId(eq(44L), any());
+        verify(emailVerificationTokenRepository).invalidateAllUnusedByUserId(eq(44L), any());
+
+        // Non-STUDENT cannot be auto-linked via email
+        User admin = User.builder()
+                .id(1L).email("admin@gmail.com").role(UserRole.SUPER_ADMIN).status(UserStatus.ACTIVE).emailVerified(true).build();
+        var adminClaims = new GoogleTokenVerifier.GoogleUserClaims("sub-admin", "admin@gmail.com", "Admin", null, true);
+        when(googleTokenVerifier.verify("tok-admin")).thenReturn(adminClaims);
+        when(userRepository.findByGoogleSub("sub-admin")).thenReturn(Optional.empty());
+        when(userRepository.findByEmail("admin@gmail.com")).thenReturn(Optional.of(admin));
+
+        AuthRequest.GoogleLogin adminReq = new AuthRequest.GoogleLogin();
+        adminReq.setIdToken("tok-admin");
+        assertThatThrownBy(() -> authService.loginWithGoogle(adminReq))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
+    @DisplayName("P0-A2: updateProfile clears googleSub on email change and loginWithGoogle only verifies matching email")
+    void updateProfileAndGoogleLogin_preventEmailVerifyBypass() {
+        User googleUser = User.builder()
+                .id(55L)
+                .email("attacker@gmail.com")
+                .googleSub("sub-attacker")
+                .emailVerified(true)
+                .role(UserRole.STUDENT)
+                .status(UserStatus.ACTIVE)
+                .build();
+        when(userRepository.findById(55L)).thenReturn(Optional.of(googleUser));
+        when(userRepository.existsByEmail("victim@school.edu.vn")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AuthRequest.UpdateProfile updateReq = new AuthRequest.UpdateProfile();
+        updateReq.setEmail("victim@school.edu.vn");
+        AuthResponse.UserInfo updated = authService.updateProfile(55L, updateReq);
+
+        assertThat(updated.getEmailVerified()).isFalse();
+        assertThat(updated.getHasGoogleLinked()).isFalse();
+        assertThat(googleUser.getGoogleSub()).isNull();
+        verify(emailVerificationTokenRepository).invalidateAllUnusedByUserId(eq(55L), any());
+
+        // Even if googleSub matches a record with a different email, emailVerified stays false
+        User mismatched = User.builder()
+                .id(56L)
+                .email("unowned@school.edu.vn")
+                .googleSub("sub-attacker-2")
+                .emailVerified(false)
+                .role(UserRole.STUDENT)
+                .status(UserStatus.ACTIVE)
+                .build();
+        var claims = new GoogleTokenVerifier.GoogleUserClaims(
+                "sub-attacker-2", "attacker@gmail.com", "Attacker", null, true);
+        when(googleTokenVerifier.verify("tok-mismatch")).thenReturn(claims);
+        when(userRepository.findByGoogleSub("sub-attacker-2")).thenReturn(Optional.of(mismatched));
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(jwtUtils.generateAccessToken(eq(56L), anyString(), eq("STUDENT"))).thenReturn("ACC56");
+        when(jwtUtils.generateRefreshToken(56L)).thenReturn("REF56");
+        when(jwtUtils.getRefreshTokenExpirationMs()).thenReturn(604_800_000L);
+
+        AuthRequest.GoogleLogin mismatchLogin = new AuthRequest.GoogleLogin();
+        mismatchLogin.setIdToken("tok-mismatch");
+        AuthResponse.TokenPair pair = authService.loginWithGoogle(mismatchLogin);
+        assertThat(pair.getUser().getEmailVerified()).isFalse();
+    }
+
+    @Test
+    @DisplayName("P1-A3, P1-A4, P2-1: concurrent Google race retries cleanly, deleteMyAccount clears leaderboard cache, failed OTP email deletes token")
+    void googleConcurrentRetry_cacheEvict_andOtpFailureCompensation() {
+        // P1-A3: DataIntegrityViolationException triggers idempotent retry lookup
+        var claims = new GoogleTokenVerifier.GoogleUserClaims("sub-race", "race@gmail.com", "Race", null, true);
+        User raceWinner = User.builder()
+                .id(77L).email("race@gmail.com").googleSub("sub-race").emailVerified(true)
+                .role(UserRole.STUDENT).status(UserStatus.ACTIVE).build();
+        when(googleTokenVerifier.verify("tok-race")).thenReturn(claims);
+        when(userRepository.findByGoogleSub("sub-race"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(raceWinner));
+        when(userRepository.findByEmail("race@gmail.com")).thenReturn(Optional.empty());
+        when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$rand");
+        when(userRepository.saveAndFlush(any(User.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key"))
+                .thenReturn(raceWinner);
+        when(jwtUtils.generateAccessToken(eq(77L), eq("race@gmail.com"), eq("STUDENT"))).thenReturn("RACE_ACC");
+        when(jwtUtils.generateRefreshToken(77L)).thenReturn("RACE_REF");
+        when(jwtUtils.getRefreshTokenExpirationMs()).thenReturn(604_800_000L);
+
+        AuthRequest.GoogleLogin raceReq = new AuthRequest.GoogleLogin();
+        raceReq.setIdToken("tok-race");
+        AuthResponse.TokenPair racePair = authService.loginWithGoogle(raceReq);
+        assertThat(racePair.getAccessToken()).isEqualTo("RACE_ACC");
+
+        // P1-A4: cacheManager evicts leaderboard on deleteMyAccount
+        Cache lbCache = mock(Cache.class);
+        when(cacheManager.getCache("leaderboard")).thenReturn(lbCache);
+        when(userRepository.findById(10L)).thenReturn(Optional.of(activeStudent));
+        when(passwordEncoder.matches("Pass!", activeStudent.getPasswordHash())).thenReturn(true);
+        AuthRequest.DeleteAccount delReq = new AuthRequest.DeleteAccount();
+        delReq.setPassword("Pass!");
+        authService.deleteMyAccount(10L, delReq);
+        verify(lbCache).clear();
+
+        // P2-1: failed OTP email deletes saved token so cooldown isn't burned
+        activeStudent.setStatus(UserStatus.ACTIVE);
+        activeStudent.setEmailVerified(false);
+        when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(activeStudent));
+        when(emailVerificationTokenRepository.findFirstByUserIdOrderByCreatedAtDesc(10L)).thenReturn(Optional.empty());
+        when(emailVerificationTokenRepository.countByUserIdAndCreatedAtAfter(eq(10L), any())).thenReturn(0L);
+        when(emailVerificationTokenRepository.save(any())).thenAnswer(inv -> {
+            EmailVerificationToken t = inv.getArgument(0);
+            t.setId(888L);
+            return t;
+        });
+        doThrow(AppException.serviceUnavailable("Resend down"))
+                .when(emailService).sendEmailVerificationOtp(anyString(), anyString(), anyString(), anyInt());
+
+        assertThatThrownBy(() -> authService.sendEmailVerification(10L))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+        verify(emailVerificationTokenRepository).deleteById(888L);
     }
 
     @Test

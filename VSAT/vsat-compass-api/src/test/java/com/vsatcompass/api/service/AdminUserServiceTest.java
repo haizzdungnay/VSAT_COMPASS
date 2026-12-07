@@ -129,4 +129,23 @@ class AdminUserServiceTest {
         verify(userRepository).save(user);
         verify(refreshTokenRepository).revokeAllByUserId(2L);
     }
+
+    @Test
+    @DisplayName("P2-4: unlockUser rejects permanently deleted/DEACTIVATED user with INVALID_STATE")
+    void unlockUser_deactivated_throwsInvalidState() {
+        User deleted = User.builder()
+                .id(3L)
+                .email("deleted_3@deleted.vsat.local")
+                .fullName("Người dùng đã xóa")
+                .role(UserRole.STUDENT)
+                .status(UserStatus.DEACTIVATED)
+                .deletedAt(java.time.OffsetDateTime.now())
+                .passwordHash("hash")
+                .build();
+        when(userRepository.findById(3L)).thenReturn(Optional.of(deleted));
+
+        assertThatThrownBy(() -> adminUserService.unlockUser(3L, 1L))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("INVALID_STATE"));
+    }
 }

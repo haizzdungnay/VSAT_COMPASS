@@ -27,6 +27,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -106,6 +107,9 @@ public class JwksGoogleTokenVerifier implements GoogleTokenVerifier {
 
         String sub = claims.getSubject();
         String email = claims.get("email", String.class);
+        if (claims.getExpiration() == null) {
+            throw AppException.unauthorized("Google ID token thiếu thời hạn (exp)");
+        }
         if (sub == null || sub.isBlank() || email == null || email.isBlank()) {
             throw AppException.unauthorized("Google ID token thiếu thông tin định danh tài khoản");
         }
@@ -120,7 +124,7 @@ public class JwksGoogleTokenVerifier implements GoogleTokenVerifier {
 
         return new GoogleUserClaims(
                 sub.trim(),
-                email.trim().toLowerCase(),
+                email.trim().toLowerCase(Locale.ROOT),
                 fullName != null ? fullName.trim() : null,
                 avatarUrl != null ? avatarUrl.trim() : null,
                 true
@@ -216,8 +220,10 @@ public class JwksGoogleTokenVerifier implements GoogleTokenVerifier {
             this.lastFetchAt = now;
             this.cacheExpiresAt = now.plusSeconds(maxAgeSeconds);
         } catch (AppException ex) {
+            this.lastFetchAt = Instant.now();
             throw ex;
         } catch (Exception ex) {
+            this.lastFetchAt = Instant.now();
             log.error("Error fetching/parsing Google JWKS: {}", ex.getMessage());
             throw AppException.serviceUnavailable("Không thể kết nối máy chủ xác thực Google");
         }

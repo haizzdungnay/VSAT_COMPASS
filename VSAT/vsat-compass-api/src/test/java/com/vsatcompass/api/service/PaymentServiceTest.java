@@ -18,6 +18,7 @@ import com.vsatcompass.api.entity.enums.ExamStatus;
 import com.vsatcompass.api.entity.enums.PackageType;
 import com.vsatcompass.api.entity.enums.TransactionStatus;
 import com.vsatcompass.api.entity.enums.TransactionType;
+import com.vsatcompass.api.entity.enums.UserStatus;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamPackageRepository;
 import com.vsatcompass.api.repository.ExamRepository;
@@ -247,6 +248,8 @@ class PaymentServiceTest {
 
         when(transactionRepository.existsByProviderAndProviderTxId("SEPAY", "9001")).thenReturn(false);
         when(transactionRepository.findByTransactionCodeForUpdate("VSATABCD1234")).thenReturn(Optional.of(tx));
+        when(userRepository.findById(10L)).thenReturn(Optional.of(
+                User.builder().id(10L).status(UserStatus.ACTIVE).build()));
         when(examRepository.findByIdAndStatus(5L, ExamStatus.PUBLISHED)).thenReturn(Optional.of(
                 Exam.builder().id(5L).status(ExamStatus.PUBLISHED).pricingType(ExamPricingType.PAID)
                         .price(new BigDecimal("50000.00")).build()));
@@ -341,6 +344,8 @@ class PaymentServiceTest {
 
         when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "7001")).thenReturn(false);
         when(transactionRepository.findByTransactionCodeForUpdate("VSATPACK9988")).thenReturn(Optional.of(tx));
+        when(userRepository.findById(22L)).thenReturn(Optional.of(
+                User.builder().id(22L).status(UserStatus.ACTIVE).build()));
         when(examPackageRepository.findByIdAndIsActiveTrue(7L)).thenReturn(Optional.of(
                 ExamPackage.builder().id(7L).isActive(true).build()));
         when(packageExamRepository.findByPackageId(7L)).thenReturn(List.of(
@@ -439,6 +444,8 @@ class PaymentServiceTest {
                 .thenThrow(new DataIntegrityViolationException("simulated constraint violation"));
         when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "7102")).thenReturn(false);
         when(transactionRepository.findByTransactionCodeForUpdate("VSATGOOD2233")).thenReturn(Optional.of(validTx));
+        when(userRepository.findById(22L)).thenReturn(Optional.of(
+                User.builder().id(22L).status(UserStatus.ACTIVE).build()));
         when(examRepository.findByIdAndStatus(5L, ExamStatus.PUBLISHED)).thenReturn(Optional.of(
                 Exam.builder().id(5L).status(ExamStatus.PUBLISHED).pricingType(ExamPricingType.PAID)
                         .price(new BigDecimal("50000.00")).build()));
@@ -588,6 +595,8 @@ class PaymentServiceTest {
 
         when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "8801")).thenReturn(false);
         when(transactionRepository.findByTransactionCodeForUpdate("VSATABCD2345")).thenReturn(Optional.of(existingManual));
+        when(userRepository.findById(10L)).thenReturn(Optional.of(
+                User.builder().id(10L).status(UserStatus.ACTIVE).build()));
         when(examRepository.findByIdAndStatus(5L, ExamStatus.PUBLISHED)).thenReturn(Optional.of(
                 Exam.builder().id(5L).status(ExamStatus.PUBLISHED).pricingType(ExamPricingType.PAID)
                         .price(new BigDecimal("50000.00")).build()));
@@ -660,5 +669,40 @@ class PaymentServiceTest {
                     assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
                     assertThat(ex.getCode()).isEqualTo("EMAIL_NOT_VERIFIED");
                 });
+    }
+
+    @Test
+    @DisplayName("P2-4: webhook marks MANUAL_REVIEW without granting access when order owner is DEACTIVATED")
+    void sepayWebhook_deactivatedOwnerMarkedManualReview() {
+        Transaction tx = Transaction.builder()
+                .id(64L)
+                .transactionCode("VSATDELU1234")
+                .userId(10L)
+                .transactionType(TransactionType.PURCHASE)
+                .amount(new BigDecimal("50000.00"))
+                .status(TransactionStatus.PENDING)
+                .expiresAt(OffsetDateTime.now().plusMinutes(10))
+                .examId(5L)
+                .build();
+        SepayWebhookPayload payload = SepayWebhookPayload.builder()
+                .id(9020L)
+                .transferType("in")
+                .accountNumber("0901234567")
+                .transferAmount(new BigDecimal("50000"))
+                .content("VSATDELU1234")
+                .build();
+
+        when(transactionRepository.existsByProviderAndProviderTxId("SEPAY", "9020")).thenReturn(false);
+        when(transactionRepository.findByTransactionCodeForUpdate("VSATDELU1234")).thenReturn(Optional.of(tx));
+        when(userRepository.findById(10L)).thenReturn(Optional.of(
+                User.builder().id(10L).status(UserStatus.DEACTIVATED).build()));
+        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        WebhookProcessResponse resp = paymentService.handleSepayWebhook("Apikey sepay-secret-key", payload, "{}");
+
+        assertThat(resp.isProcessed()).isFalse();
+        assertThat(resp.getStatus()).isEqualTo("MANUAL_REVIEW");
+        assertThat(tx.getStatus()).isEqualTo(TransactionStatus.MANUAL_REVIEW);
+        verifyNoInteractions(entitlementService);
     }
 }

@@ -17,6 +17,7 @@ import com.vsatcompass.api.entity.enums.ExamPricingType;
 import com.vsatcompass.api.entity.enums.ExamStatus;
 import com.vsatcompass.api.entity.enums.TransactionStatus;
 import com.vsatcompass.api.entity.enums.TransactionType;
+import com.vsatcompass.api.entity.enums.UserStatus;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamPackageRepository;
 import com.vsatcompass.api.repository.ExamRepository;
@@ -603,6 +604,11 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     private boolean isOrderTargetSellable(Transaction tx) {
+        if (tx.getUserId() == null || userRepository.findById(tx.getUserId())
+                .filter(u -> u.getStatus() == UserStatus.ACTIVE)
+                .isEmpty()) {
+            return false;
+        }
         if (tx.getExamId() != null) {
             return examRepository.findByIdAndStatus(tx.getExamId(), ExamStatus.PUBLISHED)
                     .filter(e -> e.getPricingType() == ExamPricingType.PAID)

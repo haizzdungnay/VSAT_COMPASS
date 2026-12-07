@@ -34,6 +34,10 @@ public interface EmailVerificationTokenRepository extends JpaRepository<EmailVer
     int invalidateAllUnusedByUserId(@Param("userId") Long userId, @Param("now") OffsetDateTime now);
 
     @Modifying
+    @Query("DELETE FROM EmailVerificationToken t WHERE t.userId = :userId")
+    int deleteAllByUserId(@Param("userId") Long userId);
+
+    @Modifying
     @Query("DELETE FROM EmailVerificationToken t WHERE t.expiresAt < :cutoff OR (t.usedAt IS NOT NULL AND t.createdAt < :usedCutoff)")
     int deleteExpiredOrOldUsed(
             @Param("cutoff") OffsetDateTime cutoff,

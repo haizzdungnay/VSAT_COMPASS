@@ -92,6 +92,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String path = request.getServletPath();
         return !(path.startsWith("/auth/")
                 || path.startsWith("/ai/")
+                || path.equals("/practice/questions")
                 || path.equals("/practice/grade")
                 || path.equals("/sessions/start")
                 || path.startsWith("/admissions/")
@@ -137,6 +138,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if (path.startsWith("/admissions/")) {
                 return new RatePolicy("admissions_get", 60, Duration.ofMinutes(1));
             }
+            if (path.equals("/practice/questions")) {
+                return new RatePolicy("practice_questions_get", 60, Duration.ofMinutes(1));
+            }
             if (path.equals("/exams") || path.startsWith("/exams/")) {
                 return new RatePolicy("exams_get", 120, Duration.ofMinutes(1));
             }
@@ -145,6 +149,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
             }
             if (path.startsWith("/payments/orders/")) {
                 return new RatePolicy("payment_order_status", 60, Duration.ofMinutes(1));
+            }
+        }
+        if ("PUT".equalsIgnoreCase(method)) {
+            if ("/auth/me/password".equals(path)) {
+                return new RatePolicy("change_password", 10, Duration.ofMinutes(15));
             }
         }
         return null;

@@ -20,14 +20,20 @@ import com.vsatcompass.api.security.jwt.JwtUtils;
 import com.vsatcompass.api.service.AuthService;
 import com.vsatcompass.api.service.EmailService;
 import com.vsatcompass.api.service.GoogleTokenVerifier;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
@@ -42,6 +48,11 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 @Slf4j
@@ -75,6 +86,24 @@ public class AuthServiceImpl implements AuthService {
     @Autowired(required = false)
     private PlatformTransactionManager transactionManager;
 
+    @Autowired(required = false)
+    private CacheManager cacheManager;
+
+    private Executor asyncEmailExecutor = new ThreadPoolExecutor(
+            2,
+            4,
+            60L,
+            TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(100),
+            new ThreadPoolExecutor.DiscardPolicy());
+
+    @PreDestroy
+    void shutdownEmailExecutor() {
+        if (asyncEmailExecutor instanceof ExecutorService es) {
+            es.shutdown();
+        }
+    }
+
     @Override
     @Transactional
     public AuthResponse.TokenPair register(AuthRequest.Register request) {
@@ -97,6 +126,13 @@ public class AuthServiceImpl implements AuthService {
 
         user = userRepository.save(user);
         log.info("New user registered: {} (id={})", user.getEmail(), user.getId());
+
+        if (authProperties != null
+                && authProperties.isAutoSendVerificationOnRegister()
+                && emailVerificationTokenRepository != null
+                && emailService != null) {
+            scheduleInitialVerificationOtp(user);
+        }
 
         return generateTokenPair(user, null);
     }
@@ -197,6 +233,10 @@ public class AuthServiceImpl implements AuthService {
                 }
                 user.setEmail(normalizedEmail);
                 user.setEmailVerified(false);
+                user.setGoogleSub(null);
+                if (emailVerificationTokenRepository != null) {
+                    emailVerificationTokenRepository.invalidateAllUnusedByUserId(userId, OffsetDateTime.now());
+                }
             }
         }
         if (request.getFullName() != null) user.setFullName(request.getFullName().trim());
@@ -245,7 +285,7 @@ public class AuthServiceImpl implements AuthService {
         }
         String normalizedEmail = request.getEmail().trim().toLowerCase(Locale.ROOT);
         PendingEmailDispatch dispatch = executeInTransaction(() -> {
-            Optional<User> maybeUser = userRepository.findByEmail(normalizedEmail);
+            Optional<User> maybeUser = userRepository.findByEmailForUpdate(normalizedEmail);
             if (maybeUser.isEmpty()) {
                 return null;
             }
@@ -280,16 +320,19 @@ public class AuthServiceImpl implements AuthService {
                     .expiresAt(now.plusMinutes(ttlMinutes))
                     .build();
             passwordResetTokenRepository.save(tokenEntity);
-            return new PendingEmailDispatch(user.getEmail(), user.getFullName(), rawToken, ttlMinutes);
+            return new PendingEmailDispatch(null, user.getEmail(), user.getFullName(), rawToken, ttlMinutes);
         });
 
         if (dispatch != null && emailService != null) {
-            try {
-                emailService.sendPasswordReset(dispatch.email(), dispatch.fullName(), dispatch.secret(), dispatch.ttlMinutes());
-            } catch (Exception ex) {
-                // Keep forgotPassword anti-enumeration silent even if email delivery fails
-                log.error("Failed to dispatch password reset email: {}", ex.getMessage());
-            }
+            asyncEmailExecutor.execute(() -> {
+                try {
+                    emailService.sendPasswordReset(
+                            dispatch.email(), dispatch.fullName(), dispatch.secret(), dispatch.ttlMinutes());
+                } catch (Exception ex) {
+                    // Keep forgotPassword anti-enumeration silent even if email delivery fails
+                    log.error("Failed to dispatch password reset email: {}", ex.getMessage());
+                }
+            });
         }
     }
 
@@ -328,8 +371,12 @@ public class AuthServiceImpl implements AuthService {
         if (emailVerificationTokenRepository == null) {
             throw AppException.serviceUnavailable("Tính năng xác thực email chưa sẵn sàng");
         }
+        if (emailService == null) {
+            throw AppException.serviceUnavailable("Dịch vụ email chưa được cấu hình");
+        }
         PendingEmailDispatch dispatch = executeInTransaction(() -> {
-            User user = findUserById(userId);
+            User user = userRepository.findByIdForUpdate(userId)
+                    .orElseThrow(() -> AppException.notFound("User", userId));
             if (user.getStatus() != UserStatus.ACTIVE) {
                 throw AppException.forbidden("Tài khoản đã bị khóa hoặc vô hiệu hóa.");
             }
@@ -363,15 +410,19 @@ public class AuthServiceImpl implements AuthService {
                     .attempts(0)
                     .expiresAt(now.plusMinutes(ttlMinutes))
                     .build();
-            emailVerificationTokenRepository.save(token);
-            return new PendingEmailDispatch(user.getEmail(), user.getFullName(), otp, ttlMinutes);
+            EmailVerificationToken saved = emailVerificationTokenRepository.save(token);
+            return new PendingEmailDispatch(saved.getId(), user.getEmail(), user.getFullName(), otp, ttlMinutes);
         });
 
-        if (emailService == null) {
-            throw AppException.serviceUnavailable("Dịch vụ email chưa được cấu hình");
+        try {
+            emailService.sendEmailVerificationOtp(
+                    dispatch.email(), dispatch.fullName(), dispatch.secret(), dispatch.ttlMinutes());
+        } catch (RuntimeException ex) {
+            if (dispatch.tokenId() != null) {
+                executeVoidInTransaction(() -> emailVerificationTokenRepository.deleteById(dispatch.tokenId()));
+            }
+            throw ex;
         }
-        emailService.sendEmailVerificationOtp(
-                dispatch.email(), dispatch.fullName(), dispatch.secret(), dispatch.ttlMinutes());
     }
 
     @Override
@@ -444,12 +495,32 @@ public class AuthServiceImpl implements AuthService {
         GoogleTokenVerifier.GoogleUserClaims claims = googleTokenVerifier.verify(request.getIdToken());
         String normalizedEmail = claims.email().trim().toLowerCase(Locale.ROOT);
 
+        try {
+            return upsertAndLoginGoogleUser(claims, normalizedEmail, request.getDeviceInfo());
+        } catch (DataIntegrityViolationException ex) {
+            log.warn("Concurrent Google login conflict for email={}, retrying idempotent lookup: {}",
+                    normalizedEmail, ex.getMessage());
+            return upsertAndLoginGoogleUser(claims, normalizedEmail, request.getDeviceInfo());
+        }
+    }
+
+    private AuthResponse.TokenPair upsertAndLoginGoogleUser(
+            GoogleTokenVerifier.GoogleUserClaims claims,
+            String normalizedEmail,
+            String deviceInfo) {
         return executeInTransaction(() -> {
             OffsetDateTime now = OffsetDateTime.now();
-            User user = userRepository.findByGoogleSub(claims.sub())
-                    .or(() -> userRepository.findByEmail(normalizedEmail))
-                    .orElse(null);
+            Optional<User> foundBySub = userRepository.findByGoogleSub(claims.sub());
+            boolean matchedByEmailOnly = false;
+            User user;
+            if (foundBySub.isPresent()) {
+                user = foundBySub.get();
+            } else {
+                user = userRepository.findByEmail(normalizedEmail).orElse(null);
+                matchedByEmailOnly = (user != null);
+            }
 
+            String resolvedName = resolveGoogleDisplayName(claims, normalizedEmail);
             if (user != null) {
                 if (user.getStatus() == UserStatus.LOCKED) {
                     throw AppException.forbidden("Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.");
@@ -460,21 +531,37 @@ public class AuthServiceImpl implements AuthService {
                 if (user.getGoogleSub() != null && !user.getGoogleSub().equals(claims.sub())) {
                     throw AppException.conflict("Email này đã được liên kết với một tài khoản Google khác");
                 }
+
+                if (matchedByEmailOnly) {
+                    if (user.getRole() != UserRole.STUDENT) {
+                        throw AppException.forbidden("Tài khoản quản trị/CTV không hỗ trợ tự động liên kết Google qua email.");
+                    }
+                    // P0-A1 defense: neutralize any unverified local registration to prevent OAuth pre-account takeover
+                    if (!Boolean.TRUE.equals(user.getEmailVerified())) {
+                        user.setPasswordHash(passwordEncoder.encode(generateUrlToken(32)));
+                        user.setFullName(resolvedName);
+                        user.setPhone(null);
+                        refreshTokenRepository.revokeAllByUserId(user.getId());
+                        if (passwordResetTokenRepository != null) {
+                            passwordResetTokenRepository.invalidateAllUnusedByUserId(user.getId(), now);
+                        }
+                        if (emailVerificationTokenRepository != null) {
+                            emailVerificationTokenRepository.invalidateAllUnusedByUserId(user.getId(), now);
+                        }
+                    }
+                }
+
                 user.setGoogleSub(claims.sub());
-                user.setEmailVerified(true);
+                // P0-A2 defense: only verify email if current user.email matches the verified Google claim email
+                if (normalizedEmail.equalsIgnoreCase(user.getEmail())) {
+                    user.setEmailVerified(true);
+                }
                 if (isBlank(user.getAvatarUrl()) && !isBlank(claims.avatarUrl())) {
                     user.setAvatarUrl(truncate(claims.avatarUrl(), 500));
                 }
                 user.setLastLoginAt(now);
                 user = userRepository.saveAndFlush(user);
             } else {
-                String fallbackName = normalizedEmail.contains("@")
-                        ? normalizedEmail.substring(0, normalizedEmail.indexOf('@'))
-                        : "Học viên V-SAT";
-                String resolvedName = !isBlank(claims.fullName())
-                        ? truncate(claims.fullName().trim(), 150)
-                        : truncate(fallbackName, 150);
-
                 user = User.builder()
                         .email(normalizedEmail)
                         .passwordHash(passwordEncoder.encode(generateUrlToken(32)))
@@ -490,7 +577,7 @@ public class AuthServiceImpl implements AuthService {
                 log.info("New user created via Google Sign-In: id={}", user.getId());
             }
 
-            return generateTokenPair(user, request.getDeviceInfo());
+            return generateTokenPair(user, deviceInfo);
         });
     }
 
@@ -548,10 +635,16 @@ public class AuthServiceImpl implements AuthService {
 
             refreshTokenRepository.revokeAllByUserId(userId);
             if (passwordResetTokenRepository != null) {
-                passwordResetTokenRepository.invalidateAllUnusedByUserId(userId, now);
+                passwordResetTokenRepository.deleteAllByUserId(userId);
             }
             if (emailVerificationTokenRepository != null) {
-                emailVerificationTokenRepository.invalidateAllUnusedByUserId(userId, now);
+                emailVerificationTokenRepository.deleteAllByUserId(userId);
+            }
+            if (cacheManager != null) {
+                Cache leaderboardCache = cacheManager.getCache("leaderboard");
+                if (leaderboardCache != null) {
+                    leaderboardCache.clear();
+                }
             }
             log.info("User self-deleted and anonymized PII: userId={}", userId);
         });
@@ -647,5 +740,51 @@ public class AuthServiceImpl implements AuthService {
         return s == null || s.trim().isEmpty();
     }
 
-    private record PendingEmailDispatch(String email, String fullName, String secret, int ttlMinutes) {}
+    private void scheduleInitialVerificationOtp(User user) {
+        OffsetDateTime now = OffsetDateTime.now();
+        int ttlMinutes = Math.max(1, authProperties.getEmailVerifyTtlMinutes());
+        String otp = generateNumericOtp();
+        EmailVerificationToken token = EmailVerificationToken.builder()
+                .userId(user.getId())
+                .email(user.getEmail())
+                .codeHash(hashOtp(user.getId(), user.getEmail(), otp))
+                .attempts(0)
+                .expiresAt(now.plusMinutes(ttlMinutes))
+                .build();
+        emailVerificationTokenRepository.save(token);
+
+        final String targetEmail = user.getEmail();
+        final String targetName = user.getFullName();
+        Runnable sendTask = () -> asyncEmailExecutor.execute(() -> {
+            try {
+                emailService.sendEmailVerificationOtp(targetEmail, targetName, otp, ttlMinutes);
+            } catch (Exception ex) {
+                log.warn("Auto-send verification OTP failed after register: {}", ex.getMessage());
+            }
+        });
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendTask.run();
+                }
+            });
+        } else {
+            sendTask.run();
+        }
+    }
+
+    private static String resolveGoogleDisplayName(
+            GoogleTokenVerifier.GoogleUserClaims claims,
+            String normalizedEmail) {
+        String fallbackName = normalizedEmail.contains("@")
+                ? normalizedEmail.substring(0, normalizedEmail.indexOf('@'))
+                : "Học viên V-SAT";
+        return !isBlank(claims.fullName())
+                ? truncate(claims.fullName().trim(), 150)
+                : truncate(fallbackName, 150);
+    }
+
+    private record PendingEmailDispatch(Long tokenId, String email, String fullName, String secret, int ttlMinutes) {}
 }

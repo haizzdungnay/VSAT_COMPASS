@@ -10,6 +10,15 @@ spring:
     baseline-on-migrate: true
     baseline-version: 11
 
+  # SMTP client timeouts
+  mail:
+    properties:
+      mail:
+        smtp:
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
+
   # Cache & Redis
   cache:
     type: ${CACHE_TYPE:simple}
@@ -176,6 +185,7 @@ app:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:https://vsat-admin.onrender.com,https://vsat-compass.vercel.app}
   email:
+    provider: ${EMAIL_PROVIDER:resend}
     log-sensitive-codes: false
   auth:
     require-email-verified-for-purchase: ${REQUIRE_EMAIL_VERIFIED_FOR_PURCHASE:true}

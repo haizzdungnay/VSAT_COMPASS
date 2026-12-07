@@ -141,6 +141,17 @@ class JwksGoogleTokenVerifierTest {
                 + "." + Base64.getUrlEncoder().withoutPadding()
                 .encodeToString("{\"sub\":\"1\",\"email\":\"a@b.com\"}".getBytes(StandardCharsets.UTF_8)) + ".";
         assertUnauthorized(algNone);
+
+        String missingExp = Jwts.builder()
+                .header().keyId("test-kid-1").and()
+                .issuer("https://accounts.google.com")
+                .subject("sub-no-exp")
+                .audience().add("android-client-id").and()
+                .claim("email", "user@gmail.com")
+                .claim("email_verified", true)
+                .signWith(rsaKeyPair.getPrivate(), Jwts.SIG.RS256)
+                .compact();
+        assertUnauthorized(missingExp);
     }
 
     @Test

@@ -92,6 +92,9 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Transactional
     public void unlockUser(Long userId, Long actorUserId) {
         User user = loadUser(userId);
+        if (user.getStatus() == UserStatus.DEACTIVATED || user.getDeletedAt() != null) {
+            throw AppException.invalidState("Không thể mở khóa tài khoản đã bị xóa/vô hiệu hóa vĩnh viễn");
+        }
         user.setStatus(UserStatus.ACTIVE);
         userRepository.save(user);
     }

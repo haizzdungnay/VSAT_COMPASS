@@ -252,4 +252,40 @@ class RateLimitFilterTest {
         filter.doFilter(deleteBlocked, deleteRes, new MockFilterChain());
         assertThat(deleteRes.getStatus()).isEqualTo(429);
     }
+
+    @Test
+    @DisplayName("P2-5: rate limits GET /practice/questions (60/1m) and PUT /auth/me/password (10/15m)")
+    void practiceQuestionsAndChangePassword_rateLimited() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+
+        for (int i = 0; i < 60; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", "/practice/questions");
+            req.setServletPath("/practice/questions");
+            req.setRemoteAddr("203.0.113.98");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest pqBlocked = new MockHttpServletRequest("GET", "/practice/questions");
+        pqBlocked.setServletPath("/practice/questions");
+        pqBlocked.setRemoteAddr("203.0.113.98");
+        MockHttpServletResponse pqRes = new MockHttpServletResponse();
+        filter.doFilter(pqBlocked, pqRes, new MockFilterChain());
+        assertThat(pqRes.getStatus()).isEqualTo(429);
+
+        for (int i = 0; i < 10; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("PUT", "/auth/me/password");
+            req.setServletPath("/auth/me/password");
+            req.setRemoteAddr("203.0.113.99");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest cpBlocked = new MockHttpServletRequest("PUT", "/auth/me/password");
+        cpBlocked.setServletPath("/auth/me/password");
+        cpBlocked.setRemoteAddr("203.0.113.99");
+        MockHttpServletResponse cpRes = new MockHttpServletResponse();
+        filter.doFilter(cpBlocked, cpRes, new MockFilterChain());
+        assertThat(cpRes.getStatus()).isEqualTo(429);
+    }
 }

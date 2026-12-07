@@ -28,6 +28,10 @@ public interface PasswordResetTokenRepository extends JpaRepository<PasswordRese
     int invalidateAllUnusedByUserId(@Param("userId") Long userId, @Param("now") OffsetDateTime now);
 
     @Modifying
+    @Query("DELETE FROM PasswordResetToken t WHERE t.userId = :userId")
+    int deleteAllByUserId(@Param("userId") Long userId);
+
+    @Modifying
     @Query("DELETE FROM PasswordResetToken t WHERE t.expiresAt < :cutoff OR (t.usedAt IS NOT NULL AND t.createdAt < :usedCutoff)")
     int deleteExpiredOrOldUsed(
             @Param("cutoff") OffsetDateTime cutoff,
