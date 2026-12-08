@@ -10,7 +10,9 @@ import com.vsatcompass.api.entity.enums.QuestionStatus;
 import com.vsatcompass.api.entity.enums.QuestionType;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.*;
+import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.service.QuestionImportService;
+import com.vsatcompass.api.service.media.MediaUrlValidator;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,6 +55,13 @@ public class QuestionImportServiceImpl implements QuestionImportService {
 
     @Autowired(required = false)
     private QuestionShortAnswerKeyRepository questionShortAnswerKeyRepository;
+
+    @Autowired(required = false)
+    private MediaUrlValidator mediaUrlValidator;
+
+    private MediaUrlValidator urlValidator() {
+        return mediaUrlValidator != null ? mediaUrlValidator : MediaUrlValidator.defaultValidator();
+    }
 
     private final DataFormatter dataFormatter = new DataFormatter();
 
@@ -833,6 +842,15 @@ public class QuestionImportServiceImpl implements QuestionImportService {
         List<String> structErrors = VsatFormatRules.validateQuestionStructure(qType, optionViews);
         if (!structErrors.isEmpty()) {
             failItem(item, "Cấu trúc câu hỏi " + qType + " không đạt chuẩn V-SAT: " + String.join(", ", structErrors), errors);
+            return;
+        }
+
+        if (item.getAudioUrl() != null && !item.getAudioUrl().isBlank()) {
+            try {
+                item.setAudioUrl(urlValidator().validateAndNormalizeMediaUrl(item.getAudioUrl(), "audioUrl"));
+            } catch (AppException ex) {
+                failItem(item, ex.getMessage(), errors);
+            }
         }
     }
 

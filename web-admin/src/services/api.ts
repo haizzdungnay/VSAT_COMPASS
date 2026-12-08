@@ -825,12 +825,25 @@ export async function fetchQuestionDetail(id: number): Promise<FullQuestionItem 
   }
 
   const audioUrl = q.audioUrl || q.questionGroup?.audioUrl || undefined;
+  const audioObjectKey = (q as any).audioObjectKey || q.questionGroup?.audioObjectKey || undefined;
   const maxPlays = q.maxPlays || q.questionGroup?.maxPlays || 2;
   const lockVersion = q.lockVersion !== undefined ? q.lockVersion : 1;
 
   const questionGroup = q.questionGroup
-    ? { ...q.questionGroup, audioUrl: audioUrl || q.questionGroup.audioUrl, maxPlays }
-    : (audioUrl ? { id: q.questionGroupId || 0, audioUrl, maxPlays } : undefined);
+    ? {
+        ...q.questionGroup,
+        audioUrl: audioUrl || q.questionGroup.audioUrl,
+        audioObjectKey: audioObjectKey || q.questionGroup.audioObjectKey,
+        audioProtected: Boolean(q.questionGroup.audioProtected || audioObjectKey),
+        maxPlays
+      }
+    : ((audioUrl || audioObjectKey) ? {
+        id: q.questionGroupId || 0,
+        audioUrl,
+        audioObjectKey,
+        audioProtected: Boolean(audioObjectKey),
+        maxPlays
+      } : undefined);
 
   return {
     id: q.id,
@@ -844,11 +857,13 @@ export async function fetchQuestionDetail(id: number): Promise<FullQuestionItem 
     cognitiveLevel: q.cognitiveLevel || "UNDERSTANDING",
     difficulty: q.difficulty,
     questionText: q.questionText || "",
+    imageUrl: q.imageUrl || undefined,
     explanation: q.explanation || "",
     status: q.status,
     rawPoints: q.rawPoints || 6.0,
     lockVersion,
     audioUrl,
+    audioObjectKey,
     maxPlays,
     updatedAt: q.updatedAt ? q.updatedAt.substring(0, 10) : undefined,
     options: rawOptions.map((opt: any) => ({
@@ -973,9 +988,10 @@ function buildOptionsForQuestion(q: Partial<FullQuestionItem>): any[] {
 
 export async function createBankQuestion(q: Partial<FullQuestionItem>): Promise<FullQuestionItem> {
   const options = buildOptionsForQuestion(q);
-  const audioUrl = (q as any).audioUrl || q.questionGroup?.audioUrl || undefined;
+  const audioObjectKey = q.audioObjectKey ?? q.questionGroup?.audioObjectKey;
+  const audioUrl = audioObjectKey ? undefined : (q.audioUrl ?? q.questionGroup?.audioUrl);
   const audioDurationSec = (q as any).audioDurationSec || (q.questionGroup as any)?.audioDurationSec || undefined;
-  const maxPlays = (q as any).maxPlays || q.questionGroup?.maxPlays || undefined;
+  const maxPlays = q.maxPlays || q.questionGroup?.maxPlays || undefined;
 
   const payload: any = {
     subjectId: q.subjectId || 1,
@@ -984,10 +1000,12 @@ export async function createBankQuestion(q: Partial<FullQuestionItem>): Promise<
     questionType: q.questionType || 'SINGLE_CHOICE',
     cognitiveLevel: q.cognitiveLevel || 'UNDERSTANDING',
     questionText: q.questionText || '',
+    imageUrl: q.imageUrl,
     explanation: q.explanation || '',
     options,
     questionGroup: q.questionGroup,
     audioUrl,
+    audioObjectKey,
     audioDurationSec,
     maxPlays,
     lockVersion: q.lockVersion
@@ -1006,7 +1024,9 @@ export async function createBankQuestion(q: Partial<FullQuestionItem>): Promise<
       questionCode: created.questionCode,
       status: created.status || 'DRAFT',
       lockVersion: created.lockVersion || 1,
-      audioUrl: created.audioUrl || audioUrl,
+      imageUrl: created.imageUrl || q.imageUrl,
+      audioUrl: created.audioUrl || created.questionGroup?.audioUrl || audioUrl,
+      audioObjectKey: created.questionGroup?.audioObjectKey || audioObjectKey,
       maxPlays: created.maxPlays || maxPlays
     } as FullQuestionItem;
   }
@@ -1024,9 +1044,10 @@ export async function createBankQuestion(q: Partial<FullQuestionItem>): Promise<
 
 export async function updateBankQuestion(id: number, q: Partial<FullQuestionItem>): Promise<FullQuestionItem | null> {
   const options = buildOptionsForQuestion(q);
-  const audioUrl = (q as any).audioUrl || q.questionGroup?.audioUrl || undefined;
+  const audioObjectKey = q.audioObjectKey ?? q.questionGroup?.audioObjectKey;
+  const audioUrl = audioObjectKey ? undefined : (q.audioUrl ?? q.questionGroup?.audioUrl);
   const audioDurationSec = (q as any).audioDurationSec || (q.questionGroup as any)?.audioDurationSec || undefined;
-  const maxPlays = (q as any).maxPlays || q.questionGroup?.maxPlays || undefined;
+  const maxPlays = q.maxPlays || q.questionGroup?.maxPlays || undefined;
 
   const payload: any = {
     subjectId: q.subjectId,
@@ -1035,10 +1056,12 @@ export async function updateBankQuestion(id: number, q: Partial<FullQuestionItem
     questionType: q.questionType,
     cognitiveLevel: q.cognitiveLevel,
     questionText: q.questionText,
+    imageUrl: q.imageUrl,
     explanation: q.explanation,
     options,
     questionGroup: q.questionGroup,
     audioUrl,
+    audioObjectKey,
     audioDurationSec,
     maxPlays,
     lockVersion: q.lockVersion
@@ -1318,6 +1341,47 @@ export async function fetchScoringProfiles(): Promise<ScoringProfileItem[]> {
       isActive: true
     }
   ];
+}
+
+export interface MediaUploadResult {
+  objectKey: string;
+  url?: string | null;
+  previewUrl?: string | null;
+  visibility: 'PUBLIC' | 'PRIVATE';
+  category: 'QUESTION_IMAGE' | 'EXAM_AUDIO' | 'AVATAR';
+  contentType: string;
+  sizeBytes: number;
+  expiresInSeconds?: number;
+}
+
+export async function uploadMediaFile(
+  file: File,
+  category: 'QUESTION_IMAGE' | 'EXAM_AUDIO' | 'AVATAR' = 'QUESTION_IMAGE'
+): Promise<MediaUploadResult> {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('category', category);
+
+  let res = await authenticatedFetch(`${BASE_URL}/collaborator/media/upload`, {
+    method: 'POST',
+    body: formData
+  });
+
+  if (!res.ok && (res.status === 403 || res.status === 404)) {
+    res = await authenticatedFetch(`${BASE_URL}/admin/media/upload`, {
+      method: 'POST',
+      body: formData
+    });
+  }
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    const message = errJson?.error?.message || errJson?.message || `Tải tệp media thất bại (HTTP ${res.status})`;
+    throw new Error(message);
+  }
+
+  const json = await res.json();
+  return json.data as MediaUploadResult;
 }
 
 export async function uploadQuestionFile(

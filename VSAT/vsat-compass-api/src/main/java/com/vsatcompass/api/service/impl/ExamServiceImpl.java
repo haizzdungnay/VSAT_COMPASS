@@ -235,6 +235,7 @@ public class ExamServiceImpl implements ExamService {
 
     private QuestionGroupResponse toQuestionGroupResponse(QuestionGroup g) {
         if (g == null) return null;
+        boolean audioProtected = g.getAudioObjectKey() != null && !g.getAudioObjectKey().isBlank();
         return QuestionGroupResponse.builder()
                 .id(g.getId())
                 .code(g.getCode())
@@ -243,7 +244,9 @@ public class ExamServiceImpl implements ExamService {
                 .passageText(g.getPassageText())
                 .passageHtml(g.getPassageHtml())
                 .imageUrl(g.getImageUrl())
-                .audioUrl(g.getAudioUrl())
+                .audioUrl(audioProtected ? null : g.getAudioUrl())
+                .audioObjectKey(null)
+                .audioProtected(audioProtected)
                 .audioDurationSec(g.getAudioDurationSec())
                 .maxPlays(g.getMaxPlays() != null ? g.getMaxPlays() : 2)
                 .build();

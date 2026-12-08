@@ -109,6 +109,7 @@ public class SecurityConfig {
                     auth.requestMatchers("/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").denyAll();
                 }
                 auth.requestMatchers(HttpMethod.GET, "/subjects/**").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/media/public/**", "/media/stream").permitAll()
                     .requestMatchers("/admissions/**").permitAll()
                     .requestMatchers(HttpMethod.GET, "/exams/*/download-bundle").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/exams", "/exams/**").permitAll()

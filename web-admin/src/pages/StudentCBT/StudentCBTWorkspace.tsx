@@ -35,16 +35,18 @@ interface LocalAnswerState {
 
 interface ListeningAudioPlayerProps {
   audioKey?: string;
-  audioUrl: string;
+  audioUrl?: string | null;
+  audioProtected?: boolean;
   durationSec?: number | null;
   maxPlays?: number | null;
   playCount: number;
-  onIncrementPlay: () => Promise<void> | void;
+  onIncrementPlay: () => Promise<string | undefined> | void;
 }
 
 const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
   audioKey,
   audioUrl,
+  audioProtected = false,
   durationSec = 120,
   maxPlays = 2,
   playCount,
@@ -52,9 +54,14 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastValidTimeRef = useRef<number>(0);
+  const [resolvedSrc, setResolvedSrc] = useState<string>(audioUrl || '');
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(durationSec || 0);
+
+  useEffect(() => {
+    setResolvedSrc(audioUrl || '');
+  }, [audioKey, audioUrl]);
 
   const allowedPlays = maxPlays && maxPlays > 0 ? maxPlays : 2;
   const isExhausted = playCount >= allowedPlays;
@@ -68,8 +75,13 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
       setIsPlaying(false);
     } else {
       try {
-        if (currentTime === 0 || audioRef.current.ended) {
-          await onIncrementPlay();
+        if (!resolvedSrc || currentTime === 0 || audioRef.current.ended) {
+          const freshUrl = await onIncrementPlay();
+          if (typeof freshUrl === 'string' && freshUrl.trim()) {
+            setResolvedSrc(freshUrl);
+            audioRef.current.src = freshUrl;
+            audioRef.current.load();
+          }
         }
         if (audioRef.current) {
           await audioRef.current.play();
@@ -127,13 +139,13 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
     <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 space-y-3">
       <audio
         ref={audioRef}
-        key={audioKey || audioUrl}
-        src={audioUrl}
+        key={audioKey || resolvedSrc}
+        src={resolvedSrc || undefined}
         onTimeUpdate={handleTimeUpdate}
         onSeeking={handleSeeking}
         onEnded={handleEnded}
         onLoadedMetadata={handleLoadedMetadata}
-        preload="metadata"
+        preload={audioProtected ? 'none' : 'metadata'}
       />
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -303,14 +315,15 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     };
   }, [session.id]);
 
-  const handleIncrementAudioPlay = useCallback(async (key: string, maxPlays = 2) => {
-    if (!key) return;
+  const handleIncrementAudioPlay = useCallback(async (key: string, maxPlays = 2): Promise<string | undefined> => {
+    if (!key) return undefined;
     try {
       const res = await recordSessionAudioPlay(session.id, key);
       setAudioPlayCounts(prev => ({
         ...prev,
         [key]: res.playCount
       }));
+      return res.audioUrl || undefined;
     } catch (err: any) {
       if (err?.status === 409) {
         setAudioPlayCounts(prev => ({
@@ -934,11 +947,12 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                     </div>
 
                     {/* Listening Audio Player for Group (P3) */}
-                    {(currentQuestion.audioUrl || currentQuestion.questionGroup.audioUrl) && (
+                    {(currentQuestion.audioUrl || currentQuestion.questionGroup.audioUrl || currentQuestion.questionGroup.audioProtected) && (
                       <ListeningAudioPlayer
                         key={audioKey}
                         audioKey={audioKey}
                         audioUrl={currentQuestion.audioUrl || currentQuestion.questionGroup.audioUrl || ''}
+                        audioProtected={Boolean(currentQuestion.questionGroup.audioProtected)}
                         durationSec={currentQuestion.audioDurationSec || currentQuestion.questionGroup.audioDurationSec}
                         maxPlays={currentQuestion.maxPlays || currentQuestion.questionGroup.maxPlays}
                         playCount={audioPlayCounts[audioKey] || 0}

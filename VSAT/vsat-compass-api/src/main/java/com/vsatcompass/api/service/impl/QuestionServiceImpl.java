@@ -32,10 +32,13 @@ import com.vsatcompass.api.repository.SubjectRepository;
 import com.vsatcompass.api.repository.SubtopicRepository;
 import com.vsatcompass.api.repository.TopicRepository;
 import com.vsatcompass.api.service.QuestionService;
+import com.vsatcompass.api.service.media.MediaStorageService;
+import com.vsatcompass.api.service.media.MediaUrlValidator;
 import com.vsatcompass.api.specification.QuestionSpecifications;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -69,6 +72,16 @@ public class QuestionServiceImpl implements QuestionService {
     @Autowired(required = false)
     private QuestionShortAnswerKeyRepository questionShortAnswerKeyRepository;
 
+    @Autowired(required = false)
+    private MediaUrlValidator mediaUrlValidator;
+
+    @Autowired(required = false)
+    private MediaStorageService mediaStorageService;
+
+    private MediaUrlValidator urlValidator() {
+        return mediaUrlValidator != null ? mediaUrlValidator : MediaUrlValidator.defaultValidator();
+    }
+
     // ---------- CREATE ----------
     @Override
     @Transactional
@@ -88,12 +101,21 @@ public class QuestionServiceImpl implements QuestionService {
                         .map(o -> new VsatFormatRules.OptionView(o.getOptionLabel(), o.getOptionText(), o.getIsCorrect()))
                         .toList());
 
-        String resolvedAudioUrl = req.resolveAudioUrl();
+        String validatedQuestionImageUrl = urlValidator().validateAndNormalizeMediaUrl(req.getImageUrl(), "imageUrl");
+        String rawAudioObjectKey = req.resolveAudioObjectKey();
+        String validatedAudioObjectKey = urlValidator().validateAndNormalizeAudioObjectKey(rawAudioObjectKey);
+        String validatedAudioUrl = validatedAudioObjectKey != null
+                ? null
+                : urlValidator().validateAndNormalizeMediaUrl(req.resolveAudioUrl(), "audioUrl");
+
         if (resolvedGroup != null) {
-            resolvedGroup = updateGroupAudioFields(resolvedGroup, resolvedAudioUrl,
+            resolvedGroup = updateGroupAudioFields(resolvedGroup,
+                    validatedAudioUrl, false,
+                    validatedAudioObjectKey, false,
                     req.resolveAudioDurationSec(), req.resolveMaxPlays());
-        } else if (resolvedAudioUrl != null && !resolvedAudioUrl.isBlank()) {
-            resolvedGroup = createAudioQuestionGroup(req.getSubjectId(), resolvedAudioUrl,
+        } else if (validatedAudioUrl != null || validatedAudioObjectKey != null) {
+            resolvedGroup = createAudioQuestionGroup(req.getSubjectId(),
+                    validatedAudioUrl, validatedAudioObjectKey,
                     req.resolveAudioDurationSec(), req.resolveMaxPlays());
             questionGroupId = resolvedGroup != null ? resolvedGroup.getId() : null;
         }
@@ -108,7 +130,7 @@ public class QuestionServiceImpl implements QuestionService {
                 .questionType(req.getQuestionType())
                 .questionText(req.getQuestionText())
                 .questionHtml(req.getQuestionHtml())
-                .imageUrl(req.getImageUrl())
+                .imageUrl(validatedQuestionImageUrl)
                 .explanation(req.getExplanation())
                 .explanationHtml(req.getExplanationHtml())
                 .source(req.getSource())
@@ -121,12 +143,13 @@ public class QuestionServiceImpl implements QuestionService {
         Question saved = questionRepository.save(q);
 
         for (CreateQuestionRequest.OptionInput opt : req.getOptions()) {
+            String validatedOptImageUrl = urlValidator().validateAndNormalizeMediaUrl(opt.getImageUrl(), "option.imageUrl");
             questionOptionRepository.save(QuestionOption.builder()
                     .questionId(saved.getId())
                     .optionLabel(opt.getOptionLabel())
                     .optionText(opt.getOptionText())
                     .optionHtml(opt.getOptionHtml())
-                    .imageUrl(opt.getImageUrl())
+                    .imageUrl(validatedOptImageUrl)
                     .isCorrect(opt.getIsCorrect())
                     .displayOrder(opt.getDisplayOrder())
                     .build());
@@ -200,7 +223,9 @@ public class QuestionServiceImpl implements QuestionService {
         if (questionTypeChanged) q.setQuestionType(req.getQuestionType());
         if (req.getQuestionText() != null) q.setQuestionText(req.getQuestionText());
         if (req.getQuestionHtml() != null) q.setQuestionHtml(req.getQuestionHtml());
-        if (req.getImageUrl() != null) q.setImageUrl(req.getImageUrl());
+        if (req.getImageUrl() != null) {
+            q.setImageUrl(urlValidator().validateAndNormalizeMediaUrl(req.getImageUrl(), "imageUrl"));
+        }
         if (req.getExplanation() != null) q.setExplanation(req.getExplanation());
         if (req.getExplanationHtml() != null) q.setExplanationHtml(req.getExplanationHtml());
         if (req.getSource() != null) q.setSource(req.getSource());
@@ -215,12 +240,13 @@ public class QuestionServiceImpl implements QuestionService {
 
             questionOptionRepository.deleteByQuestionId(questionId);
             for (UpdateQuestionRequest.OptionInput opt : req.getOptions()) {
+                String validatedOptImageUrl = urlValidator().validateAndNormalizeMediaUrl(opt.getImageUrl(), "option.imageUrl");
                 questionOptionRepository.save(QuestionOption.builder()
                         .questionId(questionId)
                         .optionLabel(opt.getOptionLabel())
                         .optionText(opt.getOptionText())
                         .optionHtml(opt.getOptionHtml())
-                        .imageUrl(opt.getImageUrl())
+                        .imageUrl(validatedOptImageUrl)
                         .isCorrect(opt.getIsCorrect())
                         .displayOrder(opt.getDisplayOrder())
                         .build());
@@ -242,15 +268,28 @@ public class QuestionServiceImpl implements QuestionService {
             syncQuestionAuxiliaryTables(questionId, q.getQuestionType(), existingViews, true);
         }
 
-        String resolvedAudioUrl = req.resolveAudioUrl();
+        String rawAudioUrl = req.resolveAudioUrl();
+        String rawAudioObjectKey = req.resolveAudioObjectKey();
+        boolean clearAudioUrl = rawAudioUrl != null && rawAudioUrl.isBlank();
+        boolean clearAudioObjectKey = rawAudioObjectKey != null && rawAudioObjectKey.isBlank();
+        String validatedAudioObjectKey = clearAudioObjectKey
+                ? null
+                : urlValidator().validateAndNormalizeAudioObjectKey(rawAudioObjectKey);
+        String validatedAudioUrl = validatedAudioObjectKey != null
+                ? null
+                : urlValidator().validateAndNormalizeMediaUrl(rawAudioUrl, "audioUrl");
+
         if (resolvedGroup != null) {
             if (req.getQuestionGroupId() != null) {
                 q.setQuestionGroupId(req.getQuestionGroupId());
             }
-            resolvedGroup = updateGroupAudioFields(resolvedGroup, resolvedAudioUrl,
+            resolvedGroup = updateGroupAudioFields(resolvedGroup,
+                    validatedAudioUrl, clearAudioUrl,
+                    validatedAudioObjectKey, clearAudioObjectKey,
                     req.resolveAudioDurationSec(), req.resolveMaxPlays());
-        } else if (resolvedAudioUrl != null && !resolvedAudioUrl.isBlank()) {
-            resolvedGroup = createAudioQuestionGroup(q.getSubjectId(), resolvedAudioUrl,
+        } else if (validatedAudioUrl != null || validatedAudioObjectKey != null) {
+            resolvedGroup = createAudioQuestionGroup(q.getSubjectId(),
+                    validatedAudioUrl, validatedAudioObjectKey,
                     req.resolveAudioDurationSec(), req.resolveMaxPlays());
             if (resolvedGroup != null) {
                 q.setQuestionGroupId(resolvedGroup.getId());
@@ -553,6 +592,11 @@ public class QuestionServiceImpl implements QuestionService {
     // ---------- MAPPERS ----------
     private QuestionGroupResponse toQuestionGroupResponse(QuestionGroup g) {
         if (g == null) return null;
+        boolean hasObjectKey = g.getAudioObjectKey() != null && !g.getAudioObjectKey().isBlank();
+        String previewAudioUrl = g.getAudioUrl();
+        if (hasObjectKey && mediaStorageService != null) {
+            previewAudioUrl = mediaStorageService.createPresignedGetUrl(g.getAudioObjectKey()).url();
+        }
         return QuestionGroupResponse.builder()
                 .id(g.getId())
                 .code(g.getCode())
@@ -561,7 +605,9 @@ public class QuestionServiceImpl implements QuestionService {
                 .passageText(g.getPassageText())
                 .passageHtml(g.getPassageHtml())
                 .imageUrl(g.getImageUrl())
-                .audioUrl(g.getAudioUrl())
+                .audioUrl(previewAudioUrl)
+                .audioObjectKey(hasObjectKey ? g.getAudioObjectKey() : null)
+                .audioProtected(hasObjectKey)
                 .audioDurationSec(g.getAudioDurationSec())
                 .maxPlays(g.getMaxPlays() != null ? g.getMaxPlays() : 2)
                 .build();
@@ -680,11 +726,17 @@ public class QuestionServiceImpl implements QuestionService {
                 .build();
     }
 
-    private QuestionGroup createAudioQuestionGroup(Long subjectId, String audioUrl, Integer audioDurationSec, Integer maxPlays) {
+    private QuestionGroup createAudioQuestionGroup(
+            Long subjectId,
+            String audioUrl,
+            String audioObjectKey,
+            Integer audioDurationSec,
+            Integer maxPlays) {
         QuestionGroup group = QuestionGroup.builder()
                 .code(generateQuestionGroupCode())
                 .subjectId(subjectId)
                 .audioUrl(audioUrl)
+                .audioObjectKey(audioObjectKey)
                 .audioDurationSec(audioDurationSec)
                 .maxPlays(maxPlays != null ? maxPlays : 2)
                 .build();
@@ -692,15 +744,43 @@ public class QuestionServiceImpl implements QuestionService {
         return saved != null ? saved : group;
     }
 
-    private QuestionGroup updateGroupAudioFields(QuestionGroup group, String audioUrl, Integer audioDurationSec, Integer maxPlays) {
+    private QuestionGroup updateGroupAudioFields(
+            QuestionGroup group,
+            String audioUrl,
+            boolean clearAudioUrl,
+            String audioObjectKey,
+            boolean clearAudioObjectKey,
+            Integer audioDurationSec,
+            Integer maxPlays) {
         boolean updated = false;
-        if (audioUrl != null) {
-            String normalizedAudioUrl = audioUrl.isBlank() ? null : audioUrl;
-            if (!Objects.equals(group.getAudioUrl(), normalizedAudioUrl)) {
-                group.setAudioUrl(normalizedAudioUrl);
+        if (audioObjectKey != null) {
+            if (!Objects.equals(group.getAudioObjectKey(), audioObjectKey)) {
+                group.setAudioObjectKey(audioObjectKey);
                 updated = true;
             }
+            if (group.getAudioUrl() != null) {
+                group.setAudioUrl(null);
+                updated = true;
+            }
+        } else if (clearAudioObjectKey && group.getAudioObjectKey() != null) {
+            group.setAudioObjectKey(null);
+            updated = true;
         }
+
+        if (audioUrl != null) {
+            if (!Objects.equals(group.getAudioUrl(), audioUrl)) {
+                group.setAudioUrl(audioUrl);
+                updated = true;
+            }
+            if (group.getAudioObjectKey() != null) {
+                group.setAudioObjectKey(null);
+                updated = true;
+            }
+        } else if (clearAudioUrl && audioObjectKey == null && group.getAudioUrl() != null) {
+            group.setAudioUrl(null);
+            updated = true;
+        }
+
         if (audioDurationSec != null && !Objects.equals(group.getAudioDurationSec(), audioDurationSec)) {
             group.setAudioDurationSec(audioDurationSec);
             updated = true;
@@ -710,7 +790,7 @@ public class QuestionServiceImpl implements QuestionService {
                 group.setMaxPlays(maxPlays);
                 updated = true;
             }
-        } else if (group.getMaxPlays() == null && audioUrl != null && !audioUrl.isBlank()) {
+        } else if (group.getMaxPlays() == null && (audioUrl != null || audioObjectKey != null)) {
             group.setMaxPlays(2);
             updated = true;
         }

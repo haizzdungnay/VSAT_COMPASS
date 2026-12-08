@@ -103,6 +103,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 || path.equals("/payments/orders")
                 || path.startsWith("/payments/orders/")
                 || path.startsWith("/payments/webhook/")
+                || path.equals("/admin/media/upload")
+                || path.equals("/collaborator/media/upload")
+                || (path.startsWith("/sessions/") && path.endsWith("/audio-plays"))
                 || path.equals("/tickets"));
     }
 
@@ -126,6 +129,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 return new RatePolicy("payment_order_cancel", 15, Duration.ofMinutes(1));
             }
             if (path.startsWith("/payments/webhook/")) return new RatePolicy("payment_webhook", 600, Duration.ofMinutes(1));
+            if ("/admin/media/upload".equals(path) || "/collaborator/media/upload".equals(path)) {
+                return new RatePolicy("media_upload", 30, Duration.ofMinutes(1));
+            }
+            if (path.startsWith("/sessions/") && path.endsWith("/audio-plays")) {
+                return new RatePolicy("session_audio_play", 30, Duration.ofMinutes(1));
+            }
             if ("/tickets".equals(path)) return new RatePolicy("tickets_post", 15, Duration.ofMinutes(1));
             return null;
         }

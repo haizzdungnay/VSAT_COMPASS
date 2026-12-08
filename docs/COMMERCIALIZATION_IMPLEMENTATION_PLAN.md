@@ -1,7 +1,7 @@
 # KẾ HOẠCH TRIỂN KHAI THƯƠNG MẠI HÓA THỰC TẾ (COMMERCIALIZATION IMPLEMENTATION PLAN)
 ## V-SAT COMPASS: TỪ MVP KỸ THUẬT ĐẾN SẢN PHẨM THƯƠNG MẠI HOÀN CHỈNH
 
-> **Trạng thái:** `ĐÃ HOÀN THÀNH PHASE 1 (SEC-1..SEC-6) + MON-1, MON-2, AUTH-1 — Đang triển khai MEDIA-1`  
+> **Trạng thái:** `ĐÃ HOÀN THÀNH PHASE 1 (SEC-1..SEC-6) + MON-1, MON-2, AUTH-1, MEDIA-1 — Tiếp theo: WEB-1`  
 > **Baseline hiện tại:** Backend & Web `v1.3.0+` (commit `197c808`, Flyway `V0..V20`) | Android `v0.5.0` (`versionCode = 5`)  
 > **Mục tiêu đích:** Đưa V-SAT Compass từ MVP/Prototype kỹ thuật lên sản phẩm thương mại an toàn, thu phí được, tuân thủ chính sách Google Play & pháp lý Việt Nam, vận hành ổn định ở quy mô 200–500 người dùng đồng thời (CCU).
 
@@ -199,7 +199,7 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
   5. **Xóa tài khoản tự phục vụ (`DELETE /api/v1/auth/me`):** Yêu cầu nhập lại mật khẩu (hoặc re-auth token), thu hồi toàn bộ refresh tokens, ẩn danh hóa PII (`email`, `full_name`, `phone`) hoặc xóa mềm + lên lịch xóa vĩnh viễn sau 30 ngày, đồng thời tạo nút **"Xóa tài khoản"** rõ ràng trong `ProfileFragment` / `SettingsActivity` (Android) và trang Profile trên Web.
 - **Tiêu chí nghiệm thu:** Người dùng tự đăng ký → nhận OTP email → xác thực → quên mật khẩu đặt lại được → đăng nhập Google thành công → tự xóa tài khoản và không thể đăng nhập lại bằng thông tin cũ.
 
-### `MEDIA-1`: Object Storage (Cloudflare R2 / AWS S3) & Bảo vệ Audio Thi [ ]
+### `MEDIA-1`: Object Storage (Cloudflare R2 / AWS S3) & Bảo vệ Audio Thi [x]
 - **Vấn đề thực tế:** Hệ thống chưa có upload/lưu trữ ảnh và audio (`imageUrl`/`audioUrl` chỉ lưu chuỗi URL trần không validate), lộ URL audio gốc khiến giới hạn `maxPlays` (`AudioPlays`) dễ bị vượt qua; `QuestionImportServiceImpl.java` cho phép file 10MB nhưng Spring Boot mặc định `max-file-size = 1MB`.
 - **Công việc cần làm:**
   1. Tích hợp **Cloudflare R2** (khuyến nghị vì miễn phí egress băng thông) hoặc **AWS S3** qua AWS SDK v2.
@@ -338,7 +338,7 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
 #### Gate 2 — Đủ điều kiện Soft Launch Thu tiền (Hoàn thành Phase 2)
 - [x] Giao dịch thanh toán thành công tự động mở khóa gói/đề (`user_exam_access`) an toàn & idempotent (`MON-1`, `MON-2`).
 - [x] Có đầy đủ Quên mật khẩu, Xác thực email, Đăng nhập Google và Xóa tài khoản (`AUTH-1`).
-- [ ] Ảnh và audio lưu trên Object Storage với signed URL / bảo vệ lượt nghe (`MEDIA-1`).
+- [x] Ảnh và audio lưu trên Object Storage với signed URL / bảo vệ lượt nghe (`MEDIA-1`).
 - [ ] Web Student CBT responsive tốt trên điện thoại iOS/Android; bỏ toàn bộ KPI giả và fallback mock im lặng (`WEB-1`).
 
 #### Gate 3 & 4 — Đủ điều kiện Public Launch & Google Play (Hoàn thành Phase 3 & 4)

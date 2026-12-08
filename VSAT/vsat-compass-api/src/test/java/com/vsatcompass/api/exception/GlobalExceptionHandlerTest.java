@@ -11,6 +11,7 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.lang.reflect.Field;
 import java.net.URL;
@@ -86,6 +87,20 @@ class GlobalExceptionHandlerTest {
         assertThat(questionBusinessVersion.isAnnotationPresent(Version.class))
                 .as("Question.version is a business field and must NOT have @Version")
                 .isFalse();
+    }
+
+    @Test
+    @DisplayName("handleMaxUploadSizeExceeded returns 413 and MEDIA_FILE_TOO_LARGE")
+    void handleMaxUploadSizeExceeded_returnsPayloadTooLarge() {
+        MaxUploadSizeExceededException ex = new MaxUploadSizeExceededException(10L * 1024 * 1024);
+
+        ResponseEntity<ApiResponse<Void>> response = handler.handleMaxUploadSizeExceeded(ex);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().isSuccess()).isFalse();
+        assertThat(response.getBody().getError()).isNotNull();
+        assertThat(response.getBody().getError().getCode()).isEqualTo("MEDIA_FILE_TOO_LARGE");
     }
 
     @Test

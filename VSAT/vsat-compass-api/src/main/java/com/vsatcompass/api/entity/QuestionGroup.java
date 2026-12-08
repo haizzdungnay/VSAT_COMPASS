@@ -41,6 +41,9 @@ public class QuestionGroup {
     @Column(name = "audio_url", length = 500)
     private String audioUrl;
 
+    @Column(name = "audio_object_key", length = 500)
+    private String audioObjectKey;
+
     @Column(name = "audio_duration_sec")
     private Integer audioDurationSec;
 

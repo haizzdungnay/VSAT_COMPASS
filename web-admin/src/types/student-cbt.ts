@@ -76,6 +76,7 @@ export interface QuestionGroupContent {
   passageText?: string;
   passageHtml?: string;
   audioUrl?: string | null;
+  audioProtected?: boolean;
   audioDurationSec?: number | null;
   maxPlays?: number | null;
 }
@@ -221,5 +222,7 @@ export interface SessionAudioPlayResponse {
   playCount: number;
   maxPlays: number;
   allowed: boolean;
+  audioUrl?: string | null;
+  expiresInSeconds?: number | null;
 }
 

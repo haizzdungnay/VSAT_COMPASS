@@ -34,6 +34,10 @@ dependencies {
     implementation 'org.apache.poi:poi-ooxml:5.3.0'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
+    // Object Storage (Cloudflare R2 / AWS S3 compatible)
+    implementation platform('software.amazon.awssdk:bom:2.29.52')
+    implementation 'software.amazon.awssdk:s3'
+
     // Rate limiting (wired in Phase 3)
     implementation 'com.bucket4j:bucket4j-core:8.10.1'
 

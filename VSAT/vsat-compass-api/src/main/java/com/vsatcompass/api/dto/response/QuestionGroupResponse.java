@@ -22,6 +22,8 @@ public class QuestionGroupResponse implements Serializable {
     private String passageHtml;
     private String imageUrl;
     private String audioUrl;
+    private String audioObjectKey;
+    private Boolean audioProtected;
     private Integer audioDurationSec;
     private Integer maxPlays;
 }

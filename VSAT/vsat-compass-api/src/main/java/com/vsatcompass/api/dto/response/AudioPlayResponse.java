@@ -19,4 +19,6 @@ public class AudioPlayResponse implements Serializable {
     private int playCount;
     private int maxPlays;
     private boolean allowed;
+    private String audioUrl;
+    private Long expiresInSeconds;
 }

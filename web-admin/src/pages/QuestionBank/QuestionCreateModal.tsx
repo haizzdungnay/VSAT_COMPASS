@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { FullQuestionItem, QuestionType, CognitiveLevel, DifficultyLevel } from '../../types/exam';
-import { createBankQuestion, updateBankQuestion, SUBJECTS, getSubjectNameById } from '../../services/api';
+import { createBankQuestion, updateBankQuestion, uploadMediaFile, SUBJECTS, getSubjectNameById } from '../../services/api';
 import { MathView } from '../../components/MathView';
 
 interface ModalProps {
@@ -39,17 +39,23 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
   const [cognitiveLevel, setCognitiveLevel] = useState<CognitiveLevel>(initialData?.cognitiveLevel || 'UNDERSTANDING');
   const [difficulty, setDifficulty] = useState<DifficultyLevel>(initialData?.difficulty || 'MEDIUM');
   const [questionText, setQuestionText] = useState(initialData?.questionText || '');
+  const [imageUrl, setImageUrl] = useState(initialData?.imageUrl || '');
   const [explanation, setExplanation] = useState(initialData?.explanation || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [isUploadingAudio, setIsUploadingAudio] = useState(false);
+  const [mediaUploadError, setMediaUploadError] = useState<string | null>(null);
   const [conflictError, setConflictError] = useState<string | null>(null);
 
   // Nhóm ngữ liệu / bài nghe Audio (Question Group)
-  const initialAudio = (initialData as any)?.audioUrl || initialData?.questionGroup?.audioUrl || '';
-  const initialMaxPlays = (initialData as any)?.maxPlays || initialData?.questionGroup?.maxPlays || 2;
-  const [hasGroup, setHasGroup] = useState(Boolean(initialData?.questionGroup || initialAudio));
+  const initialAudio = initialData?.audioUrl || initialData?.questionGroup?.audioUrl || '';
+  const initialAudioObjectKey = initialData?.audioObjectKey || initialData?.questionGroup?.audioObjectKey || '';
+  const initialMaxPlays = initialData?.maxPlays || initialData?.questionGroup?.maxPlays || 2;
+  const [hasGroup, setHasGroup] = useState(Boolean(initialData?.questionGroup || initialAudio || initialAudioObjectKey));
   const [groupTitle, setGroupTitle] = useState(initialData?.questionGroup?.title || '');
   const [passageText, setPassageText] = useState(initialData?.questionGroup?.passageText || '');
   const [audioUrl, setAudioUrl] = useState(initialAudio);
+  const [audioObjectKey, setAudioObjectKey] = useState(initialAudioObjectKey);
   const [maxPlays, setMaxPlays] = useState<number>(initialMaxPlays);
 
   // Dạng 1: Đúng/Sai (4 ý a, b, c, d)
@@ -92,7 +98,9 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
 
     setIsSubmitting(true);
     try {
-      const cleanAudioUrl = audioUrl.trim() || undefined;
+      const cleanImageUrl = imageUrl.trim() || (isEditing ? '' : undefined);
+      const cleanAudioObjectKey = audioObjectKey.trim() || (isEditing ? '' : undefined);
+      const cleanAudioUrl = cleanAudioObjectKey ? undefined : (audioUrl.trim() || (isEditing ? '' : undefined));
       const effectiveMaxPlays = maxPlays > 0 ? maxPlays : 2;
 
       const questionGroup = hasGroup ? {
@@ -100,21 +108,25 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
         title: groupTitle || undefined,
         passageText: passageText || undefined,
         audioUrl: cleanAudioUrl,
+        audioObjectKey: cleanAudioObjectKey,
+        audioProtected: Boolean(cleanAudioObjectKey),
         maxPlays: effectiveMaxPlays
       } : undefined;
 
-      const payload: Partial<FullQuestionItem> & { audioUrl?: string; maxPlays?: number } = {
+      const payload: Partial<FullQuestionItem> = {
         subjectId,
         subjectName: getSubjectNameById(subjectId),
         questionType,
         cognitiveLevel,
         difficulty,
         questionText,
+        imageUrl: cleanImageUrl,
         explanation,
         status: initialData?.status || 'APPROVED',
         rawPoints: 6.0,
         questionGroup,
         audioUrl: cleanAudioUrl,
+        audioObjectKey: cleanAudioObjectKey,
         maxPlays: effectiveMaxPlays,
         lockVersion: initialData?.lockVersion,
         trueFalseItems: questionType === 'TRUE_FALSE' ? tfItems : undefined,
@@ -275,14 +287,65 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-label-sm text-outline">URL file nghe Tiếng Anh (Audio URL)</label>
-                    <input
-                      type="url"
-                      value={audioUrl}
-                      onChange={(e) => setAudioUrl(e.target.value)}
-                      placeholder="https://example.com/audio/listening-part1.mp3"
-                      className="w-full h-8 px-2 text-body-sm bg-surface-container-lowest rounded border border-outline-variant/40 font-mono text-[12px]"
-                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-label-sm text-outline">File nghe Tiếng Anh (Audio URL hoặc Upload MP3)</label>
+                      {audioObjectKey && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                          Audio bảo vệ (Presigned URL)
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="url"
+                        value={audioUrl}
+                        onChange={(e) => {
+                          setAudioUrl(e.target.value);
+                          if (audioObjectKey) setAudioObjectKey('');
+                        }}
+                        placeholder={audioObjectKey ? `Private key: ${audioObjectKey}` : 'https://cdn.vsatcompass.vn/audio/part1.mp3'}
+                        className="flex-1 h-8 px-2 text-body-sm bg-surface-container-lowest rounded border border-outline-variant/40 font-mono text-[12px]"
+                      />
+                      <label className="h-8 px-2.5 rounded border border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0">
+                        <span className="material-symbols-outlined text-[15px]">upload_file</span>
+                        <span>{isUploadingAudio ? 'Đang tải...' : 'Upload MP3'}</span>
+                        <input
+                          type="file"
+                          accept="audio/mpeg,.mp3"
+                          className="hidden"
+                          disabled={isUploadingAudio}
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            setMediaUploadError(null);
+                            setIsUploadingAudio(true);
+                            try {
+                              const uploaded = await uploadMediaFile(file, 'EXAM_AUDIO');
+                              setAudioObjectKey(uploaded.objectKey);
+                              setAudioUrl(uploaded.previewUrl || '');
+                            } catch (err: any) {
+                              setMediaUploadError(err?.message || 'Upload MP3 thất bại');
+                            } finally {
+                              setIsUploadingAudio(false);
+                            }
+                          }}
+                        />
+                      </label>
+                      {(audioUrl || audioObjectKey) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAudioUrl('');
+                            setAudioObjectKey('');
+                          }}
+                          className="h-8 px-2 rounded border border-outline-variant/40 text-[11px] text-outline hover:text-error"
+                          title="Xóa file nghe"
+                        >
+                          Xóa
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -320,7 +383,67 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
                     />
                   </div>
                 </div>
+                {mediaUploadError && (
+                  <p className="text-[11px] text-error font-medium">{mediaUploadError}</p>
+                )}
               </div>
+            )}
+          </div>
+
+          {/* Hình ảnh minh họa câu hỏi (Image Upload / URL) */}
+          <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/30 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="font-label-md text-on-surface font-semibold">Hình ảnh minh họa câu hỏi (PNG/JPEG/WEBP, tối đa 5MB)</label>
+              <label className="h-7 px-2.5 rounded border border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                <span className="material-symbols-outlined text-[15px]">image</span>
+                <span>{isUploadingImage ? 'Đang tải...' : 'Tải ảnh lên'}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  disabled={isUploadingImage}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setMediaUploadError(null);
+                    setIsUploadingImage(true);
+                    try {
+                      const uploaded = await uploadMediaFile(file, 'QUESTION_IMAGE');
+                      setImageUrl(uploaded.url || uploaded.previewUrl || '');
+                    } catch (err: any) {
+                      setMediaUploadError(err?.message || 'Upload ảnh thất bại');
+                    } finally {
+                      setIsUploadingImage(false);
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
+                placeholder="https://cdn.vsatcompass.vn/images/questions/..."
+                className="flex-1 h-8 px-2 text-body-sm bg-surface-container-lowest rounded border border-outline-variant/40 font-mono text-[12px]"
+              />
+              {imageUrl && (
+                <button
+                  type="button"
+                  onClick={() => setImageUrl('')}
+                  className="h-8 px-2 rounded border border-outline-variant/40 text-[11px] text-outline hover:text-error"
+                >
+                  Xóa
+                </button>
+              )}
+            </div>
+            {imageUrl.trim() && (
+              <img
+                src={imageUrl.trim()}
+                alt="Preview câu hỏi"
+                className="max-h-40 rounded-lg border border-outline-variant/30 object-contain bg-white"
+              />
             )}
           </div>
 

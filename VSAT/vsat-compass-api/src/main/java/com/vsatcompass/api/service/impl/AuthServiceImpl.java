@@ -20,6 +20,7 @@ import com.vsatcompass.api.security.jwt.JwtUtils;
 import com.vsatcompass.api.service.AuthService;
 import com.vsatcompass.api.service.EmailService;
 import com.vsatcompass.api.service.GoogleTokenVerifier;
+import com.vsatcompass.api.service.media.MediaUrlValidator;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -79,6 +80,13 @@ public class AuthServiceImpl implements AuthService {
 
     @Autowired(required = false)
     private GoogleTokenVerifier googleTokenVerifier;
+
+    @Autowired(required = false)
+    private MediaUrlValidator mediaUrlValidator;
+
+    private MediaUrlValidator urlValidator() {
+        return mediaUrlValidator != null ? mediaUrlValidator : MediaUrlValidator.defaultValidator();
+    }
 
     @Autowired(required = false)
     private AuthProperties authProperties;
@@ -241,7 +249,9 @@ public class AuthServiceImpl implements AuthService {
         }
         if (request.getFullName() != null) user.setFullName(request.getFullName().trim());
         if (request.getPhone() != null) user.setPhone(request.getPhone());
-        if (request.getAvatarUrl() != null) user.setAvatarUrl(request.getAvatarUrl());
+        if (request.getAvatarUrl() != null) {
+            user.setAvatarUrl(urlValidator().validateAndNormalizeAvatarUrl(request.getAvatarUrl()));
+        }
         if (request.getGender() != null) {
             try {
                 user.setGender(GenderType.valueOf(request.getGender()));

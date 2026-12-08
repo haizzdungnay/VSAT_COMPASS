@@ -46,6 +46,7 @@ import com.vsatcompass.api.repository.ScoringProfileRepository;
 import com.vsatcompass.api.repository.SessionAnswerRepository;
 import com.vsatcompass.api.service.EntitlementService;
 import com.vsatcompass.api.service.SessionService;
+import com.vsatcompass.api.service.media.MediaStorageService;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -99,6 +100,9 @@ public class SessionServiceImpl implements SessionService {
 
     @Autowired(required = false)
     private EntitlementService entitlementService;
+
+    @Autowired(required = false)
+    private MediaStorageService mediaStorageService;
 
     private static final long ANSWER_DEADLINE_GRACE_SECONDS = 60L;
     private static final long SUBMIT_DEADLINE_GRACE_SECONDS = 120L;
@@ -686,6 +690,10 @@ public class SessionServiceImpl implements SessionService {
         if (session.getStatus() != SessionStatus.IN_PROGRESS) {
             throw AppException.badRequest("Phiên thi không ở trạng thái IN_PROGRESS (hiện tại: " + session.getStatus() + ")");
         }
+        if (session.getDeadlineAt() != null
+                && OffsetDateTime.now().isAfter(session.getDeadlineAt().plusSeconds(ANSWER_DEADLINE_GRACE_SECONDS))) {
+            throw AppException.invalidState("Đã hết thời gian làm bài, không thể phát audio");
+        }
 
         String audioKey = request != null ? request.getAudioKey() : null;
         if (audioKey == null || !audioKey.matches("^[gq]:\\d+$")) {
@@ -704,6 +712,7 @@ public class SessionServiceImpl implements SessionService {
                 .findByExamIdOrderByQuestionOrderAscIdAsc(session.getExamId());
 
         int maxPlays = 2;
+        QuestionGroup resolvedGroup = null;
 
         if ("g".equals(prefix)) {
             boolean groupInExam = false;
@@ -719,9 +728,9 @@ public class SessionServiceImpl implements SessionService {
                         "Nhóm câu hỏi nghe không thuộc đề thi này");
             }
 
-            QuestionGroup qg = questionGroupRepository.findById(targetId).orElse(null);
-            if (qg != null && qg.getMaxPlays() != null && qg.getMaxPlays() > 0) {
-                maxPlays = qg.getMaxPlays();
+            resolvedGroup = questionGroupRepository.findById(targetId).orElse(null);
+            if (resolvedGroup != null && resolvedGroup.getMaxPlays() != null && resolvedGroup.getMaxPlays() > 0) {
+                maxPlays = resolvedGroup.getMaxPlays();
             }
         } else {
             boolean questionInExam = examQuestions.stream()
@@ -733,9 +742,9 @@ public class SessionServiceImpl implements SessionService {
 
             Question q = questionRepository.findById(targetId).orElse(null);
             if (q != null && q.getQuestionGroupId() != null) {
-                QuestionGroup qg = questionGroupRepository.findById(q.getQuestionGroupId()).orElse(null);
-                if (qg != null && qg.getMaxPlays() != null && qg.getMaxPlays() > 0) {
-                    maxPlays = qg.getMaxPlays();
+                resolvedGroup = questionGroupRepository.findById(q.getQuestionGroupId()).orElse(null);
+                if (resolvedGroup != null && resolvedGroup.getMaxPlays() != null && resolvedGroup.getMaxPlays() > 0) {
+                    maxPlays = resolvedGroup.getMaxPlays();
                 }
             }
         }
@@ -757,11 +766,29 @@ public class SessionServiceImpl implements SessionService {
         session.setAudioPlayCounts(counts);
         examSessionRepository.save(session);
 
+        String signedOrPublicAudioUrl = null;
+        Long expiresInSeconds = null;
+        if (resolvedGroup != null) {
+            if (resolvedGroup.getAudioObjectKey() != null && !resolvedGroup.getAudioObjectKey().isBlank()) {
+                if (mediaStorageService == null) {
+                    throw new IllegalStateException("MediaStorageService chưa được cấu hình để cấp URL phát audio");
+                }
+                MediaStorageService.PresignedMediaUrl presigned =
+                        mediaStorageService.createPresignedGetUrl(resolvedGroup.getAudioObjectKey());
+                signedOrPublicAudioUrl = presigned.url();
+                expiresInSeconds = presigned.expiresInSeconds();
+            } else if (resolvedGroup.getAudioUrl() != null && !resolvedGroup.getAudioUrl().isBlank()) {
+                signedOrPublicAudioUrl = resolvedGroup.getAudioUrl();
+            }
+        }
+
         return AudioPlayResponse.builder()
                 .audioKey(audioKey)
                 .playCount(updated)
                 .maxPlays(maxPlays)
                 .allowed(true)
+                .audioUrl(signedOrPublicAudioUrl)
+                .expiresInSeconds(expiresInSeconds)
                 .build();
     }
 
@@ -1522,6 +1549,7 @@ public class SessionServiceImpl implements SessionService {
 
     private QuestionGroupResponse toQuestionGroupResponse(QuestionGroup g) {
         if (g == null) return null;
+        boolean audioProtected = g.getAudioObjectKey() != null && !g.getAudioObjectKey().isBlank();
         return QuestionGroupResponse.builder()
                 .id(g.getId())
                 .code(g.getCode())
@@ -1530,7 +1558,9 @@ public class SessionServiceImpl implements SessionService {
                 .passageText(g.getPassageText())
                 .passageHtml(g.getPassageHtml())
                 .imageUrl(g.getImageUrl())
-                .audioUrl(g.getAudioUrl())
+                .audioUrl(audioProtected ? null : g.getAudioUrl())
+                .audioObjectKey(null)
+                .audioProtected(audioProtected)
                 .audioDurationSec(g.getAudioDurationSec())
                 .maxPlays(g.getMaxPlays() != null ? g.getMaxPlays() : 2)
                 .build();

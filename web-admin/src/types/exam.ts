@@ -76,6 +76,8 @@ export interface QuestionGroupItem {
   passageHtml?: string;
   imageUrl?: string;
   audioUrl?: string;
+  audioObjectKey?: string;
+  audioProtected?: boolean;
   maxPlays?: number;
 }
 
@@ -92,6 +94,10 @@ export interface FullQuestionItem {
   cognitiveLevel: CognitiveLevel;
   difficulty: DifficultyLevel;
   questionText: string;
+  imageUrl?: string;
+  audioUrl?: string;
+  audioObjectKey?: string;
+  maxPlays?: number;
   explanation?: string;
   status: QuestionStatus;
   rawPoints?: number;

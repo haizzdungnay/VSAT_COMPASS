@@ -63,6 +63,9 @@ public class CreateQuestionRequest {
     @Size(max = 500)
     private String audioUrl;
 
+    @Size(max = 500)
+    private String audioObjectKey;
+
     private Integer audioDurationSec;
 
     private Integer maxPlays;
@@ -79,6 +82,12 @@ public class CreateQuestionRequest {
         if (audioUrl != null && !audioUrl.isBlank()) return audioUrl;
         if (questionGroup != null && questionGroup.getAudioUrl() != null) return questionGroup.getAudioUrl();
         return audioUrl;
+    }
+
+    public String resolveAudioObjectKey() {
+        if (audioObjectKey != null && !audioObjectKey.isBlank()) return audioObjectKey;
+        if (questionGroup != null && questionGroup.getAudioObjectKey() != null) return questionGroup.getAudioObjectKey();
+        return audioObjectKey;
     }
 
     public Integer resolveAudioDurationSec() {
@@ -101,6 +110,8 @@ public class CreateQuestionRequest {
     public static class QuestionGroupInput {
         @Size(max = 500)
         private String audioUrl;
+        @Size(max = 500)
+        private String audioObjectKey;
         private Integer audioDurationSec;
         private Integer maxPlays;
     }
