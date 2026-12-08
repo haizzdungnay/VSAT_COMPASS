@@ -8,7 +8,6 @@ import {
   fetchSessionQuestion,
   saveSessionAnswer,
   submitStudentSession,
-  fallbackSessionQuestions,
   reportSessionViolation,
   fetchSessionAnswers,
   fetchSessionAudioPlays,
@@ -259,11 +258,13 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
   const questionIds = useMemo(() => (
     session.orderedQuestionIds && session.orderedQuestionIds.length > 0
       ? session.orderedQuestionIds
-      : fallbackSessionQuestions.map(q => q.id)
+      : []
   ), [session.orderedQuestionIds]);
 
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [questionCache, setQuestionCache] = useState<Record<number, StudentQuestionContent>>({});
+  const [questionLoadError, setQuestionLoadError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState<number>(0);
   const [answers, setAnswers] = useState<Record<number, LocalAnswerState>>(() => {
     const local = getLocalSessionAnswers(session.id);
     const initial: Record<number, LocalAnswerState> = {};
@@ -449,18 +450,23 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     let isMounted = true;
     fetchSessionQuestion(session.id, currentQId)
       .then(q => {
-        if (isMounted && q) {
+        if (!isMounted) return;
+        if (q) {
+          setQuestionLoadError(null);
           setQuestionCache(prev => ({ ...prev, [currentQId]: q }));
+        } else {
+          setQuestionLoadError(`Không tìm thấy nội dung câu hỏi #${currentQId}.`);
         }
       })
       .catch((err: unknown) => {
-        console.warn('Load question failed:', err);
+        if (!isMounted) return;
+        setQuestionLoadError(err instanceof Error ? err.message : 'Không thể tải câu hỏi từ máy chủ.');
       });
 
     return () => {
       isMounted = false;
     };
-  }, [currentQId, session.id, questionCache]);
+  }, [currentQId, session.id, questionCache, retryToken]);
 
   // 3. Save Question Answer Function
   const persistAnswer = useCallback(async (qId: number, state?: LocalAnswerState) => {
@@ -912,7 +918,34 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       <div className="flex-1 flex overflow-hidden">
         {/* Left/Center Workspace */}
         <div className="flex-1 overflow-y-auto p-6 flex flex-col justify-between">
-          {loadingQuestion || !currentQuestion ? (
+          {questionIds.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center space-y-3">
+              <span className="material-symbols-outlined text-4xl text-rose-500">error</span>
+              <p className="text-sm font-semibold text-on-surface">Phiên thi chưa có danh sách câu hỏi hợp lệ.</p>
+              <button
+                type="button"
+                onClick={onExitLobby}
+                className="px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-bold"
+              >
+                Quay lại sảnh thi
+              </button>
+            </div>
+          ) : questionLoadError && !currentQuestion ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center space-y-3">
+              <span className="material-symbols-outlined text-4xl text-rose-500">cloud_off</span>
+              <p className="text-sm font-semibold text-rose-700">{questionLoadError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuestionLoadError(null);
+                  setRetryToken(t => t + 1);
+                }}
+                className="px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-bold"
+              >
+                Thử tải lại câu hỏi
+              </button>
+            </div>
+          ) : loadingQuestion || !currentQuestion ? (
             <div className="flex-1 flex flex-col items-center justify-center text-outline space-y-2">
               <span className="material-symbols-outlined text-4xl animate-spin text-primary">sync</span>
               <p className="text-sm">Đang tải nội dung câu hỏi #{currentIndex + 1}...</p>

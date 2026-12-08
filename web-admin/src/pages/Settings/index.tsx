@@ -1,16 +1,136 @@
 import React, { useState } from 'react';
+import {
+  changeMyPassword,
+  deleteMyAccount,
+  getStoredUser,
+  resolveMediaUrl,
+  updateMyProfile,
+  uploadMediaFile,
+  type AuthUser
+} from '../../services/api';
+import { useFeedback } from '../../components/common/useFeedback';
 
-export const SettingsPage: React.FC = () => {
-  const [maxViolations, setMaxViolations] = useState<number>(3);
-  const [audioMaxPlays, setAudioMaxPlays] = useState<number>(2);
-  const [mathDuration, setMathDuration] = useState<number>(90);
-  const [otherDuration, setOtherDuration] = useState<number>(60);
-  const [saved, setSaved] = useState<boolean>(false);
+interface SettingsPageProps {
+  currentUser?: AuthUser | null;
+  onUserUpdated?: (user: AuthUser) => void;
+  onAccountDeleted?: () => void;
+}
 
-  const handleSave = (e: React.FormEvent) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({
+  currentUser,
+  onUserUpdated,
+  onAccountDeleted
+}) => {
+  const { toast, confirm } = useFeedback();
+  const initialUser = currentUser ?? getStoredUser();
+
+  const [fullName, setFullName] = useState<string>(initialUser?.fullName || '');
+  const [email, setEmail] = useState<string>(initialUser?.email || '');
+  const [phone, setPhone] = useState<string>(initialUser?.phone || '');
+  const [avatarUrl, setAvatarUrl] = useState<string>(initialUser?.avatarUrl || '');
+  const [savingProfile, setSavingProfile] = useState<boolean>(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState<boolean>(false);
+
+  const [currentPassword, setCurrentPassword] = useState<string>('');
+  const [newPassword, setNewPassword] = useState<string>('');
+  const [confirmPassword, setConfirmPassword] = useState<string>('');
+  const [changingPassword, setChangingPassword] = useState<boolean>(false);
+
+  const [deletePassword, setDeletePassword] = useState<string>('');
+  const [deletingAccount, setDeletingAccount] = useState<boolean>(false);
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingAvatar(true);
+    try {
+      const result = await uploadMediaFile(file, 'AVATAR');
+      const nextUrl = result.previewUrl || result.url || '';
+      if (!nextUrl) {
+        throw new Error('Máy chủ không trả về đường dẫn ảnh.');
+      }
+      setAvatarUrl(nextUrl);
+      toast('success', 'Đã tải ảnh đại diện lên thành công. Nhấn "Lưu hồ sơ" để cập nhật.');
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : 'Tải ảnh đại diện thất bại.');
+    } finally {
+      setUploadingAvatar(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaved(true);
-    setTimeout(() => setSaved(false), 3000);
+    if (!fullName.trim()) {
+      toast('warning', 'Họ tên không được để trống.');
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      const updated = await updateMyProfile({
+        fullName: fullName.trim(),
+        email: email.trim() || undefined,
+        phone: phone.trim() || undefined,
+        avatarUrl: avatarUrl.trim() || undefined
+      });
+      onUserUpdated?.(updated);
+      toast('success', 'Đã cập nhật hồ sơ cá nhân.');
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : 'Cập nhật hồ sơ thất bại.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentPassword || !newPassword) {
+      toast('warning', 'Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.');
+      return;
+    }
+    if (newPassword.length < 8 || !/^(?=.*[a-zA-Z])(?=.*[0-9]).+$/.test(newPassword)) {
+      toast('warning', 'Mật khẩu mới phải có ít nhất 8 ký tự, gồm cả chữ và số.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast('warning', 'Mật khẩu xác nhận không khớp.');
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      await changeMyPassword({ oldPassword: currentPassword, newPassword });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      toast('success', 'Đổi mật khẩu thành công.');
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : 'Đổi mật khẩu thất bại.');
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    const ok = await confirm({
+      title: 'Xác nhận xóa tài khoản',
+      message:
+        'Hành động này sẽ vô hiệu hóa và xóa quyền truy cập tài khoản hiện tại trên V-SAT Compass. Bạn có chắc chắn muốn tiếp tục?',
+      confirmText: 'Xóa tài khoản',
+      cancelText: 'Hủy',
+      danger: true
+    });
+    if (!ok) return;
+
+    setDeletingAccount(true);
+    try {
+      await deleteMyAccount({ password: deletePassword || undefined });
+      toast('info', 'Tài khoản đã được xóa. Đang đăng xuất...');
+      onAccountDeleted?.();
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : 'Không thể xóa tài khoản.');
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   return (
@@ -22,7 +142,7 @@ export const SettingsPage: React.FC = () => {
             Cấu hình & Quy chuẩn
           </h1>
           <div className="text-xs text-on-surface-variant font-medium mt-1">
-            Quy chuẩn kỹ thuật khảo thí, barem điểm số và tham số hệ thống V-SAT 2026
+            Quy chuẩn kỹ thuật khảo thí, barem điểm số và thiết lập tài khoản cá nhân trên V-SAT 2026
           </div>
         </div>
       </div>
@@ -93,120 +213,172 @@ export const SettingsPage: React.FC = () => {
                 <td className="py-2.5 px-3.5 text-center font-mono text-primary font-black">25 câu</td>
                 <td className="py-2.5 px-3.5 text-center text-outline">-</td>
                 <td className="py-2.5 px-3.5 text-center font-mono text-primary font-black">150.0 đ</td>
-                <td className="py-2.5 px-3.5 text-primary font-medium">Thời gian: 90 phút (Toán) | 60 phút (6 môn còn lại)</td>
+                <td className="py-2.5 px-3.5 text-primary font-medium">Thời gian: 90 phút (Toán) | 60 phút (7 môn còn lại)</td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* System Settings Form */}
-      <form onSubmit={handleSave} className="p-6 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-5">
-        <div className="flex items-center justify-between">
+      {/* Real Profile Settings Form (PUT /auth/me) */}
+      <form onSubmit={handleSaveProfile} className="p-6 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-5">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
-            <div className="text-base font-bold text-on-surface">Tham số Vận hành Khảo thí</div>
-            <div className="text-xs text-on-surface-variant">Cấu hình thời lượng, giám sát gian lận và phát âm thanh nghe hiểu</div>
-          </div>
-          {saved && (
-            <div className="px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1 animate-fade-in">
-              <span className="material-symbols-outlined text-[16px]">check</span>
-              <span>Đã lưu cấu hình</span>
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-4 rounded-xl border border-outline-variant/30 bg-surface-container-low space-y-2">
-            <label className="text-xs font-bold text-on-surface flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-amber-600 text-[18px]">security</span>
-              <span>Giới hạn vi phạm Proctoring (Tự động nộp bài):</span>
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={1}
-                max={10}
-                value={maxViolations}
-                onChange={(e) => setMaxViolations(parseInt(e.target.value) || 3)}
-                className="w-24 px-3 py-1.5 rounded-lg border border-outline-variant/50 bg-surface font-mono font-bold text-sm outline-none focus:border-primary"
-              />
-              <span className="text-xs text-on-surface-variant font-medium">lần vi phạm (rời tab/thu nhỏ cửa sổ)</span>
-            </div>
-            <div className="text-[11px] text-outline">
-              Chuẩn P4 Anti-Cheat: Hệ thống tự động thu bài và chấm điểm khi thí sinh vi phạm đủ 3 lần.
+            <div className="text-base font-bold text-on-surface">Hồ sơ tài khoản</div>
+            <div className="text-xs text-on-surface-variant">
+              Cập nhật thông tin hiển thị và ảnh đại diện đồng bộ qua API xác thực
             </div>
           </div>
-
-          <div className="p-4 rounded-xl border border-outline-variant/30 bg-surface-container-low space-y-2">
-            <label className="text-xs font-bold text-on-surface flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-primary text-[18px]">volume_up</span>
-              <span>Số lượt nghe tối đa Audio Listening:</span>
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={1}
-                max={5}
-                value={audioMaxPlays}
-                onChange={(e) => setAudioMaxPlays(parseInt(e.target.value) || 2)}
-                className="w-24 px-3 py-1.5 rounded-lg border border-outline-variant/50 bg-surface font-mono font-bold text-sm outline-none focus:border-primary"
+          <div className="flex items-center gap-3">
+            {avatarUrl ? (
+              <img
+                src={resolveMediaUrl(avatarUrl) || avatarUrl}
+                alt={fullName || 'Avatar'}
+                className="w-11 h-11 rounded-full object-cover border border-outline-variant/40"
               />
-              <span className="text-xs text-on-surface-variant font-medium">lượt phát (mặc định 2 lượt)</span>
-            </div>
-            <div className="text-[11px] text-outline">
-              Áp dụng cho các câu hỏi phần Nghe môn Tiếng Anh chuẩn V-SAT 2026.
-            </div>
-          </div>
-
-          <div className="p-4 rounded-xl border border-outline-variant/30 bg-surface-container-low space-y-2">
-            <label className="text-xs font-bold text-on-surface flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-primary text-[18px]">timer</span>
-              <span>Thời lượng thi môn Toán học:</span>
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={30}
-                max={180}
-                step={5}
-                value={mathDuration}
-                onChange={(e) => setMathDuration(parseInt(e.target.value) || 90)}
-                className="w-24 px-3 py-1.5 rounded-lg border border-outline-variant/50 bg-surface font-mono font-bold text-sm outline-none focus:border-primary"
-              />
-              <span className="text-xs text-on-surface-variant font-medium">phút (chuẩn quy định 90 phút)</span>
-            </div>
-          </div>
-
-          <div className="p-4 rounded-xl border border-outline-variant/30 bg-surface-container-low space-y-2">
-            <label className="text-xs font-bold text-on-surface flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-primary text-[18px]">schedule</span>
-              <span>Thời lượng thi 6 môn khác (Lí, Hóa, Sinh, Sử, Địa, Anh):</span>
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={30}
-                max={120}
-                step={5}
-                value={otherDuration}
-                onChange={(e) => setOtherDuration(parseInt(e.target.value) || 60)}
-                className="w-24 px-3 py-1.5 rounded-lg border border-outline-variant/50 bg-surface font-mono font-bold text-sm outline-none focus:border-primary"
-              />
-              <span className="text-xs text-on-surface-variant font-medium">phút (chuẩn quy định 60 phút)</span>
-            </div>
+            ) : (
+              <div className="w-11 h-11 rounded-full bg-primary/10 text-primary flex items-center justify-center">
+                <span className="material-symbols-outlined text-[22px]">person</span>
+              </div>
+            )}
+            {initialUser?.role && initialUser.role !== 'STUDENT' && (
+              <label className="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/40 text-xs font-bold cursor-pointer transition-colors">
+                <span>{uploadingAvatar ? 'Đang tải...' : 'Đổi ảnh đại diện'}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleAvatarUpload}
+                  disabled={uploadingAvatar}
+                  className="hidden"
+                />
+              </label>
+            )}
           </div>
         </div>
 
-        <div className="flex justify-end pt-2">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-on-surface">Họ và tên</label>
+            <input
+              type="text"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              className="w-full h-10 px-3 rounded-lg border border-outline-variant/50 bg-surface-container-low text-sm outline-none focus:border-primary"
+              placeholder="Nguyễn Văn A"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-on-surface">Email liên hệ</label>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full h-10 px-3 rounded-lg border border-outline-variant/50 bg-surface-container-low text-sm outline-none focus:border-primary"
+              placeholder="email@example.com"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-on-surface">Số điện thoại</label>
+            <input
+              type="text"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full h-10 px-3 rounded-lg border border-outline-variant/50 bg-surface-container-low text-sm outline-none focus:border-primary"
+              placeholder="09xx xxx xxx"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end">
           <button
             type="submit"
-            className="px-5 py-2.5 rounded-xl bg-primary text-on-primary text-xs font-bold hover:bg-primary/90 transition-all flex items-center gap-1.5 shadow-sm"
+            disabled={savingProfile}
+            className="px-5 py-2.5 rounded-xl bg-primary text-on-primary text-xs font-bold hover:bg-primary/90 disabled:opacity-60 transition-all flex items-center gap-1.5 shadow-sm"
           >
             <span className="material-symbols-outlined text-[18px]">save</span>
-            <span>Lưu thiết lập hệ thống</span>
+            <span>{savingProfile ? 'Đang lưu...' : 'Lưu hồ sơ'}</span>
           </button>
         </div>
       </form>
+
+      {/* Change Password Form (PUT /auth/me/password) */}
+      <form onSubmit={handleChangePassword} className="p-6 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-5">
+        <div>
+          <div className="text-base font-bold text-on-surface">Đổi mật khẩu</div>
+          <div className="text-xs text-on-surface-variant">
+            Mật khẩu mới yêu cầu tối thiểu 8 ký tự, bao gồm cả chữ và số
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-on-surface">Mật khẩu hiện tại</label>
+            <input
+              type="password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              className="w-full h-10 px-3 rounded-lg border border-outline-variant/50 bg-surface-container-low text-sm outline-none focus:border-primary"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-on-surface">Mật khẩu mới</label>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="w-full h-10 px-3 rounded-lg border border-outline-variant/50 bg-surface-container-low text-sm outline-none focus:border-primary"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-on-surface">Xác nhận mật khẩu mới</label>
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full h-10 px-3 rounded-lg border border-outline-variant/50 bg-surface-container-low text-sm outline-none focus:border-primary"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={changingPassword}
+            className="px-5 py-2.5 rounded-xl bg-secondary text-on-secondary text-xs font-bold hover:opacity-90 disabled:opacity-60 transition-all flex items-center gap-1.5 shadow-sm"
+          >
+            <span className="material-symbols-outlined text-[18px]">lock_reset</span>
+            <span>{changingPassword ? 'Đang cập nhật...' : 'Cập nhật mật khẩu'}</span>
+          </button>
+        </div>
+      </form>
+
+      {/* Danger Zone (DELETE /auth/me) */}
+      <div className="p-6 rounded-2xl bg-rose-50/40 border border-rose-200/80 space-y-4">
+        <div>
+          <div className="text-base font-bold text-rose-800">Vùng nguy hiểm — Xóa tài khoản</div>
+          <div className="text-xs text-rose-700/80">
+            Nhập mật khẩu hiện tại (nếu tài khoản đăng nhập bằng mật khẩu) để xác nhận xóa tài khoản vĩnh viễn.
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <input
+            type="password"
+            value={deletePassword}
+            onChange={(e) => setDeletePassword(e.target.value)}
+            placeholder="Mật khẩu xác nhận (tùy chọn với tài khoản Google)"
+            className="flex-1 h-10 px-3 rounded-lg border border-rose-200 bg-white text-sm outline-none focus:border-rose-500"
+          />
+          <button
+            type="button"
+            disabled={deletingAccount}
+            onClick={handleDeleteAccount}
+            className="px-4 h-10 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5"
+          >
+            <span className="material-symbols-outlined text-[18px]">delete_forever</span>
+            <span>{deletingAccount ? 'Đang xóa...' : 'Xóa tài khoản'}</span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 };

@@ -11,7 +11,6 @@ import {
   fetchStudentSession,
   requestAiExplanation,
   createStudentTicket,
-  fallbackSessionQuestions,
   getLocalSessionAnswers,
   fetchSessionAnswers
 } from '../../services/api';
@@ -50,11 +49,13 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
   const [ticketMessage, setTicketMessage] = useState<string>('');
   const [ticketSending, setTicketSending] = useState<boolean>(false);
   const [ticketSuccess, setTicketSuccess] = useState<string | null>(null);
+  const [ticketError, setTicketError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const questionIds = useMemo(() => (
     currentSession.orderedQuestionIds && currentSession.orderedQuestionIds.length > 0
       ? currentSession.orderedQuestionIds
-      : fallbackSessionQuestions.map(q => q.id)
+      : []
   ), [currentSession.orderedQuestionIds]);
 
   const isScoreReleased = currentSession.scoreReleased !== false;
@@ -78,12 +79,14 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
           if (!isMounted) return;
           setAnswerKeys([]);
           setAnswersLocked(true);
+          setLoadError(null);
           const validQs = qsRes.filter((q): q is StudentQuestionContent => q !== null);
-          setQuestions(validQs.length > 0 ? validQs : fallbackSessionQuestions);
+          setQuestions(validQs);
           setStudentAnswers(serverAnswers || getLocalSessionAnswers(currentSession.id));
         })
         .catch((err: unknown) => {
-          console.warn('Load scorecard questions without keys error:', err);
+          if (!isMounted) return;
+          setLoadError(err instanceof Error ? err.message : 'Không thể tải danh sách câu hỏi bài thi.');
         })
         .finally(() => {
           if (isMounted) setLoading(false);
@@ -106,9 +109,10 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
     ])
       .then(([keysRes, qsRes, serverAnswers]) => {
         if (!isMounted) return;
+        setLoadError(null);
         setAnswerKeys(keysRes.questions || []);
         const validQs = qsRes.filter((q): q is StudentQuestionContent => q !== null);
-        setQuestions(validQs.length > 0 ? validQs : fallbackSessionQuestions);
+        setQuestions(validQs);
         if (serverAnswers) {
           setStudentAnswers(serverAnswers);
         } else {
@@ -116,7 +120,8 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
         }
       })
       .catch((err: unknown) => {
-        console.warn('Load scorecard data error:', err);
+        if (!isMounted) return;
+        setLoadError(err instanceof Error ? err.message : 'Không thể tải dữ liệu bảng điểm chi tiết.');
       })
       .finally(() => {
         if (isMounted) setLoading(false);
@@ -157,10 +162,12 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
         [questionId]: { text: res.explanation, loading: false }
       }));
     } catch (err: unknown) {
-      console.warn('Request AI explanation failed:', err);
       setAiExplanations(prev => ({
         ...prev,
-        [questionId]: { text: 'Không thể tải giải thích AI vào thời điểm này.', loading: false }
+        [questionId]: {
+          text: err instanceof Error ? err.message : 'Không thể tải giải thích AI vào thời điểm này.',
+          loading: false
+        }
       }));
     }
   };
@@ -169,11 +176,13 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
     setTicketModal({ isOpen: true, questionId, code });
     setTicketMessage('');
     setTicketSuccess(null);
+    setTicketError(null);
   };
 
   const handleSendTicket = async () => {
     if (!ticketMessage.trim() || !ticketModal.questionId) return;
     setTicketSending(true);
+    setTicketError(null);
     try {
       await createStudentTicket({
         questionId: ticketModal.questionId,
@@ -185,7 +194,7 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
         setTicketSuccess(null);
       }, 1800);
     } catch (err: unknown) {
-      console.warn('Send ticket error:', err);
+      setTicketError(err instanceof Error ? err.message : 'Gửi phản ánh thất bại, vui lòng thử lại.');
     } finally {
       setTicketSending(false);
     }
@@ -240,6 +249,13 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
             <span>Về sảnh thi</span>
           </button>
         </div>
+
+        {loadError && (
+          <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+            <span className="material-symbols-outlined text-[18px] text-rose-600">error</span>
+            <span>{loadError}</span>
+          </div>
+        )}
 
         {!isScoreReleased ? (
           <div className="p-6 rounded-2xl bg-amber-50 border border-amber-200 space-y-4">
@@ -775,6 +791,10 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                   placeholder="Nhập nội dung phản ánh tại đây..."
                   className="w-full p-3 rounded-xl border border-outline-variant/40 bg-surface text-on-surface text-xs focus:border-primary focus:ring-1 focus:ring-primary outline-none resize-none"
                 />
+
+                {ticketError && (
+                  <p className="text-xs text-rose-600 font-semibold">{ticketError}</p>
+                )}
 
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button

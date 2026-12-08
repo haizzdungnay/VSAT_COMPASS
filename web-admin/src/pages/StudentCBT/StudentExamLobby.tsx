@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { PublicExamSummary, PublicExamWindow, StudentSessionInfo, StudentExamMode } from '../../types/student-cbt';
 import { fetchPublicExams, fetchPublicExamWindows, startStudentSession } from '../../services/api';
 import { AdmissionPredictorWidget } from './AdmissionPredictorWidget';
@@ -10,6 +10,7 @@ interface StudentExamLobbyProps {
 const SUBJECT_FILTERS = [
   'Tất cả',
   'Toán học',
+  'Ngữ văn',
   'Vật lí',
   'Hóa học',
   'Sinh học',
@@ -23,31 +24,44 @@ export const StudentExamLobby: React.FC<StudentExamLobbyProps> = ({ onStartExam 
   const [windows, setWindows] = useState<PublicExamWindow[]>([]);
   const [selectedSubject, setSelectedSubject] = useState<string>('Tất cả');
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [startingId, setStartingId] = useState<number | null>(null);
   const [isProctoringEnabled, setIsProctoringEnabled] = useState<boolean>(false);
   const [startError, setStartError] = useState<string | null>(null);
 
+  const loadLobbyData = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [examsRes, windowsRes] = await Promise.all([
+        fetchPublicExams(0, 50),
+        fetchPublicExamWindows()
+      ]);
+      setExams(examsRes.content || []);
+      setWindows(windowsRes || []);
+    } catch (err: unknown) {
+      setLoadError(err instanceof Error ? err.message : 'Không thể tải danh sách đề thi và ca thi.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let isMounted = true;
-    const loadData = async () => {
-      try {
-        const [examsRes, windowsRes] = await Promise.all([
-          fetchPublicExams(0, 50),
-          fetchPublicExamWindows()
-        ]);
-        if (isMounted) {
-          setExams(examsRes.content || []);
-          setWindows(windowsRes || []);
-        }
-      } catch (err: unknown) {
-        console.warn('Load lobby data error:', err);
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
-      }
-    };
-    loadData();
+    Promise.all([fetchPublicExams(0, 50), fetchPublicExamWindows()])
+      .then(([examsRes, windowsRes]) => {
+        if (!isMounted) return;
+        setExams(examsRes.content || []);
+        setWindows(windowsRes || []);
+        setLoadError(null);
+      })
+      .catch((err: unknown) => {
+        if (!isMounted) return;
+        setLoadError(err instanceof Error ? err.message : 'Không thể tải danh sách đề thi và ca thi.');
+      })
+      .finally(() => {
+        if (isMounted) setLoading(false);
+      });
     return () => {
       isMounted = false;
     };
@@ -104,7 +118,7 @@ export const StudentExamLobby: React.FC<StudentExamLobbyProps> = ({ onStartExam 
             <span>Cấu trúc đề thi chuẩn V-SAT 2026 (4 phần — 25 câu — 150 điểm thô)</span>
           </div>
           <span className="text-xs text-outline font-medium">
-            Thời gian làm bài chuẩn: Toán 90 phút; Vật lí, Hóa học, Sinh học, Lịch sử, Địa lí, Tiếng Anh 60 phút
+            Thời gian làm bài chuẩn: Toán 90 phút; Ngữ văn, Vật lí, Hóa học, Sinh học, Lịch sử, Địa lí, Tiếng Anh 60 phút
           </span>
         </div>
 
@@ -219,6 +233,25 @@ export const StudentExamLobby: React.FC<StudentExamLobbyProps> = ({ onStartExam 
           <span>{isProctoringEnabled ? 'Giám sát: BẬT' : 'Bật chế độ Giám sát'}</span>
         </button>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between gap-3 text-sm"
+        >
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-[20px] text-rose-600">cloud_off</span>
+            <span className="font-medium">{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadLobbyData}
+            className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 transition-colors"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {startError && (
         <div

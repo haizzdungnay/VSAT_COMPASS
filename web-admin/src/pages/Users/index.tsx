@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import type { UserSummaryItem, UserRole, UserStatus } from '../../services/api';
 import { fetchUsers, lockUser, unlockUser, updateUserRole } from '../../services/api';
+import { useFeedback } from '../../components/common/useFeedback';
 
 const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'ALL', label: 'Tất cả vai trò' },
@@ -87,6 +88,7 @@ function formatDate(isoString: string | null): string {
 }
 
 export const UsersPage: React.FC = () => {
+  const { toast, confirm } = useFeedback();
   const [users, setUsers] = useState<UserSummaryItem[]>([]);
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -170,7 +172,13 @@ export const UsersPage: React.FC = () => {
   const handleLockToggle = async (user: UserSummaryItem) => {
     const isLocking = user.status !== 'LOCKED';
     const actionLabel = isLocking ? 'khóa' : 'mở khóa';
-    if (!window.confirm(`Bạn có chắc chắn muốn ${actionLabel} tài khoản "${user.full_name}" (${user.email})?`)) {
+    const confirmed = await confirm({
+      title: isLocking ? 'Khóa tài khoản' : 'Mở khóa tài khoản',
+      message: `Bạn có chắc chắn muốn ${actionLabel} tài khoản "${user.full_name}" (${user.email})?`,
+      confirmText: isLocking ? 'Khóa tài khoản' : 'Mở khóa',
+      danger: isLocking
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -182,10 +190,14 @@ export const UsersPage: React.FC = () => {
     setActionLoadingId(null);
 
     if (res.ok) {
-      setSuccessMessage(res.message || `Đã ${actionLabel} tài khoản thành công.`);
+      const msg = res.message || `Đã ${actionLabel} tài khoản thành công.`;
+      setSuccessMessage(msg);
+      toast('success', msg);
       await loadUsers();
     } else {
-      setErrorMessage(res.message || `Không thể ${actionLabel} tài khoản.`);
+      const msg = res.message || `Không thể ${actionLabel} tài khoản.`;
+      setErrorMessage(msg);
+      toast('error', msg);
     }
   };
 

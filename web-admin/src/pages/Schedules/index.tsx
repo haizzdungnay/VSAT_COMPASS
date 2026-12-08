@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import type { ExamScheduleItem, ExamItem, ResultReleasePolicy, DeliveryMode } from '../../types/exam';
 import { fetchSchedules, createSchedule, deleteSchedule, updateScheduleStatus, releaseScheduleResults, fetchExams } from '../../services/api';
+import { useFeedback } from '../../components/common/useFeedback';
 
 interface SchedulesPageProps {
   onViewSessions?: (windowId: number) => void;
 }
 
 export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) => {
+  const { toast, confirm } = useFeedback();
   const [schedules, setSchedules] = useState<ExamScheduleItem[]>([]);
   const [availableExams, setAvailableExams] = useState<ExamItem[]>([]);
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
@@ -84,40 +86,49 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
         allowOffline: false
       });
       setShowModal(false);
+      toast('success', 'Đã tạo ca thi mới thành công.');
       await refreshSchedules();
     } catch (err: any) {
-      alert(err?.message || 'Có lỗi xảy ra khi tạo ca thi');
+      toast('error', err?.message || 'Có lỗi xảy ra khi tạo ca thi');
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleDelete = async (id: number) => {
-    if (confirm('Bạn có chắc chắn muốn xóa ca thi này không?')) {
-      try {
-        await deleteSchedule(id);
-        await refreshSchedules();
-      } catch (err: any) {
-        alert(err?.message || 'Không thể xóa ca thi');
-      }
+    const confirmed = await confirm({
+      title: 'Xóa ca thi',
+      message: 'Bạn có chắc chắn muốn xóa ca thi này không?',
+      confirmText: 'Xóa ca thi',
+      danger: true
+    });
+    if (!confirmed) return;
+    try {
+      await deleteSchedule(id);
+      toast('success', 'Đã xóa ca thi.');
+      await refreshSchedules();
+    } catch (err: any) {
+      toast('error', err?.message || 'Không thể xóa ca thi');
     }
   };
 
   const handleStatusChange = async (id: number, newStatus: 'UPCOMING' | 'RUNNING' | 'CLOSED') => {
     try {
       await updateScheduleStatus(id, newStatus);
+      toast('success', 'Đã cập nhật trạng thái ca thi.');
       await refreshSchedules();
     } catch (err: any) {
-      alert(err?.message || 'Không thể đổi trạng thái ca thi');
+      toast('error', err?.message || 'Không thể đổi trạng thái ca thi');
     }
   };
 
   const handleToggleResultsRelease = async (id: number, released: boolean) => {
     try {
       await releaseScheduleResults(id, released);
+      toast('success', released ? 'Đã công bố kết quả ca thi.' : 'Đã tạm ẩn kết quả ca thi.');
       await refreshSchedules();
     } catch (err: any) {
-      alert(err?.message || 'Không thể cập nhật trạng thái công bố kết quả');
+      toast('error', err?.message || 'Không thể cập nhật trạng thái công bố kết quả');
     }
   };
 

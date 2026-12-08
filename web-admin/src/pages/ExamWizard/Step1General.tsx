@@ -14,19 +14,23 @@ export const Step1General: React.FC<Step1Props> = ({ exam, onChange }) => {
   const [gracePeriod, setGracePeriod] = useState<number>(exam.gracePeriodMinutes ?? 15);
   const [subjects, setSubjects] = useState<Array<{ id: number; code: string; name: string }>>(SUBJECTS);
   const [scoringProfiles, setScoringProfiles] = useState<ScoringProfileItem[]>([]);
+  const [metaError, setMetaError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    fetchSubjects().then(subs => {
-      if (active && subs.length > 0) {
-        setSubjects(subs);
-      }
-    });
-    fetchScoringProfiles().then(profiles => {
-      if (active) {
+    Promise.all([fetchSubjects(), fetchScoringProfiles()])
+      .then(([subs, profiles]) => {
+        if (!active) return;
+        if (subs.length > 0) {
+          setSubjects(subs);
+        }
         setScoringProfiles(profiles);
-      }
-    });
+        setMetaError(null);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setMetaError(err instanceof Error ? err.message : 'Không thể tải danh mục môn học và quy chuẩn chấm điểm.');
+      });
     return () => {
       active = false;
     };
@@ -43,6 +47,13 @@ export const Step1General: React.FC<Step1Props> = ({ exam, onChange }) => {
             Quy chuẩn V-SAT 2026
           </span>
         </div>
+
+        {metaError && (
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
+            <span className="material-symbols-outlined text-[18px]">error</span>
+            <span>{metaError}</span>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-space-md">
           <div className="space-y-1">

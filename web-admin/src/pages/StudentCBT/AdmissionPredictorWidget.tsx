@@ -42,9 +42,11 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
   const [activeTierTab, setActiveTierTab] = useState<'ALL' | AdmissionTier>('ALL');
   const [loading, setLoading] = useState<boolean>(false);
   const [data, setData] = useState<AdmissionPredictionResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const runPrediction = useCallback(async (scoreToPredict: number, comboToPredict: string, uniToPredict: string) => {
     setLoading(true);
+    setError(null);
     try {
       const res = await predictUniversityAdmission({
         totalScore: scoreToPredict,
@@ -53,7 +55,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
       });
       setData(res);
     } catch (err: unknown) {
-      console.warn('Prediction error:', err);
+      setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu dự đoán điểm chuẩn đại học.');
     } finally {
       setLoading(false);
     }
@@ -68,10 +70,11 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
     }).then(res => {
       if (!isCancelled) {
         setData(res);
+        setError(null);
       }
     }).catch(err => {
       if (!isCancelled) {
-        console.warn('Prediction error:', err);
+        setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu dự đoán điểm chuẩn đại học.');
       }
     });
     return () => {
@@ -199,6 +202,22 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
           </button>
         </div>
       </div>
+
+      {error && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <div className="flex items-center gap-2 font-medium">
+            <span className="material-symbols-outlined text-[18px] text-rose-600">error</span>
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleApplyPredict}
+            className="px-3 py-1 rounded-lg bg-rose-600 text-white font-bold hover:bg-rose-700 transition-colors"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {/* 3 Color Tier Summary Tabs */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">

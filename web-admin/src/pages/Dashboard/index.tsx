@@ -1,5 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { fetchExams, fetchBankQuestions } from '../../services/api';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  fetchAdminStats,
+  fetchBankQuestions,
+  fetchExams,
+  type AdminStats
+} from '../../services/api';
 import { AdmissionPredictorWidget } from '../StudentCBT/AdmissionPredictorWidget';
 
 interface DashboardProps {
@@ -7,33 +12,60 @@ interface DashboardProps {
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
-  const [examCount, setExamCount] = useState<number>(24);
-  const [questionCount, setQuestionCount] = useState<number>(1420);
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [bankQuestionCount, setBankQuestionCount] = useState<number | null>(null);
+  const [examListCount, setExamListCount] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [adminStats, exams, questions] = await Promise.all([
+        fetchAdminStats(),
+        fetchExams().catch(() => null),
+        fetchBankQuestions().catch(() => null)
+      ]);
+      setStats(adminStats);
+      setExamListCount(exams ? exams.length : null);
+      setBankQuestionCount(questions ? questions.length : null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Không thể tải số liệu thống kê hệ thống.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let isCancelled = false;
-    async function loadStats() {
-      try {
-        const [exams, questions] = await Promise.all([
-          fetchExams().catch(() => []),
-          fetchBankQuestions().catch(() => [])
-        ]);
-        if (!isCancelled) {
-          if (exams && exams.length > 0) setExamCount(exams.length);
-          if (questions && questions.length > 0) setQuestionCount(questions.length * 15);
-        }
-      } catch {
-        // fallback values preserved
-      } finally {
+    Promise.all([
+      fetchAdminStats(),
+      fetchExams().catch(() => null),
+      fetchBankQuestions().catch(() => null)
+    ])
+      .then(([adminStats, exams, questions]) => {
+        if (isCancelled) return;
+        setStats(adminStats);
+        setExamListCount(exams ? exams.length : null);
+        setBankQuestionCount(questions ? questions.length : null);
+        setLoadError(null);
+      })
+      .catch((err) => {
+        if (isCancelled) return;
+        setLoadError(err instanceof Error ? err.message : 'Không thể tải số liệu thống kê hệ thống.');
+      })
+      .finally(() => {
         if (!isCancelled) setLoading(false);
-      }
-    }
-    loadStats();
+      });
+
     return () => {
       isCancelled = true;
     };
   }, []);
+
+  const totalExamsDisplay = stats ? stats.totalExams : examListCount;
+  const recent7DaysTotal = stats?.sessionsLast7Days?.reduce((sum, count) => sum + (count || 0), 0) ?? 0;
 
   return (
     <div className="space-y-6">
@@ -60,7 +92,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('student-cbt')}
+                onClick={() => onNavigate('student-lobby')}
                 className="px-4 py-2 rounded-xl border border-primary/40 bg-primary/5 hover:bg-primary/10 text-primary text-xs font-bold transition-all flex items-center gap-1.5"
               >
                 <span className="material-symbols-outlined text-[18px]">laptop_mac</span>
@@ -81,9 +113,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           Trung tâm Điều hành V-SAT Compass
         </h3>
         <p className="text-sm text-on-surface-variant max-w-3xl leading-relaxed">
-          Nền tảng khảo thí số toàn diện hỗ trợ 7 môn thi trắc nghiệm khách quan chuẩn V-SAT 2026. Phân tích ma trận đánh giá năng lực, tối ưu độ tin cậy và phân hóa điểm số phục vụ xét tuyển đại học đa phương thức.
+          Nền tảng khảo thí số toàn diện hỗ trợ 8 môn thi trắc nghiệm khách quan chuẩn V-SAT 2026. Phân tích ma trận đánh giá năng lực, tối ưu độ tin cậy và phân hóa điểm số phục vụ xét tuyển đại học đa phương thức.
         </p>
       </div>
+
+      {loadError && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 text-rose-800 text-xs font-semibold">
+            <span className="material-symbols-outlined text-[20px] text-rose-600">error</span>
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadDashboard}
+            className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 transition-colors flex-shrink-0"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -93,53 +141,61 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             <span className="material-symbols-outlined text-primary text-xl">description</span>
           </div>
           <div className="text-2xl md:text-3xl font-black text-on-surface font-mono">
-            {loading ? '...' : examCount}
+            {loading ? '...' : totalExamsDisplay !== null ? totalExamsDisplay.toLocaleString('vi-VN') : '—'}
           </div>
-          <div className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1">
-            <span className="material-symbols-outlined text-xs">trending_up</span>
-            <span>+4 đề mới tuần này</span>
+          <div className="text-[11px] text-on-surface-variant font-semibold flex items-center gap-1">
+            <span className="material-symbols-outlined text-xs text-primary">quiz</span>
+            <span>
+              {bankQuestionCount !== null
+                ? `${bankQuestionCount.toLocaleString('vi-VN')} câu hỏi trong ngân hàng`
+                : 'Đồng bộ từ máy chủ khảo thí'}
+            </span>
           </div>
         </div>
 
         <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-2">
           <div className="flex items-center justify-between text-outline">
-            <span className="text-xs font-bold text-on-surface-variant">Ngân hàng câu hỏi</span>
-            <span className="material-symbols-outlined text-secondary text-xl">quiz</span>
+            <span className="text-xs font-bold text-on-surface-variant">Câu hỏi chờ duyệt</span>
+            <span className="material-symbols-outlined text-secondary text-xl">fact_check</span>
           </div>
           <div className="text-2xl md:text-3xl font-black text-on-surface font-mono">
-            {loading ? '...' : questionCount.toLocaleString()}
+            {loading ? '...' : stats ? stats.pendingQuestions.toLocaleString('vi-VN') : '—'}
           </div>
-          <div className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1">
-            <span className="material-symbols-outlined text-xs">check_circle</span>
-            <span>100% kiểm định KaTeX</span>
+          <div className="text-[11px] text-amber-700 font-semibold flex items-center gap-1">
+            <span className="material-symbols-outlined text-xs">report_problem</span>
+            <span>{stats ? `${stats.errorTickets} ticket báo lỗi đang mở` : 'Kiểm định nội dung'}</span>
           </div>
         </div>
 
         <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-2">
           <div className="flex items-center justify-between text-outline">
-            <span className="text-xs font-bold text-on-surface-variant">Ca thi trực tuyến</span>
+            <span className="text-xs font-bold text-on-surface-variant">Lượt thi hôm nay</span>
             <span className="material-symbols-outlined text-amber-600 text-xl">event_available</span>
           </div>
           <div className="text-2xl md:text-3xl font-black text-on-surface font-mono">
-            38
+            {loading ? '...' : stats ? stats.totalSessionsToday.toLocaleString('vi-VN') : '—'}
           </div>
           <div className="text-[11px] text-amber-700 font-semibold flex items-center gap-1">
             <span className="material-symbols-outlined text-xs">sensors</span>
-            <span>Giám sát Proctoring active</span>
+            <span>{stats ? `${recent7DaysTotal.toLocaleString('vi-VN')} lượt trong 7 ngày qua` : 'Giám sát Proctoring active'}</span>
           </div>
         </div>
 
         <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-2">
           <div className="flex items-center justify-between text-outline">
-            <span className="text-xs font-bold text-on-surface-variant">Lượt thí sinh thi</span>
+            <span className="text-xs font-bold text-on-surface-variant">Tổng người dùng</span>
             <span className="material-symbols-outlined text-primary text-xl">group</span>
           </div>
           <div className="text-2xl md:text-3xl font-black text-on-surface font-mono">
-            12,850
+            {loading ? '...' : stats ? stats.totalUsers.toLocaleString('vi-VN') : '—'}
           </div>
-          <div className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1">
-            <span className="material-symbols-outlined text-xs">trending_up</span>
-            <span>HUB, UEL, CTU, UFM, HCMUS, SGU</span>
+          <div className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
+            <span className="material-symbols-outlined text-xs">payments</span>
+            <span>
+              {stats
+                ? `Doanh thu hôm nay: ${stats.revenueToday.toLocaleString('vi-VN')}đ`
+                : 'Thống kê tài khoản thật'}
+            </span>
           </div>
         </div>
       </div>

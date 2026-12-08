@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import type { ExamItem } from '../types/exam';
 import { fetchExams, discardDraftExam, SUBJECTS } from '../services/api';
+import { useFeedback } from '../components/common/useFeedback';
 
 interface ExamListProps {
   onCreateClick: () => void;
@@ -8,6 +9,7 @@ interface ExamListProps {
 }
 
 export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick }) => {
+  const { toast, confirm } = useFeedback();
   const [exams, setExams] = useState<ExamItem[]>([]);
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('ALL');
@@ -58,14 +60,22 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
   }, [subjectFilter, statusFilter]);
 
   const handleDelete = async (id: number) => {
-    if (confirm('Bạn có chắc muốn xóa bản nháp đề thi này?')) {
-      try {
-        setApiError(null);
-        await discardDraftExam(id);
-        await loadExams();
-      } catch (err: unknown) {
-        setApiError(err instanceof Error ? err.message : 'Không thể xóa bản nháp đề thi');
-      }
+    const confirmed = await confirm({
+      title: 'Xóa bản nháp đề thi',
+      message: 'Bạn có chắc muốn xóa bản nháp đề thi này?',
+      confirmText: 'Xóa bản nháp',
+      danger: true
+    });
+    if (!confirmed) return;
+    try {
+      setApiError(null);
+      await discardDraftExam(id);
+      toast('success', 'Đã xóa bản nháp đề thi.');
+      await loadExams();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Không thể xóa bản nháp đề thi';
+      setApiError(msg);
+      toast('error', msg);
     }
   };
 
@@ -89,7 +99,7 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
             </span>
           </div>
           <p className="font-body-md text-body-md text-on-surface-variant">
-            Quản lý, thẩm định ma trận cấu trúc 25 câu (150 điểm) và xuất bản đề thi V-SAT cho 7 môn học
+            Quản lý, thẩm định ma trận cấu trúc 25 câu (150 điểm) và xuất bản đề thi V-SAT cho 8 môn học
           </p>
         </div>
 

@@ -136,7 +136,7 @@ export const QuestionBank: React.FC = () => {
             </span>
           </div>
           <p className="font-body-md text-body-md text-on-surface-variant">
-            Quản trị kho câu hỏi 4 dạng thức chuẩn khảo thí V-SAT cho 7 môn: Đúng/Sai, Trắc nghiệm 4 lựa chọn, Ghép hợp, Điền số
+            Quản trị kho câu hỏi 4 dạng thức chuẩn khảo thí V-SAT cho 8 môn: Đúng/Sai, Trắc nghiệm 4 lựa chọn, Ghép hợp, Điền số
           </p>
         </div>
 

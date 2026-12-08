@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { FullQuestionItem, QuestionType, CognitiveLevel, DifficultyLevel } from '../../types/exam';
 import { createBankQuestion, updateBankQuestion, uploadMediaFile, SUBJECTS, getSubjectNameById } from '../../services/api';
 import { MathView } from '../../components/MathView';
+import { useFeedback } from '../../components/common/useFeedback';
 
 interface ModalProps {
   isOpen: boolean;
@@ -90,11 +91,12 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
     }
   );
 
+  const { toast } = useFeedback();
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setConflictError(null);
     if (!questionText.trim()) {
-      alert('Vui lòng nhập nội dung câu hỏi!');
+      toast('warning', 'Vui lòng nhập nội dung câu hỏi!');
       return;
     }
 
