@@ -2446,6 +2446,7 @@ export async function fetchSessionQuestion(sessionId: number, questionId: number
           questionGroupId: q.questionGroupId,
           questionGroup: q.questionGroup,
           content: q.content || '',
+          imageUrl: q.imageUrl || null,
           questionType,
           difficulty: q.difficulty,
           order: q.order,
@@ -2471,7 +2472,8 @@ export async function fetchSessionQuestion(sessionId: number, questionId: number
             return {
               id: opt.id ?? idx + 1,
               optionLabel: opt.optionLabel || defaultLabel,
-              optionText
+              optionText,
+              imageUrl: opt.imageUrl || null
             };
           })
         };
@@ -2588,53 +2590,34 @@ export async function recordSessionAudioPlay(
   audioKey: string
 ): Promise<SessionAudioPlayResponse> {
   const storageKey = `vsat_audio_plays_${sessionId}`;
-  try {
-    const res = await authenticatedFetch(`${BASE_URL}/sessions/${sessionId}/audio-plays`, {
-      method: 'POST',
-      body: JSON.stringify({ audioKey })
-    });
-    if (res.status === 409) {
-      const errJson = await res.json().catch(() => ({}));
-      const err: any = new Error(errJson?.error?.message || errJson?.message || 'Đã hết lượt nghe cho phép (409 Conflict)');
-      err.status = 409;
-      throw err;
-    }
-    if (res.ok) {
-      const json = await res.json();
-      if (json?.data) {
-        const result: SessionAudioPlayResponse = json.data;
-        try {
-          const raw = sessionStorage.getItem(storageKey);
-          const existing = raw ? JSON.parse(raw) : {};
-          existing[audioKey] = result.playCount;
-          sessionStorage.setItem(storageKey, JSON.stringify(existing));
-        } catch {}
-        return result;
-      }
-    }
-  } catch (err: any) {
-    if (err?.status === 409) throw err;
-    console.warn(`[recordSessionAudioPlay(${sessionId})] backend offline/failed:`, err);
+  const res = await authenticatedFetch(`${BASE_URL}/sessions/${sessionId}/audio-plays`, {
+    method: 'POST',
+    body: JSON.stringify({ audioKey })
+  });
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    const defaultMsg = res.status === 409
+      ? 'Đã hết lượt nghe cho phép (409 Conflict)'
+      : `Không thể ghi nhận lượt nghe audio (HTTP ${res.status})`;
+    const err: any = new Error(errJson?.error?.message || errJson?.message || defaultMsg);
+    err.status = res.status;
+    throw err;
   }
 
-  // Offline fallback
-  let currentPlays = 0;
+  const json = await res.json();
+  const result = json?.data as SessionAudioPlayResponse | undefined;
+  if (!result) {
+    throw new Error('Phản hồi audio không hợp lệ từ server');
+  }
+
   try {
     const raw = sessionStorage.getItem(storageKey);
     const existing = raw ? JSON.parse(raw) : {};
-    currentPlays = (existing[audioKey] || 0) + 1;
-    existing[audioKey] = currentPlays;
+    existing[result.audioKey || audioKey] = result.playCount;
     sessionStorage.setItem(storageKey, JSON.stringify(existing));
-  } catch {
-    currentPlays = 1;
-  }
-
-  return {
-    audioKey,
-    playCount: currentPlays,
-    maxPlays: 2,
-    allowed: currentPlays <= 2
-  };
+  } catch {}
+  return result;
 }
 
 export async function submitStudentSession(sessionId: number): Promise<StudentSessionInfo> {

@@ -16,6 +16,7 @@ public class MediaProperties {
     private long maxAudioBytes = 10L * 1024 * 1024;
     private String allowedUrlHosts = "";
     private String avatarAllowedUrlHosts = "lh3.googleusercontent.com";
+    private boolean requireUrlHostAllowlist = false;
     private Storage storage = new Storage();
 
     @Getter

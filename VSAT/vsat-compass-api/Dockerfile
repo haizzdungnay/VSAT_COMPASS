@@ -23,7 +23,9 @@ RUN ./gradlew bootJar --no-daemon -x test
 FROM eclipse-temurin:17-jre-alpine
 WORKDIR /app
 
-RUN addgroup -S vsat && adduser -S vsat -G vsat
+RUN addgroup -S vsat && adduser -S vsat -G vsat \
+    && mkdir -p /var/lib/vsat-media \
+    && chown -R vsat:vsat /var/lib/vsat-media
 COPY --from=build /app/build/libs/*.jar app.jar
 RUN chown vsat:vsat app.jar
 USER vsat

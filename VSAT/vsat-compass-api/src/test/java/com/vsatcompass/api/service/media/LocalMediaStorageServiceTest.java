@@ -84,6 +84,14 @@ class LocalMediaStorageServiceTest {
     }
 
     @Test
+    @DisplayName("Rejects blank jwtSecret on startup (fail-fast)")
+    void constructor_blankJwtSecret_throwsIllegalState() {
+        MediaProperties props = new MediaProperties();
+        assertThatThrownBy(() -> new LocalMediaStorageService(props, "   "))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     @DisplayName("Rejects path traversal in object keys")
     void pathTraversal_isRejected() {
         assertThatThrownBy(() -> storageService.uploadPublic("../../outside.png", new byte[]{1, 2}, "image/png"))

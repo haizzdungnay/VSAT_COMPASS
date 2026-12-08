@@ -104,6 +104,7 @@ app:
     max-audio-bytes: ${MEDIA_MAX_AUDIO_BYTES:10485760}
     allowed-url-hosts: ${MEDIA_ALLOWED_URL_HOSTS:}
     avatar-allowed-url-hosts: ${MEDIA_AVATAR_ALLOWED_URL_HOSTS:lh3.googleusercontent.com}
+    require-url-host-allowlist: ${MEDIA_REQUIRE_URL_HOST_ALLOWLIST:false}
     storage:
       provider: ${MEDIA_STORAGE_PROVIDER:local}
       local-dir: ${MEDIA_LOCAL_DIR:./uploads}
@@ -215,6 +216,8 @@ app:
     log-sensitive-codes: false
   auth:
     require-email-verified-for-purchase: ${REQUIRE_EMAIL_VERIFIED_FOR_PURCHASE:true}
+  media:
+    require-url-host-allowlist: ${MEDIA_REQUIRE_URL_HOST_ALLOWLIST:true}
 
 logging:
   level:

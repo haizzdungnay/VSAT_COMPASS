@@ -47,9 +47,9 @@ class MediaFileValidatorTest {
     }
 
     @Test
-    @DisplayName("Accepts valid MP3 with ID3 header or MPEG frame sync")
+    @DisplayName("Accepts valid MP3 with 10-byte ID3v2 header or MPEG Layer III frame sync")
     void validate_validMp3_succeeds() {
-        byte[] id3Mp3 = new byte[]{'I', 'D', '3', 0x03, 0x00, 0x00};
+        byte[] id3Mp3 = new byte[]{'I', 'D', '3', 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10};
         byte[] frameMp3 = new byte[]{(byte) 0xFF, (byte) 0xFB, (byte) 0x90, 0x64};
 
         var r1 = validator.validate(new MockMultipartFile("file", "part1.mp3", "audio/mpeg", id3Mp3), MediaCategory.EXAM_AUDIO);
@@ -59,6 +59,21 @@ class MediaFileValidatorTest {
         assertThat(r1.extension()).isEqualTo("mp3");
         assertThat(r2.contentType()).isEqualTo("audio/mpeg");
         assertThat(r2.extension()).isEqualTo("mp3");
+    }
+
+    @Test
+    @DisplayName("Rejects truncated 2-byte MP3 sync, non-Layer-III frames, and reserved bitrate/samplerate headers")
+    void validate_rejectsFakeMp3Headers() {
+        byte[] twoBytes = new byte[]{(byte) 0xFF, (byte) 0xFB};
+        byte[] layerOne = new byte[]{(byte) 0xFF, (byte) 0xFE, (byte) 0x90, 0x00};
+        byte[] reservedBitrate = new byte[]{(byte) 0xFF, (byte) 0xFB, (byte) 0xFC, 0x00};
+
+        for (byte[] bad : new byte[][]{twoBytes, layerOne, reservedBitrate}) {
+            assertThatThrownBy(() -> validator.validate(
+                    new MockMultipartFile("file", "bad.mp3", "audio/mpeg", bad), MediaCategory.EXAM_AUDIO))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(ex -> assertThat(((AppException) ex).getCode()).isEqualTo("MEDIA_INVALID_FILE_TYPE"));
+        }
     }
 
     @Test
@@ -82,7 +97,7 @@ class MediaFileValidatorTest {
     @DisplayName("Rejects category mismatch (MP3 uploaded as image or PNG uploaded as audio)")
     void validate_categoryMismatch_throwsBadRequest() {
         byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
-        byte[] mp3 = new byte[]{'I', 'D', '3', 0x03, 0x00};
+        byte[] mp3 = new byte[]{'I', 'D', '3', 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10};
 
         assertThatThrownBy(() -> validator.validate(
                 new MockMultipartFile("file", "track.mp3", "audio/mpeg", mp3), MediaCategory.QUESTION_IMAGE))

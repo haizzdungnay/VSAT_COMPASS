@@ -255,10 +255,16 @@ public class SessionServiceImpl implements SessionService {
             }
         }
 
+        boolean allowProtectedAudioPreview = false;
+        if (session.getStatus() == SessionStatus.SUBMITTED || session.getStatus() == SessionStatus.TIMED_OUT) {
+            allowProtectedAudioPreview = evaluateResultAccess(session).answersReleased();
+        }
+        final boolean finalAllowProtectedAudioPreview = allowProtectedAudioPreview;
+
         QuestionGroupResponse group = null;
         if (question.getQuestionGroupId() != null) {
             group = questionGroupRepository.findById(question.getQuestionGroupId())
-                    .map(this::toQuestionGroupResponse)
+                    .map(g -> toQuestionGroupResponse(g, finalAllowProtectedAudioPreview))
                     .orElse(null);
         }
 
@@ -289,6 +295,7 @@ public class SessionServiceImpl implements SessionService {
                 .questionGroupId(question.getQuestionGroupId())
                 .questionGroup(group)
                 .content(question.getQuestionText())
+                .imageUrl(question.getImageUrl())
                 .questionType(question.getQuestionType())
                 .difficulty(question.getDifficulty())
                 .order(effectiveOrder)
@@ -749,6 +756,10 @@ public class SessionServiceImpl implements SessionService {
             }
         }
 
+        String canonicalKey = resolvedGroup != null
+                ? ("g:" + resolvedGroup.getId())
+                : audioKey;
+
         Map<String, Integer> counts = session.getAudioPlayCounts();
         if (counts == null) {
             counts = new HashMap<>();
@@ -756,13 +767,13 @@ public class SessionServiceImpl implements SessionService {
             counts = new HashMap<>(counts);
         }
 
-        int current = counts.getOrDefault(audioKey, 0);
+        int current = counts.getOrDefault(canonicalKey, 0);
         if (current >= maxPlays) {
             throw AppException.conflict("Đã hết số lượt nghe tối đa (" + maxPlays + " lượt) cho phần nghe này");
         }
 
         int updated = current + 1;
-        counts.put(audioKey, updated);
+        counts.put(canonicalKey, updated);
         session.setAudioPlayCounts(counts);
         examSessionRepository.save(session);
 
@@ -783,7 +794,7 @@ public class SessionServiceImpl implements SessionService {
         }
 
         return AudioPlayResponse.builder()
-                .audioKey(audioKey)
+                .audioKey(canonicalKey)
                 .playCount(updated)
                 .maxPlays(maxPlays)
                 .allowed(true)
@@ -1191,6 +1202,7 @@ public class SessionServiceImpl implements SessionService {
                 .id(option.getId())
                 .optionLabel(option.getOptionLabel())
                 .content(content)
+                .imageUrl(option.getImageUrl())
                 .order(option.getDisplayOrder())
                 .build();
     }
@@ -1548,8 +1560,18 @@ public class SessionServiceImpl implements SessionService {
 
 
     private QuestionGroupResponse toQuestionGroupResponse(QuestionGroup g) {
+        return toQuestionGroupResponse(g, false);
+    }
+
+    private QuestionGroupResponse toQuestionGroupResponse(QuestionGroup g, boolean allowProtectedAudioPreview) {
         if (g == null) return null;
         boolean audioProtected = g.getAudioObjectKey() != null && !g.getAudioObjectKey().isBlank();
+        String audioUrl = g.getAudioUrl();
+        if (audioProtected) {
+            audioUrl = (allowProtectedAudioPreview && mediaStorageService != null)
+                    ? mediaStorageService.createPresignedGetUrl(g.getAudioObjectKey()).url()
+                    : null;
+        }
         return QuestionGroupResponse.builder()
                 .id(g.getId())
                 .code(g.getCode())
@@ -1558,7 +1580,7 @@ public class SessionServiceImpl implements SessionService {
                 .passageText(g.getPassageText())
                 .passageHtml(g.getPassageHtml())
                 .imageUrl(g.getImageUrl())
-                .audioUrl(audioProtected ? null : g.getAudioUrl())
+                .audioUrl(audioUrl)
                 .audioObjectKey(null)
                 .audioProtected(audioProtected)
                 .audioDurationSec(g.getAudioDurationSec())

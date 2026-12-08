@@ -16,5 +16,6 @@ public class QuestionOptionContentResponse {
     private Long id;
     private String optionLabel;
     private String content;
+    private String imageUrl;
     private Integer order;
 }

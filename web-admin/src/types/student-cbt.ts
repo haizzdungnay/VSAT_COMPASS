@@ -67,6 +67,7 @@ export interface QuestionOption {
   id: number;
   optionLabel: string;
   optionText: string;
+  imageUrl?: string | null;
 }
 
 export interface QuestionGroupContent {
@@ -75,6 +76,7 @@ export interface QuestionGroupContent {
   title?: string;
   passageText?: string;
   passageHtml?: string;
+  imageUrl?: string | null;
   audioUrl?: string | null;
   audioProtected?: boolean;
   audioDurationSec?: number | null;
@@ -97,6 +99,7 @@ export interface StudentQuestionContent {
   questionGroupId?: number;
   questionGroup?: QuestionGroupContent;
   content: string;
+  imageUrl?: string | null;
   questionType: StudentQuestionType;
   difficulty?: string;
   order?: number;

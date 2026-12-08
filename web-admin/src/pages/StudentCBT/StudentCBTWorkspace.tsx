@@ -54,31 +54,37 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastValidTimeRef = useRef<number>(0);
-  const [resolvedSrc, setResolvedSrc] = useState<string>(audioUrl || '');
+  const isRequestingPlayRef = useRef<boolean>(false);
+  const [presignedSrc, setPresignedSrc] = useState<string>('');
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isRequestingPlay, setIsRequestingPlay] = useState<boolean>(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(durationSec || 0);
 
-  useEffect(() => {
-    setResolvedSrc(audioUrl || '');
-  }, [audioKey, audioUrl]);
-
+  const effectiveSrc = presignedSrc || audioUrl || '';
   const allowedPlays = maxPlays && maxPlays > 0 ? maxPlays : 2;
   const isExhausted = playCount >= allowedPlays;
+  const isPlayButtonDisabled = (isExhausted && !isPlaying && currentTime === 0) || isRequestingPlay;
 
   const togglePlay = async () => {
     if (!audioRef.current) return;
-    if (isExhausted) return;
+    if (isRequestingPlayRef.current) return;
+    if (isExhausted && !isPlaying && currentTime === 0) return;
+
+    setAudioError(null);
 
     if (isPlaying) {
       audioRef.current.pause();
       setIsPlaying(false);
     } else {
+      isRequestingPlayRef.current = true;
+      setIsRequestingPlay(true);
       try {
-        if (!resolvedSrc || currentTime === 0 || audioRef.current.ended) {
+        if (!effectiveSrc || currentTime === 0 || audioRef.current.ended) {
           const freshUrl = await onIncrementPlay();
           if (typeof freshUrl === 'string' && freshUrl.trim()) {
-            setResolvedSrc(freshUrl);
+            setPresignedSrc(freshUrl);
             audioRef.current.src = freshUrl;
             audioRef.current.load();
           }
@@ -87,8 +93,12 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
           await audioRef.current.play();
           setIsPlaying(true);
         }
-      } catch (err: unknown) {
-        console.warn('Audio play error:', err);
+      } catch (err: any) {
+        setIsPlaying(false);
+        setAudioError(err?.message || 'Không thể phát tệp audio. Vui lòng thử lại.');
+      } finally {
+        isRequestingPlayRef.current = false;
+        setIsRequestingPlay(false);
       }
     }
   };
@@ -139,12 +149,16 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
     <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 space-y-3">
       <audio
         ref={audioRef}
-        key={audioKey || resolvedSrc}
-        src={resolvedSrc || undefined}
+        key={audioKey || effectiveSrc}
+        src={effectiveSrc || undefined}
         onTimeUpdate={handleTimeUpdate}
         onSeeking={handleSeeking}
         onEnded={handleEnded}
         onLoadedMetadata={handleLoadedMetadata}
+        onError={() => {
+          setIsPlaying(false);
+          setAudioError('Không thể phát tệp audio (liên kết có thể đã hết hạn, vui lòng thử lại hoặc tải lại trang).');
+        }}
         preload={audioProtected ? 'none' : 'metadata'}
       />
 
@@ -187,9 +201,9 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
         <button
           type="button"
           onClick={togglePlay}
-          disabled={isExhausted}
+          disabled={isPlayButtonDisabled}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-xs ${
-            isExhausted
+            isPlayButtonDisabled
               ? 'bg-surface-container-high text-outline cursor-not-allowed opacity-60'
               : isPlaying
               ? 'bg-amber-600 hover:bg-amber-700 text-white'
@@ -197,20 +211,24 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
           }`}
         >
           <span className="material-symbols-outlined text-[18px]">
-            {isExhausted ? 'volume_off' : isPlaying ? 'pause' : 'play_arrow'}
+            {isExhausted && !isPlaying && currentTime === 0 ? 'volume_off' : isPlaying ? 'pause' : 'play_arrow'}
           </span>
           <span>
-            {isExhausted
+            {isRequestingPlay
+              ? 'Đang tải audio...'
+              : isExhausted && !isPlaying && currentTime === 0
               ? 'Đã hết lượt nghe cho phép'
               : isPlaying
               ? 'Tạm dừng bài nghe'
+              : currentTime > 0
+              ? 'Tiếp tục nghe'
               : playCount > 0
               ? 'Nghe lại bài'
               : 'Bắt đầu nghe'}
           </span>
         </button>
 
-        {isExhausted ? (
+        {isExhausted && !isPlaying && currentTime === 0 ? (
           <span className="text-xs text-rose-700 font-semibold flex items-center gap-1">
             <span className="material-symbols-outlined text-[16px]">lock</span>
             Đã hết lượt nghe cho phép
@@ -221,6 +239,12 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
           </span>
         )}
       </div>
+
+      {audioError && (
+        <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 font-medium">
+          {audioError}
+        </div>
+      )}
     </div>
   );
 };
@@ -329,11 +353,6 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
         setAudioPlayCounts(prev => ({
           ...prev,
           [key]: maxPlays
-        }));
-      } else {
-        setAudioPlayCounts(prev => ({
-          ...prev,
-          [key]: (prev[key] || 0) + 1
         }));
       }
       throw err;
@@ -963,6 +982,14 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                     <div className="text-sm leading-relaxed text-on-surface">
                       <MathView content={currentQuestion.questionGroup.passageText || ''} />
                     </div>
+
+                    {currentQuestion.questionGroup.imageUrl && (
+                      <img
+                        src={currentQuestion.questionGroup.imageUrl}
+                        alt="Hình minh họa ngữ liệu"
+                        className="max-h-64 rounded-xl border border-outline-variant/30 object-contain bg-white"
+                      />
+                    )}
                   </div>
 
                   {/* Right Column: Question Content & Answering Area */}
@@ -970,6 +997,14 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                     <div className="text-base font-medium text-on-surface leading-relaxed">
                       <MathView content={currentQuestion.content} />
                     </div>
+
+                    {currentQuestion.imageUrl && (
+                      <img
+                        src={currentQuestion.imageUrl}
+                        alt="Hình minh họa câu hỏi"
+                        className="max-h-72 rounded-xl border border-outline-variant/30 object-contain bg-white"
+                      />
+                    )}
 
                     {renderAnswerWidget()}
                   </div>
@@ -993,6 +1028,14 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                   <div className="text-base md:text-lg font-medium text-on-surface leading-relaxed">
                     <MathView content={currentQuestion.content} />
                   </div>
+
+                  {currentQuestion.imageUrl && (
+                    <img
+                      src={currentQuestion.imageUrl}
+                      alt="Hình minh họa câu hỏi"
+                      className="max-h-80 rounded-xl border border-outline-variant/30 object-contain bg-white"
+                    />
+                  )}
 
                   {renderAnswerWidget()}
                 </div>
@@ -1269,8 +1312,15 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                 >
                   {opt.optionLabel || String.fromCharCode(65 + optIndex)}
                 </div>
-                <div className="flex-1 text-sm md:text-base leading-relaxed pt-0.5">
+                <div className="flex-1 text-sm md:text-base leading-relaxed pt-0.5 space-y-2">
                   <MathView content={opt.optionText} />
+                  {opt.imageUrl && (
+                    <img
+                      src={opt.imageUrl}
+                      alt={`Hình minh họa phương án ${opt.optionLabel || String.fromCharCode(65 + optIndex)}`}
+                      className="max-h-40 rounded-lg border border-outline-variant/30 object-contain bg-white"
+                    />
+                  )}
                 </div>
                 <span className="hidden sm:inline-block text-[10px] font-mono text-outline px-1.5 py-0.5 rounded bg-surface-container-low border border-outline-variant/30">
                   Phím {shortcutKey}

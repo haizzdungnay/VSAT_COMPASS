@@ -10,7 +10,6 @@ import com.vsatcompass.api.entity.enums.QuestionStatus;
 import com.vsatcompass.api.entity.enums.QuestionType;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.*;
-import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.service.QuestionImportService;
 import com.vsatcompass.api.service.media.MediaUrlValidator;
 import com.vsatcompass.api.util.VsatFormatRules;

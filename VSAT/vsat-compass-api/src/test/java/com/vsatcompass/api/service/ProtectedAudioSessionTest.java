@@ -5,15 +5,20 @@ import com.vsatcompass.api.dto.response.AudioPlayResponse;
 import com.vsatcompass.api.dto.response.SessionQuestionContentResponse;
 import com.vsatcompass.api.entity.ExamQuestion;
 import com.vsatcompass.api.entity.ExamSession;
+import com.vsatcompass.api.entity.ExamWindow;
 import com.vsatcompass.api.entity.Question;
 import com.vsatcompass.api.entity.QuestionGroup;
+import com.vsatcompass.api.entity.QuestionOption;
 import com.vsatcompass.api.entity.enums.Difficulty;
+import com.vsatcompass.api.entity.enums.ExamDeliveryMode;
 import com.vsatcompass.api.entity.enums.QuestionType;
+import com.vsatcompass.api.entity.enums.ResultReleasePolicy;
 import com.vsatcompass.api.entity.enums.SessionMode;
 import com.vsatcompass.api.entity.enums.SessionStatus;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamQuestionRepository;
 import com.vsatcompass.api.repository.ExamSessionRepository;
+import com.vsatcompass.api.repository.ExamWindowRepository;
 import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
@@ -67,6 +72,9 @@ class ProtectedAudioSessionTest {
     @Mock
     private MediaStorageService mediaStorageService;
 
+    @Mock
+    private ExamWindowRepository examWindowRepository;
+
     @InjectMocks
     private SessionServiceImpl sessionService;
 
@@ -78,6 +86,7 @@ class ProtectedAudioSessionTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(sessionService, "mediaStorageService", mediaStorageService);
+        ReflectionTestUtils.setField(sessionService, "examWindowRepository", examWindowRepository);
 
         session = ExamSession.builder()
                 .id(100L)
@@ -108,6 +117,7 @@ class ProtectedAudioSessionTest {
                 .difficulty(Difficulty.MEDIUM)
                 .questionType(QuestionType.SINGLE_CHOICE)
                 .questionText("What does the speaker decide to do?")
+                .imageUrl("https://cdn.vsatcompass.vn/images/questions/q501.png")
                 .build();
 
         examQuestion = ExamQuestion.builder()
@@ -125,16 +135,110 @@ class ProtectedAudioSessionTest {
         when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(10L)).thenReturn(List.of(examQuestion));
         when(questionRepository.findById(501L)).thenReturn(Optional.of(listeningQuestion));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(501L))
-                .thenReturn(Collections.emptyList());
+                .thenReturn(List.of(QuestionOption.builder()
+                        .id(901L)
+                        .questionId(501L)
+                        .optionLabel("A")
+                        .optionText("Go home")
+                        .imageUrl("https://cdn.vsatcompass.vn/images/questions/optA.png")
+                        .isCorrect(true)
+                        .displayOrder(1)
+                        .build()));
         when(questionGroupRepository.findById(55L)).thenReturn(Optional.of(protectedGroup));
 
         SessionQuestionContentResponse res = sessionService.getQuestionForSession(100L, 501L, 1L);
 
+        assertThat(res.getImageUrl()).isEqualTo("https://cdn.vsatcompass.vn/images/questions/q501.png");
+        assertThat(res.getOptions()).hasSize(1);
+        assertThat(res.getOptions().get(0).getImageUrl()).isEqualTo("https://cdn.vsatcompass.vn/images/questions/optA.png");
         assertThat(res.getQuestionGroup()).isNotNull();
         assertThat(res.getQuestionGroup().getAudioProtected()).isTrue();
         assertThat(res.getQuestionGroup().getAudioUrl()).isNull();
         assertThat(res.getQuestionGroup().getAudioObjectKey()).isNull();
         assertThat(res.getQuestionGroup().getMaxPlays()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("recordAudioPlay normalizes g:{groupId} and q:{questionId} to canonical key so maxPlays cannot be bypassed")
+    void recordAudioPlay_canonicalizesGroupAndQuestionKeys() {
+        Question secondQuestionInSameGroup = Question.builder()
+                .id(502L)
+                .questionCode("ENG-L-02")
+                .subjectId(2L)
+                .questionGroupId(55L)
+                .difficulty(Difficulty.MEDIUM)
+                .questionType(QuestionType.SINGLE_CHOICE)
+                .questionText("Second question in group 55")
+                .build();
+        ExamQuestion eq2 = ExamQuestion.builder()
+                .id(2L)
+                .examId(10L)
+                .questionId(502L)
+                .questionOrder(2)
+                .build();
+
+        when(examSessionRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(session));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(10L))
+                .thenReturn(List.of(examQuestion, eq2));
+        when(questionRepository.findById(501L)).thenReturn(Optional.of(listeningQuestion));
+        when(questionRepository.findById(502L)).thenReturn(Optional.of(secondQuestionInSameGroup));
+        when(questionGroupRepository.findById(55L)).thenReturn(Optional.of(protectedGroup));
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(mediaStorageService.createPresignedGetUrl("audio/exams/2026/12/part1.mp3"))
+                .thenReturn(new MediaStorageService.PresignedMediaUrl(
+                        "https://r2.example.com/private/audio/exams/2026/12/part1.mp3?X-Amz-Expires=180",
+                        180L));
+
+        SessionRequest.RecordAudioPlay reqGroup = new SessionRequest.RecordAudioPlay();
+        reqGroup.setAudioKey("g:55");
+        AudioPlayResponse play1 = sessionService.recordAudioPlay(100L, 1L, reqGroup);
+        assertThat(play1.getAudioKey()).isEqualTo("g:55");
+        assertThat(play1.getPlayCount()).isEqualTo(1);
+
+        // Switching to q:501 for the same group shares the same canonical counter
+        SessionRequest.RecordAudioPlay reqQ1 = new SessionRequest.RecordAudioPlay();
+        reqQ1.setAudioKey("q:501");
+        AudioPlayResponse play2 = sessionService.recordAudioPlay(100L, 1L, reqQ1);
+        assertThat(play2.getAudioKey()).isEqualTo("g:55");
+        assertThat(play2.getPlayCount()).isEqualTo(2);
+
+        // Switching to q:502 (still same group 55) must hit 409 Conflict!
+        SessionRequest.RecordAudioPlay reqQ2 = new SessionRequest.RecordAudioPlay();
+        reqQ2.setAudioKey("q:502");
+        assertThatThrownBy(() -> sessionService.recordAudioPlay(100L, 1L, reqQ2))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        verify(mediaStorageService, times(2)).createPresignedGetUrl("audio/exams/2026/12/part1.mp3");
+    }
+
+    @Test
+    @DisplayName("getQuestionForSession returns presigned audioUrl on SUBMITTED session only when answersReleased=true")
+    void getQuestion_submittedSessionAllowsProtectedAudioWhenAnswersReleased() {
+        session.setStatus(SessionStatus.SUBMITTED);
+        session.setExamWindowId(77L);
+        ExamWindow releasedWindow = ExamWindow.builder()
+                .id(77L)
+                .mode(ExamDeliveryMode.PRACTICE)
+                .resultPolicy(ResultReleasePolicy.IMMEDIATE_FULL)
+                .build();
+
+        when(examSessionRepository.findById(100L)).thenReturn(Optional.of(session));
+        when(examWindowRepository.findById(77L)).thenReturn(Optional.of(releasedWindow));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(10L)).thenReturn(List.of(examQuestion));
+        when(questionRepository.findById(501L)).thenReturn(Optional.of(listeningQuestion));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(501L))
+                .thenReturn(Collections.emptyList());
+        when(questionGroupRepository.findById(55L)).thenReturn(Optional.of(protectedGroup));
+        when(mediaStorageService.createPresignedGetUrl("audio/exams/2026/12/part1.mp3"))
+                .thenReturn(new MediaStorageService.PresignedMediaUrl(
+                        "https://r2.example.com/private/audio/exams/2026/12/part1.mp3?X-Amz-Expires=180",
+                        180L));
+
+        SessionQuestionContentResponse res = sessionService.getQuestionForSession(100L, 501L, 1L);
+        assertThat(res.getQuestionGroup().getAudioProtected()).isTrue();
+        assertThat(res.getQuestionGroup().getAudioObjectKey()).isNull();
+        assertThat(res.getQuestionGroup().getAudioUrl()).contains("X-Amz-Expires=180");
     }
 
     @Test

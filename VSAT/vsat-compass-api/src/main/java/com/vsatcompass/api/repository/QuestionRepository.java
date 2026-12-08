@@ -124,6 +124,13 @@ public interface QuestionRepository extends JpaRepository<Question, Long>,
                         )
                   )
               )
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM question_groups qg
+                  WHERE qg.id = q.question_group_id
+                    AND qg.audio_object_key IS NOT NULL
+                    AND TRIM(qg.audio_object_key) <> ''
+              )
             ORDER BY q.updated_at DESC, q.id DESC
             LIMIT :limit
             """, nativeQuery = true)

@@ -33,6 +33,14 @@ class MediaUrlValidatorTest {
                 "https://192.168.1.10/internal.png",
                 "https://172.16.0.10/internal.png",
                 "https://[::1]/internal.png",
+                "https://[::ffff:100.64.0.1]/a.png",
+                "https://[::ffff:0.1.2.3]/a.png",
+                "https://[::ffff:240.0.0.1]/a.png",
+                "https://[64:ff9b::10.0.0.1]/a.png",
+                "https://127.0.0.0x1/a.png",
+                "https://169.254.0xa9fe/latest/meta-data/",
+                "https://012.0.0.1/a.png",
+                "https://2130706433/a.png",
                 "https://metadata.google.internal/computeMetadata/v1/"
         };
 
@@ -86,6 +94,25 @@ class MediaUrlValidatorTest {
         MediaUrlValidator s3Validator = new MediaUrlValidator(s3Props);
 
         assertThatThrownBy(() -> s3Validator.validateAndNormalizeMediaUrl(localUrl, "imageUrl"))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getCode()).isEqualTo("MEDIA_URL_NOT_ALLOWED"));
+    }
+
+    @Test
+    @DisplayName("When requireUrlHostAllowlist=true, blocks unconfigured external https domains while keeping local public & Google avatar")
+    void validateMediaUrl_requireAllowlistInProd() {
+        MediaProperties props = new MediaProperties();
+        props.setRequireUrlHostAllowlist(true);
+        props.getStorage().setProvider("local");
+        MediaUrlValidator validator = new MediaUrlValidator(props);
+
+        assertThat(validator.validateAndNormalizeMediaUrl("/api/v1/media/public/images/questions/2026/12/a.png", "imageUrl"))
+                .isEqualTo("/api/v1/media/public/images/questions/2026/12/a.png");
+
+        assertThat(validator.validateAndNormalizeAvatarUrl("https://lh3.googleusercontent.com/a/photo"))
+                .isEqualTo("https://lh3.googleusercontent.com/a/photo");
+
+        assertThatThrownBy(() -> validator.validateAndNormalizeMediaUrl("https://evil.com/img.png", "imageUrl"))
                 .isInstanceOf(AppException.class)
                 .satisfies(ex -> assertThat(((AppException) ex).getCode()).isEqualTo("MEDIA_URL_NOT_ALLOWED"));
     }

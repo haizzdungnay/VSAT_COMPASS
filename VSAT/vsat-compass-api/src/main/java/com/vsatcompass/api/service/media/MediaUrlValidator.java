@@ -21,7 +21,7 @@ public class MediaUrlValidator {
     private static final int MAX_URL_LENGTH = 500;
     private static final Pattern SAFE_LOCAL_PATH_PATTERN = Pattern.compile("^[a-zA-Z0-9/_\\-.]+$");
     private static final Pattern AUDIO_OBJECT_KEY_PATTERN = Pattern.compile("^audio/[a-zA-Z0-9/_\\-]+\\.mp3$");
-    private static final Pattern IPV4_LIKE_PATTERN = Pattern.compile("^[0-9.]+$");
+    private static final Pattern IPV4_OBFUSCATED_PATTERN = Pattern.compile("^(0x[0-9a-f]+|\\d+)(\\.(0x[0-9a-f]+|\\d+)){0,3}$");
     private static final Pattern STRICT_IPV4_PATTERN = Pattern.compile("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$");
 
     private final MediaProperties mediaProperties;
@@ -104,7 +104,12 @@ public class MediaUrlValidator {
         }
 
         Set<String> allowedHosts = buildEffectiveAllowedHosts(includeAvatarHosts);
-        if (!allowedHosts.isEmpty() && !matchesAllowedHost(host, allowedHosts)) {
+        if (mediaProperties.isRequireUrlHostAllowlist()) {
+            if (allowedHosts.isEmpty() || !matchesAllowedHost(host, allowedHosts)) {
+                throw new AppException(HttpStatus.BAD_REQUEST, "MEDIA_URL_NOT_ALLOWED",
+                        fieldName + " không nằm trong danh sách domain media được phép");
+            }
+        } else if (!allowedHosts.isEmpty() && !matchesAllowedHost(host, allowedHosts)) {
             throw new AppException(HttpStatus.BAD_REQUEST, "MEDIA_URL_NOT_ALLOWED",
                     fieldName + " không nằm trong danh sách domain media được phép");
         }
@@ -153,8 +158,7 @@ public class MediaUrlValidator {
             }
         }
 
-        // Apply avatar host additions only when a base allowlist is enforced.
-        if (includeAvatarHosts && !hosts.isEmpty()) {
+        if (includeAvatarHosts && (mediaProperties.isRequireUrlHostAllowlist() || !hosts.isEmpty())) {
             addCommaSeparatedHosts(hosts, mediaProperties.getAvatarAllowedUrlHosts());
         }
         return hosts;
@@ -219,7 +223,7 @@ public class MediaUrlValidator {
             return isBlockedIpv6Literal(host);
         }
 
-        if (IPV4_LIKE_PATTERN.matcher(host).matches() || host.startsWith("0x")) {
+        if (IPV4_OBFUSCATED_PATTERN.matcher(host).matches()) {
             return isBlockedIpv4Literal(host);
         }
 
@@ -234,15 +238,21 @@ public class MediaUrlValidator {
         }
         int[] octets = new int[4];
         for (int i = 0; i < 4; i++) {
-            int val = Integer.parseInt(m.group(i + 1));
+            String group = m.group(i + 1);
+            if (group.length() > 1 && group.startsWith("0")) {
+                // Reject octal / leading-zero IPv4 forms such as 012.0.0.1
+                return true;
+            }
+            int val = Integer.parseInt(group);
             if (val < 0 || val > 255) {
                 return true;
             }
             octets[i] = val;
         }
-        int b0 = octets[0];
-        int b1 = octets[1];
+        return isBlockedIpv4Octets(octets[0], octets[1], octets[2], octets[3]);
+    }
 
+    private boolean isBlockedIpv4Octets(int b0, int b1, int b2, int b3) {
         // 0.0.0.0/8 (unspecified), 10.0.0.0/8 (private), 127.0.0.0/8 (loopback)
         if (b0 == 0 || b0 == 10 || b0 == 127) {
             return true;
@@ -278,7 +288,28 @@ public class MediaUrlValidator {
                 return true;
             }
             byte[] bytes = addr.getAddress();
-            return bytes.length == 16 && (bytes[0] & 0xFE) == 0xFC;
+            if (bytes.length == 4) {
+                return isBlockedIpv4Octets(
+                        bytes[0] & 0xFF,
+                        bytes[1] & 0xFF,
+                        bytes[2] & 0xFF,
+                        bytes[3] & 0xFF);
+            }
+            if (bytes.length == 16) {
+                int b0 = bytes[0] & 0xFF;
+                int b1 = bytes[1] & 0xFF;
+                int b2 = bytes[2] & 0xFF;
+                int b3 = bytes[3] & 0xFF;
+                // fc00::/7 ULA
+                if ((b0 & 0xFE) == 0xFC) {
+                    return true;
+                }
+                // 64:ff9b::/96 and 64:ff9b:1::/48 NAT64
+                if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B) {
+                    return true;
+                }
+            }
+            return false;
         } catch (UnknownHostException ex) {
             return true;
         }

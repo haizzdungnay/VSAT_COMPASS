@@ -22,6 +22,7 @@ public class SessionQuestionContentResponse {
     private Long questionGroupId;
     private QuestionGroupResponse questionGroup;
     private String content;
+    private String imageUrl;
     private QuestionType questionType;
     private Difficulty difficulty;
     private Integer order;

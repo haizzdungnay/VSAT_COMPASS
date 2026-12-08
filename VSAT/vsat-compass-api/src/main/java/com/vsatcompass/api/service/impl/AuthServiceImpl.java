@@ -566,17 +566,19 @@ public class AuthServiceImpl implements AuthService {
                 if (normalizedEmail.equalsIgnoreCase(user.getEmail())) {
                     user.setEmailVerified(true);
                 }
-                if (isBlank(user.getAvatarUrl()) && !isBlank(claims.avatarUrl())) {
-                    user.setAvatarUrl(truncate(claims.avatarUrl(), 500));
+                String sanitizedAvatar = sanitizeGoogleAvatarUrl(claims.avatarUrl());
+                if (isBlank(user.getAvatarUrl()) && sanitizedAvatar != null) {
+                    user.setAvatarUrl(sanitizedAvatar);
                 }
                 user.setLastLoginAt(now);
                 user = userRepository.saveAndFlush(user);
             } else {
+                String sanitizedAvatar = sanitizeGoogleAvatarUrl(claims.avatarUrl());
                 user = User.builder()
                         .email(normalizedEmail)
                         .passwordHash(passwordEncoder.encode(generateUrlToken(32)))
                         .fullName(resolvedName)
-                        .avatarUrl(!isBlank(claims.avatarUrl()) ? truncate(claims.avatarUrl(), 500) : null)
+                        .avatarUrl(sanitizedAvatar)
                         .role(UserRole.STUDENT)
                         .status(UserStatus.ACTIVE)
                         .emailVerified(true)
@@ -589,6 +591,18 @@ public class AuthServiceImpl implements AuthService {
 
             return generateTokenPair(user, deviceInfo);
         });
+    }
+
+    private String sanitizeGoogleAvatarUrl(String rawUrl) {
+        if (isBlank(rawUrl)) {
+            return null;
+        }
+        try {
+            return urlValidator().validateAndNormalizeAvatarUrl(truncate(rawUrl, 500));
+        } catch (AppException ex) {
+            log.warn("Rejected unsafe Google avatarUrl: {}", ex.getMessage());
+            return null;
+        }
     }
 
     @Override

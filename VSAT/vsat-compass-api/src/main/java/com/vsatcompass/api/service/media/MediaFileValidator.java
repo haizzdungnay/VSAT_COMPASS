@@ -124,14 +124,25 @@ public class MediaFileValidator {
     }
 
     private boolean isMp3(byte[] b) {
-        if (b.length >= 3 && b[0] == 'I' && b[1] == 'D' && b[2] == '3') {
+        if (b.length >= 10
+                && b[0] == 'I'
+                && b[1] == 'D'
+                && b[2] == '3'
+                && (b[3] & 0xFF) < 0xFF
+                && (b[4] & 0xFF) < 0xFF
+                && (b[6] & 0x80) == 0
+                && (b[7] & 0x80) == 0
+                && (b[8] & 0x80) == 0
+                && (b[9] & 0x80) == 0) {
             return true;
         }
-        return b.length >= 2
+        return b.length >= 3
                 && b[0] == (byte) 0xFF
                 && (b[1] & 0xE0) == 0xE0
                 && (b[1] & 0x18) != 0x08
-                && (b[1] & 0x06) != 0x00;
+                && (b[1] & 0x06) == 0x02
+                && (b[2] & 0xF0) != 0xF0
+                && (b[2] & 0x0C) != 0x0C;
     }
 
     private record DetectedType(String contentType, String extension) {}

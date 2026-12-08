@@ -53,6 +53,9 @@ public class S3MediaStorageService implements MediaStorageService {
         StaticCredentialsProvider credentials = StaticCredentialsProvider.create(
                 AwsBasicCredentials.create(accessKeyId, secretAccessKey));
         Region region = Region.of(s3.getRegion() != null && !s3.getRegion().isBlank() ? s3.getRegion().trim() : "auto");
+        if ("auto".equalsIgnoreCase(region.id()) && (s3.getEndpoint() == null || s3.getEndpoint().isBlank())) {
+            throw new IllegalStateException("MEDIA_S3_ENDPOINT is required when MEDIA_S3_REGION=auto");
+        }
         S3Configuration serviceConfig = S3Configuration.builder()
                 .pathStyleAccessEnabled(s3.isPathStyleAccess())
                 .build();

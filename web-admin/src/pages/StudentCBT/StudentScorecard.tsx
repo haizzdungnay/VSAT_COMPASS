@@ -440,6 +440,13 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                       <div className="line-clamp-3">
                         <MathView content={q.questionGroup.passageText || ''} />
                       </div>
+                      {q.questionGroup.imageUrl && (
+                        <img
+                          src={q.questionGroup.imageUrl}
+                          alt="Hình minh họa ngữ liệu"
+                          className="max-h-48 rounded-lg border border-outline-variant/30 object-contain bg-white"
+                        />
+                      )}
                     </div>
                   )}
 
@@ -455,8 +462,15 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                   )}
 
                   {/* Question content */}
-                  <div className="text-sm md:text-base font-medium text-on-surface leading-relaxed">
+                  <div className="text-sm md:text-base font-medium text-on-surface leading-relaxed space-y-3">
                     <MathView content={q.content} />
+                    {q.imageUrl && (
+                      <img
+                        src={q.imageUrl}
+                        alt="Hình minh họa câu hỏi"
+                        className="max-h-64 rounded-lg border border-outline-variant/30 object-contain bg-white"
+                      />
+                    )}
                   </div>
 
                   {/* 1. SINGLE_CHOICE */}
@@ -488,8 +502,15 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                                 >
                                   {opt.optionLabel}
                                 </span>
-                                <div className="pt-0.5 leading-relaxed">
+                                <div className="pt-0.5 leading-relaxed space-y-1.5">
                                   <MathView content={opt.optionText} />
+                                  {opt.imageUrl && (
+                                    <img
+                                      src={opt.imageUrl}
+                                      alt={`Hình phương án ${opt.optionLabel}`}
+                                      className="max-h-32 rounded border border-outline-variant/30 object-contain bg-white"
+                                    />
+                                  )}
                                 </div>
                               </div>
                               <div className="flex flex-col items-end gap-1 flex-shrink-0">

@@ -16,7 +16,6 @@ import com.vsatcompass.api.repository.QuestionGroupRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.service.PracticeService;
-import com.vsatcompass.api.service.media.MediaStorageService;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,9 +45,6 @@ public class PracticeServiceImpl implements PracticeService {
 
     @Autowired(required = false)
     private ExamSessionRepository examSessionRepository;
-
-    @Autowired(required = false)
-    private MediaStorageService mediaStorageService;
 
     @Override
     @Transactional(readOnly = true)
@@ -137,12 +133,6 @@ public class PracticeServiceImpl implements PracticeService {
     private QuestionGroupResponse toQuestionGroupResponse(QuestionGroup g) {
         if (g == null) return null;
         boolean audioProtected = g.getAudioObjectKey() != null && !g.getAudioObjectKey().isBlank();
-        String audioUrl = g.getAudioUrl();
-        if (audioProtected) {
-            audioUrl = mediaStorageService != null
-                    ? mediaStorageService.createPresignedGetUrl(g.getAudioObjectKey()).url()
-                    : null;
-        }
         return QuestionGroupResponse.builder()
                 .id(g.getId())
                 .code(g.getCode())
@@ -151,7 +141,7 @@ public class PracticeServiceImpl implements PracticeService {
                 .passageText(g.getPassageText())
                 .passageHtml(g.getPassageHtml())
                 .imageUrl(g.getImageUrl())
-                .audioUrl(audioUrl)
+                .audioUrl(audioProtected ? null : g.getAudioUrl())
                 .audioObjectKey(null)
                 .audioProtected(audioProtected)
                 .audioDurationSec(g.getAudioDurationSec())
@@ -167,6 +157,7 @@ public class PracticeServiceImpl implements PracticeService {
                         .optionLabel(option.getOptionLabel())
                         .content(VsatFormatRules.sanitizeOptionTextForStudent(
                                 option.getOptionText(), question.getQuestionType()))
+                        .imageUrl(option.getImageUrl())
                         .order(option.getDisplayOrder())
                         .build())
                 .toList();
@@ -183,6 +174,7 @@ public class PracticeServiceImpl implements PracticeService {
                 .questionGroupId(question.getQuestionGroupId())
                 .questionGroup(group)
                 .content(question.getQuestionText())
+                .imageUrl(question.getImageUrl())
                 .questionType(question.getQuestionType())
                 .difficulty(question.getDifficulty())
                 .order(0)

@@ -35,8 +35,10 @@ public class LocalMediaStorageService implements MediaStorageService {
             MediaProperties mediaProperties,
             @Value("${app.jwt.secret}") String jwtSecret) {
         this.mediaProperties = mediaProperties;
-        String baseSecret = (jwtSecret == null || jwtSecret.isBlank()) ? "vsat-local-media-dev-key" : jwtSecret;
-        this.signingKeyBytes = sha256((baseSecret + ":" + HMAC_CONTEXT).getBytes(StandardCharsets.UTF_8));
+        if (jwtSecret == null || jwtSecret.isBlank()) {
+            throw new IllegalStateException("JWT_SECRET must be configured for LocalMediaStorageService");
+        }
+        this.signingKeyBytes = sha256((jwtSecret + ":" + HMAC_CONTEXT).getBytes(StandardCharsets.UTF_8));
     }
 
     @Override

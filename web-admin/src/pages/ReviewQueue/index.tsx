@@ -541,8 +541,15 @@ export const ReviewQueue: React.FC = () => {
                 <span className="font-label-sm uppercase text-[11px] text-outline font-bold tracking-wider">
                   Nội dung câu hỏi:
                 </span>
-                <div className="p-4 rounded-xl bg-surface border border-outline-variant/30 text-body-md text-on-surface leading-relaxed">
+                <div className="p-4 rounded-xl bg-surface border border-outline-variant/30 text-body-md text-on-surface leading-relaxed space-y-3">
                   <MathView content={selectedQuestion.questionText || '(Trống)'} />
+                  {selectedQuestion.imageUrl && (
+                    <img
+                      src={selectedQuestion.imageUrl}
+                      alt="Hình minh họa câu hỏi"
+                      className="max-h-64 rounded-lg border border-outline-variant/30 object-contain bg-white"
+                    />
+                  )}
                 </div>
               </div>
 
