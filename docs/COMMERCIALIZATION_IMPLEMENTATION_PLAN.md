@@ -1,7 +1,7 @@
 # KẾ HOẠCH TRIỂN KHAI THƯƠNG MẠI HÓA THỰC TẾ (COMMERCIALIZATION IMPLEMENTATION PLAN)
 ## V-SAT COMPASS: TỪ MVP KỸ THUẬT ĐẾN SẢN PHẨM THƯƠNG MẠI HOÀN CHỈNH
 
-> **Trạng thái:** `ĐÃ HOÀN THÀNH PHASE 1 (SEC-1..SEC-6) — Sẵn sàng sang Phase 2`  
+> **Trạng thái:** `ĐÃ HOÀN THÀNH PHASE 1 (SEC-1..SEC-6) + MON-1, MON-2, AUTH-1 — Đang triển khai MEDIA-1`  
 > **Baseline hiện tại:** Backend & Web `v1.3.0+` (commit `197c808`, Flyway `V0..V20`) | Android `v0.5.0` (`versionCode = 5`)  
 > **Mục tiêu đích:** Đưa V-SAT Compass từ MVP/Prototype kỹ thuật lên sản phẩm thương mại an toàn, thu phí được, tuân thủ chính sách Google Play & pháp lý Việt Nam, vận hành ổn định ở quy mô 200–500 người dùng đồng thời (CCU).
 
@@ -158,7 +158,7 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
 
 > **Mục tiêu:** Xây dựng năng lực thu tiền (Monetization), hoàn thiện vòng đời tài khoản đạt chuẩn App Store/Google Play, nâng cấp lưu trữ Media an toàn, và sửa toàn bộ các màn hình stub/chưa responsive trên Web & Android.
 
-### `MON-1`: Backend Entitlements & Pricing Engine [ ]
+### `MON-1`: Backend Entitlements & Pricing Engine [x]
 - **Vấn đề thực tế:** Schema database tại `V0__base_schema.sql` (dòng 66, 591–663) đã có `wallets`, `packages`, `package_exams`, `transactions`, `user_exam_access` và enum `exam_pricing_type` (`FREE`, `PAID`, `PACKAGE`), nhưng chưa có bất kỳ code Java nào; `AdminExamServiceImpl.java` (dòng 981–1002) chặn cứng chỉ cho phép `FREE` và `price = 0`; `AdminDashboardServiceImpl.java` (dòng 47–48) hardcode `revenueToday(0L)`.
 - **Công việc cần làm:**
   1. Tạo JPA Entities, Repositories, DTOs và Services cho `Package`, `PackageExam`, `Transaction`, `UserExamAccess` (cân nhắc giữ hoặc bỏ `Wallet` nếu bán trực tiếp theo gói/đề để giảm rủi ro pháp lý về ví điện tử).
@@ -169,7 +169,7 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
   5. Nối `AdminDashboardServiceImpl.java` tính `revenueToday` và `errorTickets` thật từ `TransactionRepository` và `TicketRepository`.
 - **Tiêu chí nghiệm thu:** Admin tạo được đề `PAID` giá 50.000đ và gói `PACKAGE` 199.000đ; user chưa mua thấy giá & nút mua nhưng gọi `/sessions/start` bị `403`; user có bản ghi `user_exam_access` hợp lệ vào thi bình thường.
 
-### `MON-2`: Tích hợp Cổng Thanh toán Web (Chặng A — VietQR Tự động / VNPay) [ ]
+### `MON-2`: Tích hợp Cổng Thanh toán Web (Chặng A — VietQR Tự động / VNPay) [x]
 - **Lựa chọn khuyến nghị:** Tích hợp **VietQR tự động qua SePay / Casso** (chi phí cực thấp, nhận tiền trực tiếp về tài khoản ngân hàng, tỷ lệ thanh toán thành công của học sinh/phụ huynh Việt Nam rất cao) và/hoặc **VNPay / MoMo** cho thẻ nội địa/ví.
 - **Công việc cần làm:**
   1. Thiết kế luồng Checkout (`POST /api/v1/payments/orders`): tạo `Transaction` trạng thái `PENDING` với mã đơn hàng duy nhất (ví dụ `VSAT26xxxxxx`), sinh QR code VietQR kèm số tiền và nội dung chuyển khoản chuẩn hóa, đặt TTL hết hạn (15 phút).
@@ -189,7 +189,7 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
   3. Tạo endpoint `POST /api/v1/payments/google-play/verify`: Backend gọi Google Play Developer API (`purchases.products.get` / `subscriptionsv2.get`) bằng Service Account để xác thực `purchaseToken`, kiểm tra idempotency theo `orderId`/`purchaseToken`, cấp `UserExamAccess`, rồi mới gọi `acknowledgePurchase()`.
 - **Tiêu chí nghiệm thu:** Kiểm thử thành công với License Tester trên Google Play Console (Internal Testing track); purchase token giả hoặc đã dùng bị backend từ chối.
 
-### `AUTH-1`: Hoàn thiện Vòng đời Tài khoản Chuẩn Thương mại (Backend + Web + Android) [ ]
+### `AUTH-1`: Hoàn thiện Vòng đời Tài khoản Chuẩn Thương mại (Backend + Web + Android) [x]
 - **Vấn đề thực tế:** Hiện tại chưa có API/UI Quên mật khẩu, Xác thực email, Đăng nhập Google, và **Xóa tài khoản** (bắt buộc bởi Google Play). `AuthRequest.java` (dòng 52–71) mới có 2 DTO `ForgotPassword` & `ResetPassword` chưa dùng.
 - **Công việc cần làm:**
   1. Tích hợp dịch vụ gửi email giao dịch (**Resend** / **AWS SES** / **SMTP** với SPF/DKIM/DMARC chuẩn) trong Backend.
@@ -336,8 +336,8 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
 - [x] Android release tắt log HTTP body, bỏ offline login bypass, dùng `EncryptedSharedPreferences`, tắt `allowBackup` & `usesCleartextTraffic`, kích hoạt `FLAG_SECURE` (`SEC-6`).
 
 #### Gate 2 — Đủ điều kiện Soft Launch Thu tiền (Hoàn thành Phase 2)
-- [ ] Giao dịch thanh toán thành công tự động mở khóa gói/đề (`user_exam_access`) an toàn & idempotent (`MON-1`, `MON-2`).
-- [ ] Có đầy đủ Quên mật khẩu, Xác thực email, Đăng nhập Google và Xóa tài khoản (`AUTH-1`).
+- [x] Giao dịch thanh toán thành công tự động mở khóa gói/đề (`user_exam_access`) an toàn & idempotent (`MON-1`, `MON-2`).
+- [x] Có đầy đủ Quên mật khẩu, Xác thực email, Đăng nhập Google và Xóa tài khoản (`AUTH-1`).
 - [ ] Ảnh và audio lưu trên Object Storage với signed URL / bảo vệ lượt nghe (`MEDIA-1`).
 - [ ] Web Student CBT responsive tốt trên điện thoại iOS/Android; bỏ toàn bộ KPI giả và fallback mock im lặng (`WEB-1`).
 

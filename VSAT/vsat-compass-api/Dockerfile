@@ -23,8 +23,11 @@ RUN ./gradlew bootJar --no-daemon -x test
 FROM eclipse-temurin:17-jre-alpine
 WORKDIR /app
 
+RUN addgroup -S vsat && adduser -S vsat -G vsat
 COPY --from=build /app/build/libs/*.jar app.jar
+RUN chown vsat:vsat app.jar
+USER vsat
 
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-Xmx512m", "-jar", "app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java ${JAVA_OPTS:--Xms256m -Xmx1536m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC} -jar app.jar"]

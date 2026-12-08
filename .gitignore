@@ -54,3 +54,8 @@ temp/
 log*.txt
 login*.json
 ~$*
+
+# Private server setup log
+docs/SERVER_SETUP_LOG.md
+docs/SERVER_SECRETS_PRIVATE.md
+docs/REMOTE_ACCESS_GUIDE.md
