@@ -1565,10 +1565,6 @@ public class SessionServiceImpl implements SessionService {
         return Long.parseLong(String.valueOf(obj).trim());
     }
 
-    private SessionResponse.SessionInfo toSessionInfo(ExamSession session) {
-        return toSessionInfo(session, List.of());
-    }
-
     private record ResultAccess(
             boolean scoreReleased,
             boolean answersReleased,
