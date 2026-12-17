@@ -6,6 +6,7 @@ import { Step1General } from './Step1General';
 import { Step2Composition } from './Step2Composition';
 import { Step3Preview } from './Step3Preview';
 import { Step4VariantsPublish } from './Step4VariantsPublish';
+import { useFeedback } from '../../components/common/useFeedback';
 
 interface WizardProps {
   onBackToList: () => void;
@@ -13,7 +14,14 @@ interface WizardProps {
   initialExam?: ExamDetail | null;
 }
 
+function generateUniqueExamCode(subjectCode = 'TOAN'): string {
+  const cleanCode = subjectCode.replace(/[^A-Z0-9]/gi, '').toUpperCase() || 'TOAN';
+  const suffix = String(Date.now()).slice(-6);
+  return `VSAT_2026_${cleanCode}_${suffix}`;
+}
+
 export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialBlueprint, initialExam }) => {
+  const { toast } = useFeedback();
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -21,6 +29,8 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
     if (initialExam) {
       return {
         ...initialExam,
+        price: initialExam.price ?? 0,
+        pricingType: initialExam.pricingType || 'FREE',
         scoringProfileCode: initialExam.scoringProfileCode || 'VSAT_2026_DRAFT_SPEC_150',
         deliveryMode: initialExam.deliveryMode || 'PRACTICE'
       };
@@ -28,11 +38,11 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
     if (initialBlueprint) {
       return {
         id: 0,
-        examCode: `VSAT_2026_${initialBlueprint.subjectCode || 'EXAM'}_01`,
+        examCode: generateUniqueExamCode(initialBlueprint.subjectCode || 'EXAM'),
         title: `Đề thi thử V-SAT ${initialBlueprint.subjectName} - Theo ma trận ${initialBlueprint.code}`,
         subjectId: initialBlueprint.subjectId,
         subjectName: initialBlueprint.subjectName,
-        questionCount: initialBlueprint.totalQuestions || 25,
+        questionCount: 0,
         durationMinutes: getExpectedVsatDuration(
           initialBlueprint.subjectId,
           initialBlueprint.subjectName,
@@ -40,6 +50,7 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
         ),
         difficulty: 'MEDIUM',
         pricingType: 'FREE',
+        price: 0,
         status: 'DRAFT',
         scoringProfileCode: 'VSAT_2026_DRAFT_SPEC_150',
         deliveryMode: 'PRACTICE'
@@ -47,14 +58,15 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
     }
     return {
       id: 0,
-      examCode: 'VSAT_2026_TOAN_01',
-      title: 'Đề thi thử V-SAT Toán học - Khóa 2026 số 01',
+      examCode: generateUniqueExamCode('TOAN'),
+      title: 'Đề thi thử V-SAT Toán học - Khóa 2026',
       subjectId: 1,
       subjectName: 'Toán học',
-      questionCount: 25,
+      questionCount: 0,
       durationMinutes: 90,
       difficulty: 'HARD',
       pricingType: 'FREE',
+      price: 0,
       status: 'DRAFT',
       scoringProfileCode: 'VSAT_2026_DRAFT_SPEC_150',
       deliveryMode: 'PRACTICE'
@@ -65,7 +77,7 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
     setExam(prev => ({ ...prev, ...updated }));
   };
 
-  const handleSaveDraft = async () => {
+  const persistDraft = async (): Promise<boolean> => {
     setIsSaving(true);
     setSaveError(null);
     try {
@@ -73,30 +85,41 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
         const created = await createExam(exam);
         setExam(created);
       } else {
-        await updateExam(exam.id, exam);
+        const updated = await updateExam(exam.id, exam);
+        if (updated) {
+          setExam(updated);
+        }
       }
+      return true;
     } catch (err: unknown) {
-      setSaveError(err instanceof Error ? err.message : 'Không thể lưu bản nháp đề thi');
+      const msg = err instanceof Error ? err.message : 'Không thể lưu bản nháp đề thi';
+      setSaveError(msg);
+      toast('error', msg);
+      return false;
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleNextStep = () => {
+  const handleSaveDraft = async () => {
+    const ok = await persistDraft();
+    if (ok) {
+      toast('success', 'Đã lưu bản nháp đề thi.');
+    }
+  };
+
+  const handleSaveDraftAndExit = async () => {
+    const ok = await persistDraft();
+    if (ok) {
+      toast('success', 'Đã lưu bản nháp đề thi.');
+      onBackToList();
+    }
+  };
+
+  const handleNextStep = async () => {
     if (currentStep === 1) {
-      // Non-blocking draft save for fast <400ms wizard transition (WEB-003)
-      (async () => {
-        try {
-          if (exam.id === 0) {
-            const created = await createExam(exam);
-            setExam(created);
-          } else {
-            await updateExam(exam.id, exam);
-          }
-        } catch (err) {
-          console.warn('Background save draft failed:', err);
-        }
-      })();
+      const ok = await persistDraft();
+      if (!ok) return;
     }
     setCurrentStep(prev => Math.min(4, prev + 1));
   };
@@ -113,8 +136,9 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
       {/* Wizard Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
         <div className="space-y-1">
-          <div className="flex items-center gap-space-sm">
+          <div className="flex items-center gap-space-sm flex-wrap">
             <button
+              type="button"
               onClick={onBackToList}
               className="p-1 rounded text-outline hover:text-on-surface hover:bg-surface-container"
             >
@@ -145,13 +169,15 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
 
         <div className="flex items-center gap-space-sm">
           <button
+            type="button"
             onClick={onBackToList}
             className="h-9 px-space-md rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md transition-colors"
           >
             Hủy bỏ
           </button>
           <button
-            onClick={handleSaveDraft}
+            type="button"
+            onClick={() => void handleSaveDraft()}
             disabled={isSaving}
             className="h-9 px-space-md rounded-lg bg-surface-container-high hover:bg-surface-variant text-primary font-label-md text-label-md flex items-center gap-1.5 transition-colors disabled:opacity-50"
           >
@@ -170,15 +196,22 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
       )}
 
       {/* Stepper Navigation */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-space-md">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
         {steps.map((st) => {
           const isActive = currentStep === st.num;
           const isDone = currentStep > st.num;
           return (
-            <div
+            <button
+              type="button"
               key={st.num}
-              onClick={() => setCurrentStep(st.num)}
-              className={`flex items-center gap-space-sm p-space-sm rounded-xl cursor-pointer transition-all border ${
+              onClick={async () => {
+                if (currentStep === 1 && st.num > 1 && exam.id === 0) {
+                  const ok = await persistDraft();
+                  if (!ok) return;
+                }
+                setCurrentStep(st.num);
+              }}
+              className={`flex items-center gap-space-sm p-space-sm rounded-xl cursor-pointer transition-all border text-left ${
                 isActive
                   ? 'bg-primary/10 border-primary'
                   : isDone
@@ -209,7 +242,7 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
                   {st.title}
                 </span>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -219,15 +252,22 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
         {currentStep === 1 && <Step1General exam={exam} onChange={handleUpdate} />}
         {currentStep === 2 && <Step2Composition exam={exam} onChange={handleUpdate} initialBlueprintId={initialBlueprint?.id} />}
         {currentStep === 3 && <Step3Preview exam={exam} onPublish={() => setCurrentStep(4)} />}
-        {currentStep === 4 && <Step4VariantsPublish exam={exam} onPublishSuccess={onBackToList} />}
+        {currentStep === 4 && (
+          <Step4VariantsPublish
+            exam={exam}
+            onPublishSuccess={onBackToList}
+            onSaveDraftAndExit={handleSaveDraftAndExit}
+          />
+        )}
       </div>
 
       {/* Footer Navigation */}
-      <div className="flex items-center justify-between bg-surface-container-lowest p-space-md rounded-xl border border-outline-variant/30">
+      <div className="flex items-center justify-between gap-2 bg-surface-container-lowest p-space-md rounded-xl border border-outline-variant/30">
         <button
+          type="button"
           onClick={() => setCurrentStep(prev => Math.max(1, prev - 1))}
           disabled={currentStep === 1}
-          className="h-10 px-space-lg rounded-lg border border-outline-variant/40 bg-surface-container-low text-on-surface font-label-md disabled:opacity-40 flex items-center gap-2"
+          className="h-10 px-4 sm:px-space-lg rounded-lg border border-outline-variant/40 bg-surface-container-low text-on-surface font-label-md disabled:opacity-40 flex items-center gap-2"
         >
           <span className="material-symbols-outlined text-[18px]">arrow_back</span>
           <span>Quay lại</span>
@@ -239,19 +279,22 @@ export const CreateExamWizard: React.FC<WizardProps> = ({ onBackToList, initialB
 
         {currentStep < 4 ? (
           <button
-            onClick={handleNextStep}
+            type="button"
+            onClick={() => void handleNextStep()}
             disabled={isSaving}
-            className="h-10 px-space-lg rounded-lg bg-primary hover:bg-tertiary text-on-primary font-label-md font-bold flex items-center gap-2 shadow-sm transition-all disabled:opacity-50"
+            className="h-10 px-4 sm:px-space-lg rounded-lg bg-primary hover:bg-tertiary text-on-primary font-label-md font-bold flex items-center gap-2 shadow-sm transition-all disabled:opacity-50"
           >
-            <span>{isSaving ? 'Đang xử lý...' : 'Tiếp tục'}</span>
+            <span>{isSaving ? 'Đang lưu...' : 'Tiếp tục'}</span>
             <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
           </button>
         ) : (
           <button
-            onClick={onBackToList}
-            className="h-10 px-space-lg rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-label-md font-bold flex items-center gap-2 shadow-sm transition-all"
+            type="button"
+            onClick={() => void handleSaveDraftAndExit()}
+            disabled={isSaving}
+            className="h-10 px-4 sm:px-space-lg rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-label-md font-bold flex items-center gap-2 shadow-sm transition-all disabled:opacity-50"
           >
-            <span>Hoàn tất & Quay lại</span>
+            <span>{isSaving ? 'Đang lưu...' : 'Hoàn tất & Quay lại'}</span>
           </button>
         )}
       </div>

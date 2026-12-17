@@ -40,6 +40,12 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
   const [selectedCombo, setSelectedCombo] = useState<string>(initialCombo);
   const [selectedUni, setSelectedUni] = useState<string>('ALL');
   const [activeTierTab, setActiveTierTab] = useState<'ALL' | AdmissionTier>('ALL');
+  const [showThreeSubjectInputs, setShowThreeSubjectInputs] = useState<boolean>(false);
+  const [subjectScores, setSubjectScores] = useState<[number, number, number]>(() => {
+    const each = Math.round((initialScore / 3) * 2) / 2;
+    const third = Math.round((initialScore - each * 2) * 2) / 2;
+    return [each, each, third];
+  });
   const [loading, setLoading] = useState<boolean>(false);
   const [data, setData] = useState<AdmissionPredictionResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,22 +69,31 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
 
   useEffect(() => {
     let isCancelled = false;
-    predictUniversityAdmission({
-      totalScore,
-      subjectCombo: selectedCombo !== 'ALL' ? selectedCombo : undefined,
-      universityCode: selectedUni !== 'ALL' ? selectedUni : undefined
-    }).then(res => {
-      if (!isCancelled) {
-        setData(res);
-        setError(null);
-      }
-    }).catch(err => {
-      if (!isCancelled) {
-        setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu dự đoán điểm chuẩn đại học.');
-      }
-    });
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      predictUniversityAdmission({
+        totalScore,
+        subjectCombo: selectedCombo !== 'ALL' ? selectedCombo : undefined,
+        universityCode: selectedUni !== 'ALL' ? selectedUni : undefined
+      })
+        .then(res => {
+          if (!isCancelled) {
+            setData(res);
+            setError(null);
+          }
+        })
+        .catch(err => {
+          if (!isCancelled) {
+            setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu dự đoán điểm chuẩn đại học.');
+          }
+        })
+        .finally(() => {
+          if (!isCancelled) setLoading(false);
+        });
+    }, 300);
     return () => {
       isCancelled = true;
+      window.clearTimeout(timer);
     };
   }, [totalScore, selectedCombo, selectedUni]);
 
@@ -87,11 +102,30 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
     setTotalScore(clamped);
   };
 
+  const handleSubjectScoreChange = (idx: 0 | 1 | 2, rawVal: number) => {
+    const clamped = Math.max(0, Math.min(150, Number.isNaN(rawVal) ? 0 : rawVal));
+    const next: [number, number, number] = [...subjectScores] as [number, number, number];
+    next[idx] = clamped;
+    setSubjectScores(next);
+    const sum = Math.max(0, Math.min(450, next[0] + next[1] + next[2]));
+    setTotalScore(sum);
+  };
+
   const handleApplyPredict = () => {
     runPrediction(totalScore, selectedCombo, selectedUni);
   };
 
-  const filteredItems = (data?.items || []).filter(item => {
+  const uniFilteredItems = (data?.items || []).filter(item => {
+    if (selectedUni === 'ALL') return true;
+    return item.universityCode.toUpperCase() === selectedUni.toUpperCase();
+  });
+
+  const computedTotalCount = uniFilteredItems.length;
+  const computedSafeCount = uniFilteredItems.filter(item => item.tier === 'SAFE').length;
+  const computedFitCount = uniFilteredItems.filter(item => item.tier === 'FIT').length;
+  const computedRiskCount = uniFilteredItems.filter(item => item.tier === 'RISK').length;
+
+  const filteredItems = uniFilteredItems.filter(item => {
     if (activeTierTab === 'ALL') return true;
     return item.tier === activeTierTab;
   });
@@ -117,7 +151,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
 
         <div className="text-right flex sm:flex-col items-center sm:items-end justify-between gap-1">
           <span className="text-[11px] text-outline font-medium">Tổng điểm xét tuyển</span>
-          <span className="font-mono text-xl md:text-2xl font-black text-primary">
+          <span className="font-mono tabular-nums text-xl md:text-2xl font-black text-primary">
             {totalScore.toFixed(1)} <span className="text-xs text-outline font-normal">/ 450</span>
           </span>
         </div>
@@ -143,18 +177,50 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
             />
             <span className="absolute right-3 top-2 text-xs text-outline font-mono">điểm</span>
           </div>
-          <div className="flex gap-1.5 pt-1">
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
             {[270, 300, 330, 360].map(s => (
               <button
                 key={s}
                 type="button"
-                onClick={() => { setTotalScore(s); runPrediction(s, selectedCombo, selectedUni); }}
-                className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-surface border border-outline-variant/30 text-on-surface-variant hover:bg-surface-container-high"
+                onClick={() => setTotalScore(s)}
+                className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border transition-colors ${
+                  totalScore === s
+                    ? 'bg-primary text-on-primary border-primary'
+                    : 'bg-surface border-outline-variant/30 text-on-surface-variant hover:bg-surface-container-high'
+                }`}
               >
                 {s}đ
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setShowThreeSubjectInputs(prev => !prev)}
+              className="ml-auto px-2 py-0.5 rounded text-[10px] font-semibold border border-primary/30 text-primary hover:bg-primary/5 transition-colors"
+            >
+              {showThreeSubjectInputs ? 'Ẩn nhập 3 môn' : 'Nhập điểm 3 môn thực tế'}
+            </button>
           </div>
+          <p className="text-[10px] text-outline leading-snug">
+            Thang 450 = tổng điểm 3 môn V-SAT (tối đa 150đ/môn).
+          </p>
+          {showThreeSubjectInputs && (
+            <div className="grid grid-cols-3 gap-1.5 pt-1">
+              {[0, 1, 2].map((idx) => (
+                <label key={idx} className="block space-y-0.5">
+                  <span className="text-[10px] font-medium text-on-surface-variant">Môn {idx + 1}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={150}
+                    step={0.5}
+                    value={subjectScores[idx]}
+                    onChange={(e) => handleSubjectScoreChange(idx as 0 | 1 | 2, parseFloat(e.target.value) || 0)}
+                    className="w-full px-2 py-1 rounded border border-outline-variant/50 bg-surface text-on-surface font-mono font-bold text-xs focus:border-primary outline-none"
+                  />
+                </label>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Combo Select */}
@@ -232,7 +298,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
         >
           <div className="text-[11px] text-outline font-semibold">Tất cả ngành</div>
           <div className="flex items-baseline gap-1 mt-0.5">
-            <span className="text-lg font-bold text-on-surface">{data?.items?.length || 0}</span>
+            <span className="text-lg font-bold text-on-surface">{computedTotalCount}</span>
             <span className="text-[10px] text-outline">ngành</span>
           </div>
           <div className="text-[10px] text-outline mt-0.5 truncate">Toàn bộ danh mục</div>
@@ -244,7 +310,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
           onClick={() => setActiveTierTab('SAFE')}
           className={`p-3 rounded-xl border text-left transition-all ${
             activeTierTab === 'SAFE'
-              ? 'border-emerald-500 bg-emerald-50 ring-1 ring-emerald-500 shadow-xs'
+              ? 'border-emerald-500 bg-emerald-50 ring-1 ring-emerald-500 shadow-sm'
               : 'border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50 text-emerald-950'
           }`}
         >
@@ -256,7 +322,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
             <span className="material-symbols-outlined text-emerald-600 text-[18px]">verified</span>
           </div>
           <div className="flex items-baseline gap-1 mt-0.5">
-            <span className="text-lg font-black text-emerald-700">{data?.safeCount || 0}</span>
+            <span className="text-lg font-black text-emerald-700">{computedSafeCount}</span>
             <span className="text-[10px] text-emerald-700">ngành</span>
           </div>
           <div className="text-[10px] text-emerald-800 font-medium mt-0.5">
@@ -270,7 +336,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
           onClick={() => setActiveTierTab('FIT')}
           className={`p-3 rounded-xl border text-left transition-all ${
             activeTierTab === 'FIT'
-              ? 'border-amber-500 bg-amber-50 ring-1 ring-amber-500 shadow-xs'
+              ? 'border-amber-500 bg-amber-50 ring-1 ring-amber-500 shadow-sm'
               : 'border-amber-200 bg-amber-50/50 hover:bg-amber-50 text-amber-950'
           }`}
         >
@@ -282,7 +348,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
             <span className="material-symbols-outlined text-amber-600 text-[18px]">balance</span>
           </div>
           <div className="flex items-baseline gap-1 mt-0.5">
-            <span className="text-lg font-black text-amber-700">{data?.fitCount || 0}</span>
+            <span className="text-lg font-black text-amber-700">{computedFitCount}</span>
             <span className="text-[10px] text-amber-700">ngành</span>
           </div>
           <div className="text-[10px] text-amber-800 font-medium mt-0.5">
@@ -296,7 +362,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
           onClick={() => setActiveTierTab('RISK')}
           className={`p-3 rounded-xl border text-left transition-all ${
             activeTierTab === 'RISK'
-              ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500 shadow-xs'
+              ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500 shadow-sm'
               : 'border-rose-200 bg-rose-50/50 hover:bg-rose-50 text-rose-950'
           }`}
         >
@@ -308,7 +374,7 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
             <span className="material-symbols-outlined text-rose-600 text-[18px]">warning</span>
           </div>
           <div className="flex items-baseline gap-1 mt-0.5">
-            <span className="text-lg font-black text-rose-700">{data?.riskCount || 0}</span>
+            <span className="text-lg font-black text-rose-700">{computedRiskCount}</span>
             <span className="text-[10px] text-rose-700">ngành</span>
           </div>
           <div className="text-[10px] text-rose-800 font-medium mt-0.5">
@@ -339,14 +405,15 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[460px] overflow-y-auto pr-1">
-            {filteredItems.map((item: AdmissionPredictionItem) => {
+            {filteredItems.map((item: AdmissionPredictionItem, idx: number) => {
               const isSafe = item.tier === 'SAFE';
               const isFit = item.tier === 'FIT';
-              const deltaPrefix = item.delta >= 0 ? '+' : '';
+              const deltaVal = Number(item.delta ?? 0);
+              const deltaPrefix = deltaVal >= 0 ? '+' : '';
 
               return (
                 <div
-                  key={`${item.universityCode}-${item.majorCode}-${item.subjectCombo}`}
+                  key={item.id || `${item.universityCode}-${item.majorCode}-${item.year}-${idx}`}
                   className={`p-4 rounded-xl border transition-all flex flex-col justify-between space-y-2.5 ${
                     isSafe
                       ? 'border-emerald-200 bg-emerald-50/30 hover:border-emerald-400'
@@ -405,14 +472,14 @@ export const AdmissionPredictorWidget: React.FC<AdmissionPredictorWidgetProps> =
                       <span className="text-[11px] text-outline font-normal">Chênh lệch:</span>
                       <span
                         className={
-                          Number(item.delta ?? 0) >= 15
+                          isSafe
                             ? 'text-emerald-700'
-                            : Number(item.delta ?? 0) >= 0
+                            : isFit
                             ? 'text-amber-700'
                             : 'text-rose-600'
                         }
                       >
-                        {deltaPrefix}{Number(item.delta ?? 0).toFixed(1)} đ
+                        {deltaPrefix}{deltaVal.toFixed(1)} đ
                       </span>
                     </div>
                   </div>

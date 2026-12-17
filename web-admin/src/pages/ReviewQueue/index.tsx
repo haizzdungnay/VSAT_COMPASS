@@ -1,14 +1,17 @@
 ﻿import React, { useState, useEffect, useCallback } from 'react';
 import type { FullQuestionItem, QuestionStatus } from '../../types/exam';
+import { formatDifficultyVi, formatQuestionStatusVi } from '../../types/exam';
 import {
   fetchReviewQueue,
   fetchQuestionDetail,
   approveBankQuestion,
   rejectBankQuestion,
   requestRevisionBankQuestion,
+  resolveMediaUrl,
   SUBJECTS
 } from '../../services/api';
 import { MathView } from '../../components/MathView';
+import { filterReviewQuestions, validateReviewAction } from './reviewQueueUtils';
 
 export const ReviewQueue: React.FC = () => {
   const [questions, setQuestions] = useState<FullQuestionItem[]>([]);
@@ -74,13 +77,13 @@ export const ReviewQueue: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && selectedQuestion) {
+      if (e.key === 'Escape' && selectedQuestion && !submittingAction) {
         setSelectedQuestion(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedQuestion]);
+  }, [selectedQuestion, submittingAction]);
 
   const handleOpenDetail = async (id: number) => {
     setLoadingDetailId(id);
@@ -101,10 +104,16 @@ export const ReviewQueue: React.FC = () => {
   };
 
   const handleApprove = async (id: number) => {
+    if (!selectedQuestion) return;
+    const validation = validateReviewAction('APPROVE', selectedQuestion.status, comment);
+    if (!validation.allowed) {
+      setErrorMessage(validation.error || 'Không thể phê duyệt câu hỏi này.');
+      return;
+    }
     setSubmittingAction(true);
     setErrorMessage(null);
     try {
-      const res = await approveBankQuestion(id, comment.trim());
+      const res = await approveBankQuestion(id, validation.normalizedComment);
       if (res.ok) {
         setSelectedQuestion(null);
         await loadData();
@@ -117,18 +126,16 @@ export const ReviewQueue: React.FC = () => {
   };
 
   const handleRequestRevision = async (id: number) => {
-    if (!comment.trim()) {
-      setErrorMessage('Vui lòng nhập nhận xét/yêu cầu sửa đổi (bắt buộc).');
-      return;
-    }
-    if (comment.length > 2000) {
-      setErrorMessage('Nhận xét không được vượt quá 2000 ký tự.');
+    if (!selectedQuestion) return;
+    const validation = validateReviewAction('REQUEST_REVISION', selectedQuestion.status, comment);
+    if (!validation.allowed) {
+      setErrorMessage(validation.error || 'Vui lòng nhập nhận xét/yêu cầu sửa đổi (bắt buộc).');
       return;
     }
     setSubmittingAction(true);
     setErrorMessage(null);
     try {
-      const res = await requestRevisionBankQuestion(id, comment.trim());
+      const res = await requestRevisionBankQuestion(id, validation.normalizedComment);
       if (res.ok) {
         setSelectedQuestion(null);
         await loadData();
@@ -141,18 +148,16 @@ export const ReviewQueue: React.FC = () => {
   };
 
   const handleReject = async (id: number) => {
-    if (!comment.trim()) {
-      setErrorMessage('Vui lòng nhập lý do từ chối (bắt buộc).');
-      return;
-    }
-    if (comment.length > 2000) {
-      setErrorMessage('Nhận xét không được vượt quá 2000 ký tự.');
+    if (!selectedQuestion) return;
+    const validation = validateReviewAction('REJECT', selectedQuestion.status, comment);
+    if (!validation.allowed) {
+      setErrorMessage(validation.error || 'Vui lòng nhập lý do từ chối (bắt buộc).');
       return;
     }
     setSubmittingAction(true);
     setErrorMessage(null);
     try {
-      const res = await rejectBankQuestion(id, comment.trim());
+      const res = await rejectBankQuestion(id, validation.normalizedComment);
       if (res.ok) {
         setSelectedQuestion(null);
         await loadData();
@@ -164,16 +169,10 @@ export const ReviewQueue: React.FC = () => {
     }
   };
 
-  const filtered = questions.filter(q => {
-    const matchesSearch = !search ||
-      q.questionCode.toLowerCase().includes(search.toLowerCase()) ||
-      q.questionText.toLowerCase().includes(search.toLowerCase());
-    const matchesSubject = subjectFilter === 'ALL' || (() => {
-      const matchSub = SUBJECTS.find(s => s.code === subjectFilter);
-      return matchSub ? q.subjectId === matchSub.id : false;
-    })();
-    const matchesType = typeFilter === 'ALL' || q.questionType === typeFilter;
-    return matchesSearch && matchesSubject && matchesType;
+  const filtered = filterReviewQuestions(questions, {
+    subject: subjectFilter,
+    type: typeFilter,
+    search
   });
 
   const getStatusBadge = (status: QuestionStatus) => {
@@ -181,7 +180,7 @@ export const ReviewQueue: React.FC = () => {
       case 'PENDING_REVIEW':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-amber-100 text-amber-800 border border-amber-200">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse"></span>
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
             Chờ duyệt
           </span>
         );
@@ -224,11 +223,11 @@ export const ReviewQueue: React.FC = () => {
 
   const getTypeBadge = (type: string) => {
     const map: Record<string, { label: string; color: string }> = {
-      TRUE_FALSE: { label: 'Đúng / Sai', color: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
+      TRUE_FALSE: { label: 'Đúng / Sai', color: 'bg-sky-50 text-sky-800 border-sky-200' },
       SINGLE_CHOICE: { label: 'Trắc nghiệm đơn', color: 'bg-blue-50 text-blue-700 border-blue-200' },
       MULTIPLE_CHOICE: { label: 'Nhiều lựa chọn', color: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
       FILL_IN_BLANK: { label: 'Điền khuyết', color: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-      MATCHING: { label: 'Ghép hợp', color: 'bg-purple-50 text-purple-700 border-purple-200' },
+      MATCHING: { label: 'Ghép hợp', color: 'bg-amber-50 text-amber-800 border-amber-200' },
       SHORT_ANSWER: { label: 'Điền số', color: 'bg-teal-50 text-teal-700 border-teal-200' }
     };
     const info = map[type] || { label: type, color: 'bg-slate-50 text-slate-700 border-slate-200' };
@@ -408,7 +407,7 @@ export const ReviewQueue: React.FC = () => {
                           <audio
                             controls
                             preload="none"
-                            src={(q as any).audioUrl || q.questionGroup?.audioUrl}
+                            src={resolveMediaUrl((q as any).audioUrl || q.questionGroup?.audioUrl) || ((q as any).audioUrl || q.questionGroup?.audioUrl)}
                             className="w-full h-7"
                           />
                         </div>
@@ -416,7 +415,7 @@ export const ReviewQueue: React.FC = () => {
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded bg-surface-container font-label-sm text-[11px] text-on-surface-variant font-medium">
-                        {q.difficulty}
+                        {formatDifficultyVi(q.difficulty)}
                       </span>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
@@ -466,23 +465,30 @@ export const ReviewQueue: React.FC = () => {
       {/* Review & Detail Modal */}
       {selectedQuestion && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
           onClick={e => {
             if (e.target === e.currentTarget) setSelectedQuestion(null);
           }}
         >
-          <div className="bg-surface-container-lowest rounded-2xl max-w-3xl w-full border border-outline-variant/40 shadow-2xl overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-150">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-question-modal-title"
+            className="bg-surface-container-lowest rounded-2xl max-w-3xl w-full border border-outline-variant/40 shadow-2xl overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-150"
+          >
             {/* Modal Header */}
             <div className="p-space-lg border-b border-outline-variant/20 flex items-center justify-between bg-surface-container-low/40">
               <div className="flex items-center gap-3">
-                <span className="font-mono text-headline-sm font-bold text-primary">
+                <span id="review-question-modal-title" className="font-mono text-headline-sm font-bold text-primary">
                   {selectedQuestion.questionCode}
                 </span>
                 {getTypeBadge(selectedQuestion.questionType)}
                 {getStatusBadge(selectedQuestion.status)}
               </div>
               <button
+                type="button"
                 onClick={() => setSelectedQuestion(null)}
+                aria-label="Đóng chi tiết câu hỏi"
                 className="w-8 h-8 rounded-lg flex items-center justify-center text-outline hover:bg-surface-container hover:text-on-surface transition-colors"
               >
                 <span className="material-symbols-outlined text-[20px]">close</span>
@@ -511,7 +517,7 @@ export const ReviewQueue: React.FC = () => {
                   {selectedQuestion.questionGroup.imageUrl && (
                     <div className="mt-2">
                       <img
-                        src={selectedQuestion.questionGroup.imageUrl}
+                        src={resolveMediaUrl(selectedQuestion.questionGroup.imageUrl) || selectedQuestion.questionGroup.imageUrl}
                         alt="Passage illustration"
                         className="max-h-60 rounded-lg border border-outline-variant/30 object-contain"
                       />
@@ -530,7 +536,7 @@ export const ReviewQueue: React.FC = () => {
                   <audio
                     controls
                     preload="none"
-                    src={(selectedQuestion as any).audioUrl || selectedQuestion.questionGroup?.audioUrl}
+                    src={resolveMediaUrl((selectedQuestion as any).audioUrl || selectedQuestion.questionGroup?.audioUrl) || ((selectedQuestion as any).audioUrl || selectedQuestion.questionGroup?.audioUrl)}
                     className="w-full h-8"
                   />
                 </div>
@@ -545,7 +551,7 @@ export const ReviewQueue: React.FC = () => {
                   <MathView content={selectedQuestion.questionText || '(Trống)'} />
                   {selectedQuestion.imageUrl && (
                     <img
-                      src={selectedQuestion.imageUrl}
+                      src={resolveMediaUrl(selectedQuestion.imageUrl) || selectedQuestion.imageUrl}
                       alt="Hình minh họa câu hỏi"
                       className="max-h-64 rounded-lg border border-outline-variant/30 object-contain bg-white"
                     />
@@ -716,7 +722,7 @@ export const ReviewQueue: React.FC = () => {
               ) : (
                 <div className="p-3 rounded-xl bg-surface-container border border-outline-variant/30 text-outline font-body-sm flex items-center gap-2">
                   <span className="material-symbols-outlined text-[18px]">info</span>
-                  <span>Câu hỏi này đang ở trạng thái <strong>{selectedQuestion.status}</strong>, chỉ có câu hỏi ở trạng thái <strong>PENDING_REVIEW</strong> mới có thể thao tác duyệt.</span>
+                  <span>Câu hỏi này đang ở trạng thái <strong>{formatQuestionStatusVi(selectedQuestion.status)}</strong>, chỉ có câu hỏi ở trạng thái <strong>Chờ duyệt</strong> mới có thể thao tác duyệt.</span>
                 </div>
               )}
             </div>

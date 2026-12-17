@@ -1,7 +1,32 @@
 import React, { useState, useEffect } from 'react';
 import type { ExamScheduleItem, ExamItem, ResultReleasePolicy, DeliveryMode } from '../../types/exam';
-import { fetchSchedules, createSchedule, deleteSchedule, updateScheduleStatus, releaseScheduleResults, fetchExams } from '../../services/api';
+import { fetchSchedules, createSchedule, deleteSchedule, updateScheduleStatus, releaseScheduleResults, fetchExams, SUBJECTS } from '../../services/api';
 import { useFeedback } from '../../components/common/useFeedback';
+
+function getDefaultScheduleTimes(): { start: string; end: string } {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const yyyy = tomorrow.getFullYear();
+  const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
+  const dd = String(tomorrow.getDate()).padStart(2, '0');
+  return {
+    start: `${yyyy}-${mm}-${dd}T08:00`,
+    end: `${yyyy}-${mm}-${dd}T10:00`
+  };
+}
+
+function getSubjectWindowPrefix(subjectId?: number): string {
+  const match = SUBJECTS.find(s => s.id === subjectId);
+  if (!match) return 'VSAT';
+  return match.code === 'MATH' ? 'TOAN' : match.code;
+}
+
+function generateUniqueWindowCode(subjectId?: number): string {
+  const prefix = getSubjectWindowPrefix(subjectId);
+  const stamp = String(Date.now()).slice(-4);
+  const rand = Math.floor(10 + Math.random() * 90);
+  return `CA_VSAT_${prefix}_${stamp}${rand}`;
+}
 
 interface SchedulesPageProps {
   onViewSessions?: (windowId: number) => void;
@@ -16,14 +41,16 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Form states
+  const defaultTimes = getDefaultScheduleTimes();
   const [selectedExamId, setSelectedExamId] = useState<number>(1);
   const [windowCode, setWindowCode] = useState<string>('');
   const [name, setName] = useState<string>('');
   const [mode, setMode] = useState<DeliveryMode>('SCHEDULED_MOCK');
-  const [startAt, setStartAt] = useState<string>('2026-11-05T08:00');
-  const [endAt, setEndAt] = useState<string>('2026-11-05T10:00');
+  const [startAt, setStartAt] = useState<string>(defaultTimes.start);
+  const [endAt, setEndAt] = useState<string>(defaultTimes.end);
   const [gracePeriodMinutes, setGracePeriodMinutes] = useState<number>(15);
   const [maxAttempts, setMaxAttempts] = useState<number>(1);
   const [resultPolicy, setResultPolicy] = useState<ResultReleasePolicy>('AFTER_WINDOW_FULL');
@@ -53,23 +80,67 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
       setAvailableExams(exams);
       if (exams.length > 0) {
         setSelectedExamId(exams[0].id);
-        setWindowCode(`CA_VSAT_${exams[0].subjectId === 1 ? 'TOAN' : 'ENG'}_${Math.floor(100 + Math.random() * 900)}`);
+        setWindowCode(generateUniqueWindowCode(exams[0].subjectId));
         setName(`Ca thi Khảo sát ${exams[0].title}`);
       }
     }).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (!showModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) {
+        setShowModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showModal, submitting]);
+
+  const openCreateModal = () => {
+    const freshTimes = getDefaultScheduleTimes();
+    const activeExam = availableExams.find(e => e.id === selectedExamId) || availableExams[0];
+    if (activeExam) {
+      setSelectedExamId(activeExam.id);
+      setWindowCode(generateUniqueWindowCode(activeExam.subjectId));
+      setName(`Ca thi Khảo sát ${activeExam.title}`);
+    } else {
+      setWindowCode(generateUniqueWindowCode());
+    }
+    setStartAt(freshTimes.start);
+    setEndAt(freshTimes.end);
+    setFormError(null);
+    setShowModal(true);
+  };
+
   const handleExamChange = (examId: number) => {
     setSelectedExamId(examId);
     const ex = availableExams.find(e => e.id === examId);
     if (ex) {
-      setWindowCode(`CA_VSAT_${ex.subjectId === 1 ? 'TOAN' : 'ENG'}_${Math.floor(100 + Math.random() * 900)}`);
+      setWindowCode(generateUniqueWindowCode(ex.subjectId));
       setName(`Ca thi Khảo sát ${ex.title}`);
     }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+
+    const startMs = Date.parse(startAt);
+    const endMs = Date.parse(endAt);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+      const msg = 'Vui lòng chọn đầy đủ thời gian mở ca và thời gian đóng ca hợp lệ.';
+      setFormError(msg);
+      toast('warning', msg);
+      return;
+    }
+    if (endMs <= startMs) {
+      const msg = 'Thời gian đóng ca phải sau thời gian mở ca.';
+      setFormError(msg);
+      toast('warning', msg);
+      return;
+    }
+
     setSubmitting(true);
     try {
       await createSchedule({
@@ -77,8 +148,8 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
         windowCode: windowCode.trim(),
         title: name.trim(),
         mode,
-        startAt: new Date(startAt).toISOString(),
-        endAt: new Date(endAt).toISOString(),
+        startAt: new Date(startMs).toISOString(),
+        endAt: new Date(endMs).toISOString(),
         gracePeriodMinutes,
         maxAttempts,
         resultPolicy,
@@ -89,7 +160,9 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
       toast('success', 'Đã tạo ca thi mới thành công.');
       await refreshSchedules();
     } catch (err: any) {
-      toast('error', err?.message || 'Có lỗi xảy ra khi tạo ca thi');
+      const msg = err?.message || 'Có lỗi xảy ra khi tạo ca thi';
+      setFormError(msg);
+      toast('error', msg);
     } finally {
       setSubmitting(false);
     }
@@ -161,7 +234,7 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
       case 'RUNNING':
         return (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-bold bg-emerald-500/10 text-emerald-700 border border-emerald-500/30">
-            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse"></span>
+            <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
             Đang diễn ra
           </span>
         );
@@ -218,7 +291,8 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
         </div>
 
         <button
-          onClick={() => setShowModal(true)}
+          type="button"
+          onClick={openCreateModal}
           className="flex items-center gap-2 px-5 py-2.5 bg-primary text-on-primary hover:bg-primary/90 rounded-xl font-label-md font-semibold transition shadow-sm"
         >
           <span className="material-symbols-outlined text-[20px]">add_circle</span>
@@ -254,7 +328,7 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
           <span className="font-label-sm uppercase text-emerald-800">Đang diễn ra (Active)</span>
           <div className="font-headline-lg font-bold text-emerald-700 mt-1 flex items-center gap-2">
             {runningCount}
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse"></span>
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
           </div>
         </div>
 
@@ -270,7 +344,7 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {[
           { key: 'ALL', label: 'Tất cả ca thi' },
           { key: 'RUNNING', label: 'Đang mở (Active)' },
@@ -408,7 +482,7 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
                             className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition ${
                               item.resultsReleased
                                 ? 'bg-slate-600 text-white hover:bg-slate-700'
-                                : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                                : 'bg-primary text-white hover:bg-primary/90'
                             }`}
                             title={item.resultsReleased ? 'Tạm ẩn kết quả' : 'Công bố kết quả cho thí sinh'}
                           >
@@ -443,15 +517,27 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
 
       {/* Modal Tạo Ca Thi */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-surface-container-lowest w-full max-w-xl rounded-2xl border border-outline-variant/30 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !submitting) setShowModal(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="schedule-create-modal-title"
+            className="bg-surface-container-lowest w-full max-w-xl rounded-2xl border border-outline-variant/30 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+          >
             <div className="p-5 border-b border-outline-variant/20 flex justify-between items-center bg-surface-container-low/40">
-              <h2 className="font-headline-sm text-on-surface flex items-center gap-2">
+              <h2 id="schedule-create-modal-title" className="font-headline-sm text-on-surface flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary">add_circle</span>
                 Tạo Ca thi / Phòng thi mới
               </h2>
               <button
+                type="button"
                 onClick={() => setShowModal(false)}
+                aria-label="Đóng cửa sổ tạo ca thi"
                 className="text-outline hover:text-on-surface transition"
               >
                 <span className="material-symbols-outlined">close</span>
@@ -459,6 +545,11 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
             </div>
 
             <form onSubmit={handleCreate} className="p-6 space-y-4">
+              {formError && (
+                <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+                  {formError}
+                </div>
+              )}
               <div>
                 <label className="font-label-md text-on-surface block mb-1">Đề thi áp dụng *</label>
                 <select
@@ -474,7 +565,7 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-label-md text-on-surface block mb-1">Mã ca thi *</label>
                   <input
@@ -509,7 +600,7 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-label-md text-on-surface block mb-1">Thời gian mở ca *</label>
                   <input
@@ -532,7 +623,7 @@ export const SchedulesPage: React.FC<SchedulesPageProps> = ({ onViewSessions }) 
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-label-md text-on-surface block mb-1">Bù giờ trễ tối đa (phút)</label>
                   <input

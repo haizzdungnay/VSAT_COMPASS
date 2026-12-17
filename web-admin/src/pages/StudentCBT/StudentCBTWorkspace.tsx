@@ -12,8 +12,14 @@ import {
   fetchSessionAnswers,
   fetchSessionAudioPlays,
   recordSessionAudioPlay,
-  getLocalSessionAnswers
+  getLocalSessionAnswers,
+  resolveMediaUrl
 } from '../../services/api';
+import {
+  computeRemainingSeconds,
+  formatCountdown,
+  mergeAudioPlayCounts
+} from '../../utils/cbt';
 import { MathView } from '../../components/MathView';
 import { MatchingQuestionPanel } from './MatchingQuestionPanel';
 
@@ -61,7 +67,7 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(durationSec || 0);
 
-  const effectiveSrc = presignedSrc || audioUrl || '';
+  const effectiveSrc = resolveMediaUrl(presignedSrc || audioUrl || '') || '';
   const allowedPlays = maxPlays && maxPlays > 0 ? maxPlays : 2;
   const isExhausted = playCount >= allowedPlays;
   const isPlayButtonDisabled = (isExhausted && !isPlaying && currentTime === 0) || isRequestingPlay;
@@ -83,8 +89,9 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
         if (!effectiveSrc || currentTime === 0 || audioRef.current.ended) {
           const freshUrl = await onIncrementPlay();
           if (typeof freshUrl === 'string' && freshUrl.trim()) {
-            setPresignedSrc(freshUrl);
-            audioRef.current.src = freshUrl;
+            const resolved = resolveMediaUrl(freshUrl) || freshUrl;
+            setPresignedSrc(resolved);
+            audioRef.current.src = resolved;
             audioRef.current.load();
           }
         }
@@ -92,9 +99,9 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
           await audioRef.current.play();
           setIsPlaying(true);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         setIsPlaying(false);
-        setAudioError(err?.message || 'Không thể phát tệp audio. Vui lòng thử lại.');
+        setAudioError(err instanceof Error ? err.message : 'Không thể phát tệp audio. Vui lòng thử lại.');
       } finally {
         isRequestingPlayRef.current = false;
         setIsRequestingPlay(false);
@@ -105,7 +112,6 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
   const handleTimeUpdate = () => {
     if (!audioRef.current) return;
     const curr = audioRef.current.currentTime;
-    // Seek-lock enforcement: if jumped forward or backward by > 1.5s, snap back to lastValidTime
     if (Math.abs(curr - lastValidTimeRef.current) > 1.5) {
       audioRef.current.currentTime = lastValidTimeRef.current;
     } else {
@@ -162,7 +168,7 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
       />
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <span className="material-symbols-outlined text-primary text-[20px]">headphones</span>
           <span className="text-xs font-bold text-on-surface">Bài nghe Tiếng Anh (Listening Audio)</span>
           <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-surface border border-outline-variant/40 text-outline">
@@ -181,7 +187,6 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
         </div>
       </div>
 
-      {/* Progress Bar (Non-interactive to enforce seek-lock) */}
       <div className="space-y-1">
         <div className="w-full h-2 rounded-full bg-surface-container-high overflow-hidden relative cursor-not-allowed select-none" title="Thanh tiến trình bị khóa tua">
           <div
@@ -195,13 +200,12 @@ const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
         </div>
       </div>
 
-      {/* Control row */}
-      <div className="flex items-center justify-between gap-3 pt-1">
+      <div className="flex items-center justify-between gap-3 pt-1 flex-wrap">
         <button
           type="button"
           onClick={togglePlay}
           disabled={isPlayButtonDisabled}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-xs ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-sm ${
             isPlayButtonDisabled
               ? 'bg-surface-container-high text-outline cursor-not-allowed opacity-60'
               : isPlaying
@@ -279,11 +283,21 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     }
     return initial;
   });
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(durationMinutes * 60);
+
+  // Accurate remaining seconds from deadlineAt or startedAt + durationMinutes * 60
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
+    computeRemainingSeconds(session, durationMinutes)
+  );
   const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [showSubmitModal, setShowSubmitModal] = useState<boolean>(false);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState<boolean>(false);
+
+  // Per-question elapsed time tracking (replaces hardcoded 15s)
+  const questionEnteredAtRef = useRef<number>(0);
+  const questionElapsedRef = useRef<Record<number, number>>({});
 
   // Audio Listening Play Counts (persisted in sessionStorage & server-synced)
   const audioStorageKey = `vsat_audio_plays_${session.id}`;
@@ -302,7 +316,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     } catch {}
   }, [audioStorageKey, audioPlayCounts]);
 
-  // Initial server session restore (answers & audio plays)
+  // Initial server session restore (answers & server-authoritative audio plays)
   useEffect(() => {
     let isMounted = true;
 
@@ -317,7 +331,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
               selectedOptionId: v.selectedOptionId !== undefined ? v.selectedOptionId : prev[qId]?.selectedOptionId,
               answerPayload: v.answerPayload !== undefined ? v.answerPayload : prev[qId]?.answerPayload,
               bookmarked: v.bookmarked !== undefined ? v.bookmarked : (prev[qId]?.bookmarked ?? false),
-              isDirty: false
+              isDirty: prev[qId]?.isDirty ?? false
             };
           }
           return merged;
@@ -328,10 +342,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     fetchSessionAudioPlays(session.id)
       .then(serverPlays => {
         if (!isMounted || !serverPlays) return;
-        setAudioPlayCounts(prev => ({
-          ...serverPlays,
-          ...prev
-        }));
+        setAudioPlayCounts(prev => mergeAudioPlayCounts(prev, serverPlays));
       })
       .catch(err => console.warn('fetchSessionAudioPlays error:', err));
 
@@ -383,6 +394,21 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     ? `g:${currentQuestion.questionGroup.id}`
     : (currentQuestion ? `q:${currentQuestion.id}` : '');
 
+  useEffect(() => {
+    questionEnteredAtRef.current = Date.now();
+  }, [currentQId]);
+
+  const flushElapsedForQuestion = useCallback((qId: number): number => {
+    const now = Date.now();
+    const enteredAt = questionEnteredAtRef.current || now;
+    const deltaSec = Math.max(0, Math.round((now - enteredAt) / 1000));
+    if (qId === currentQId) {
+      questionEnteredAtRef.current = now;
+      questionElapsedRef.current[qId] = (questionElapsedRef.current[qId] || 0) + deltaSec;
+    }
+    return Math.max(1, questionElapsedRef.current[qId] || 1);
+  }, [currentQId]);
+
   // 1. Web Worker Timer
   const handleSubmitExamRef = useRef<() => void>(() => {});
 
@@ -431,17 +457,6 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     };
   }, []);
 
-  // Format countdown mm:ss or hh:mm:ss
-  const formatTime = (secs: number) => {
-    const hours = Math.floor(secs / 3600);
-    const m = Math.floor((secs % 3600) / 60);
-    const s = secs % 60;
-    if (hours > 0) {
-      return `${String(hours).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-    }
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
-
   // 2. Load Question Content
   useEffect(() => {
     if (!currentQId) return;
@@ -468,60 +483,83 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     };
   }, [currentQId, session.id, questionCache, retryToken]);
 
-  // 3. Save Question Answer Function
-  const persistAnswer = useCallback(async (qId: number, state?: LocalAnswerState) => {
+  // 3. Save Question Answer Function (never silently drops failed syncs!)
+  const persistAnswer = useCallback(async (qId: number, state?: LocalAnswerState): Promise<boolean> => {
     const targetState = state || answersRef.current[qId];
-    if (!targetState) return;
+    if (!targetState) return true;
 
+    const spentSeconds = flushElapsedForQuestion(qId);
     const payload: SaveSessionAnswerPayload = {
       questionId: qId,
       selectedOptionId: targetState.selectedOptionId,
       answerPayload: targetState.answerPayload ?? {},
       bookmarked: targetState.bookmarked,
-      timeSpentSeconds: 15
+      timeSpentSeconds: spentSeconds
     };
 
     setIsSaving(true);
     try {
-      await saveSessionAnswer(session.id, payload);
-      const now = new Date();
-      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-      setLastSavedTime(timeStr);
+      const result = await saveSessionAnswer(session.id, payload);
+      if (result.ok) {
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+        setLastSavedTime(timeStr);
+        setSyncError(null);
+        setAnswers(prev => {
+          if (!prev[qId]) return prev;
+          return {
+            ...prev,
+            [qId]: { ...prev[qId], isDirty: false }
+          };
+        });
+        return true;
+      }
+
+      // Sync failed: keep isDirty: true and surface amber warning
+      setSyncError(result.error || 'Chưa đồng bộ máy chủ — Đang lưu cục bộ');
       setAnswers(prev => {
         if (!prev[qId]) return prev;
         return {
           ...prev,
-          [qId]: { ...prev[qId], isDirty: false }
+          [qId]: { ...prev[qId], isDirty: true }
         };
       });
-    } catch (err: unknown) {
-      console.warn('Persist answer error:', err);
+      return false;
     } finally {
       setIsSaving(false);
     }
-  }, [session.id]);
+  }, [flushElapsedForQuestion, session.id]);
 
-  // 4. Auto-save every 15 seconds
+  const syncAllDirtyAnswers = useCallback(async (): Promise<boolean> => {
+    const dirtyEntries = Object.entries(answersRef.current).filter(([, st]) => st.isDirty);
+    if (dirtyEntries.length === 0) {
+      setSyncError(null);
+      return true;
+    }
+    let allOk = true;
+    for (const [k, st] of dirtyEntries) {
+      const ok = await persistAnswer(Number(k), st);
+      if (!ok) allOk = false;
+    }
+    return allOk;
+  }, [persistAnswer]);
+
+  // 4. Retry ALL dirty answers every 15 seconds
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (currentQId && answersRef.current[currentQId]?.isDirty) {
-        persistAnswer(currentQId, answersRef.current[currentQId]);
-      }
+    const interval = window.setInterval(() => {
+      void syncAllDirtyAnswers();
     }, 15000);
 
-    return () => clearInterval(interval);
-  }, [currentQId, persistAnswer]);
+    return () => window.clearInterval(interval);
+  }, [syncAllDirtyAnswers]);
 
-  // Auto-submit on time expiration (00:00)
+  // Auto-submit on time expiration (00:00) or user confirm
   const handleSubmitExam = useCallback(async () => {
     if (isSubmitting) return;
     setIsSubmitting(true);
     setSubmitError(null);
     try {
-      // Save current if dirty
-      if (currentQId && answersRef.current[currentQId]?.isDirty) {
-        await persistAnswer(currentQId, answersRef.current[currentQId]);
-      }
+      await syncAllDirtyAnswers();
       const submitted = await submitStudentSession(session.id);
       onFinishSession(submitted);
     } catch (err: unknown) {
@@ -529,7 +567,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     } finally {
       setIsSubmitting(false);
     }
-  }, [isSubmitting, currentQId, persistAnswer, session.id, onFinishSession]);
+  }, [isSubmitting, syncAllDirtyAnswers, session.id, onFinishSession]);
 
   // Proctoring Violation Trigger & Actions (P4)
   const handleRequestFullscreen = useCallback(async () => {
@@ -546,7 +584,6 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
   const triggerViolation = useCallback(async (violationType: string, details: string) => {
     if (!isProctoring) return;
     const now = Date.now();
-    // Debounce 2500ms so multiple focus/blur events don't stack up simultaneously
     if (now - lastViolationAtRef.current < 2500) {
       return;
     }
@@ -623,7 +660,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       isDirty: true
     };
     setAnswers(prev => ({ ...prev, [currentQId]: updated }));
-    persistAnswer(currentQId, updated);
+    void persistAnswer(currentQId, updated);
   };
 
   const handleToggleTrueFalse = (itemKey: string, val: boolean) => {
@@ -638,6 +675,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       isDirty: true
     };
     setAnswers(prev => ({ ...prev, [currentQId]: updated }));
+    void persistAnswer(currentQId, updated);
   };
 
   const handleShortAnswerChange = (text: string) => {
@@ -649,7 +687,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     };
     setAnswers(prev => ({ ...prev, [currentQId]: updated }));
     if (trimmed.length === 0) {
-      persistAnswer(currentQId, updated);
+      void persistAnswer(currentQId, updated);
     }
   };
 
@@ -663,7 +701,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       isDirty: true
     };
     setAnswers(prev => ({ ...prev, [currentQId]: updated }));
-    persistAnswer(currentQId, updated);
+    void persistAnswer(currentQId, updated);
   };
 
   const handleToggleBookmark = () => {
@@ -673,16 +711,21 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       isDirty: true
     };
     setAnswers(prev => ({ ...prev, [currentQId]: updated }));
-    persistAnswer(currentQId, updated);
+    void persistAnswer(currentQId, updated);
   };
 
   // Switch questions
   const goToQuestion = (index: number) => {
     if (index < 0 || index >= questionIds.length) return;
-    if (currentQId && answersRef.current[currentQId]?.isDirty) {
-      persistAnswer(currentQId, answersRef.current[currentQId]);
+    if (currentQId) {
+      flushElapsedForQuestion(currentQId);
+      if (answersRef.current[currentQId]?.isDirty) {
+        void persistAnswer(currentQId, answersRef.current[currentQId]);
+      }
     }
+    questionEnteredAtRef.current = Date.now();
     setCurrentIndex(index);
+    setMobilePaletteOpen(false);
   };
 
   // 6. Keyboard Shortcuts using stable refs
@@ -703,8 +746,26 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const activeEl = document.activeElement;
-      const isInputFocused = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+      if (e.key === 'Escape') {
+        if (showSubmitModal && !isSubmitting) {
+          setShowSubmitModal(false);
+          return;
+        }
+        if (mobilePaletteOpen) {
+          setMobilePaletteOpen(false);
+          return;
+        }
+      }
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isInputFocused = Boolean(
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable)
+      );
+      if (isInputFocused) return;
 
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -718,37 +779,34 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
         return;
       }
 
-      if (!isInputFocused) {
-        if (e.key === 'f' || e.key === 'F') {
-          e.preventDefault();
-          handleToggleBookmarkRef.current();
-          return;
-        }
+      if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        handleToggleBookmarkRef.current();
+        return;
+      }
 
-        const q = currentQuestionRef.current;
-        if (q && q.questionType === 'SINGLE_CHOICE' && q.options) {
-          if (e.key === '1' && q.options[0]) {
-            e.preventDefault();
-            handleSelectOptionRef.current(q.options[0].id);
-          } else if (e.key === '2' && q.options[1]) {
-            e.preventDefault();
-            handleSelectOptionRef.current(q.options[1].id);
-          } else if (e.key === '3' && q.options[2]) {
-            e.preventDefault();
-            handleSelectOptionRef.current(q.options[2].id);
-          } else if (e.key === '4' && q.options[3]) {
-            e.preventDefault();
-            handleSelectOptionRef.current(q.options[3].id);
-          }
+      const q = currentQuestionRef.current;
+      if (q && q.questionType === 'SINGLE_CHOICE' && q.options) {
+        if (e.key === '1' && q.options[0]) {
+          e.preventDefault();
+          handleSelectOptionRef.current(q.options[0].id);
+        } else if (e.key === '2' && q.options[1]) {
+          e.preventDefault();
+          handleSelectOptionRef.current(q.options[1].id);
+        } else if (e.key === '3' && q.options[2]) {
+          e.preventDefault();
+          handleSelectOptionRef.current(q.options[2].id);
+        } else if (e.key === '4' && q.options[3]) {
+          e.preventDefault();
+          handleSelectOptionRef.current(q.options[3].id);
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [showSubmitModal, isSubmitting, mobilePaletteOpen]);
 
-  // Check whether question is answered
   const isQuestionAnswered = (qId: number) => {
     const ans = answers[qId];
     if (!ans) return false;
@@ -766,20 +824,116 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
 
   const answeredCount = questionIds.filter(id => isQuestionAnswered(id)).length;
   const bookmarkedCount = questionIds.filter(id => answers[id]?.bookmarked).length;
+  const dirtyCount = Object.values(answers).filter(a => a.isDirty).length;
+
+  const renderPaletteContent = () => (
+    <>
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-headline-sm font-bold text-sm text-on-surface">
+            Bảng câu hỏi ({questionIds.length})
+          </h3>
+          <span className="text-xs font-semibold text-primary">
+            Đã làm: {answeredCount}/{questionIds.length}
+          </span>
+        </div>
+
+        {/* Status Legend */}
+        <div className="grid grid-cols-2 gap-2 text-[11px] text-on-surface-variant pt-1 border-t border-outline-variant/20">
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded bg-primary" />
+            <span>Đã trả lời</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded bg-surface-container-high border" />
+            <span>Chưa làm</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded border-2 border-primary bg-primary/20" />
+            <span>Đang xem</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded bg-amber-400" />
+            <span>Đánh dấu cờ</span>
+          </div>
+        </div>
+
+        {/* Questions Grid */}
+        <div className="grid grid-cols-5 gap-2 max-h-[50vh] overflow-y-auto p-1">
+          {questionIds.map((qId, idx) => {
+            const isCurrent = idx === currentIndex;
+            const answered = isQuestionAnswered(qId);
+            const bookmarked = answers[qId]?.bookmarked;
+
+            return (
+              <button
+                key={qId}
+                type="button"
+                onClick={() => goToQuestion(idx)}
+                className={`relative h-10 rounded-xl font-bold text-xs transition-all flex items-center justify-center ${
+                  isCurrent
+                    ? 'ring-2 ring-primary ring-offset-2 border-primary font-black bg-primary/15 text-primary'
+                    : answered
+                    ? 'bg-primary text-on-primary shadow-sm'
+                    : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-container-highest'
+                }`}
+              >
+                <span>{idx + 1}</span>
+                {bookmarked && (
+                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Bottom Palette Actions */}
+      <div className="space-y-3 pt-4 border-t border-outline-variant/30">
+        <div className="text-xs text-on-surface-variant space-y-1">
+          <div className="flex justify-between">
+            <span>Số câu hoàn thành:</span>
+            <span className="font-bold text-emerald-700">{answeredCount}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Số câu đánh dấu:</span>
+            <span className="font-bold text-amber-700">{bookmarkedCount}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Số câu còn lại:</span>
+            <span className="font-bold text-outline">{questionIds.length - answeredCount}</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobilePaletteOpen(false);
+            setShowSubmitModal(true);
+          }}
+          disabled={isSubmitting}
+          className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-label-md text-sm font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-50"
+        >
+          <span className="material-symbols-outlined text-[18px]">verified</span>
+          <span>Nộp bài thi</span>
+        </button>
+      </div>
+    </>
+  );
 
   return (
     <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden bg-background">
       {/* Proctoring Non-fullscreen Banner Alert */}
       {isProctoring && !isFullscreen && (
-        <div className="bg-rose-600 text-white px-6 py-2 text-xs font-semibold flex items-center justify-between flex-shrink-0 shadow-sm z-30">
+        <div className="bg-rose-600 text-white px-4 sm:px-6 py-2 text-xs font-semibold flex flex-wrap items-center justify-between gap-2 flex-shrink-0 shadow-sm z-30">
           <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[18px] animate-pulse">fullscreen_exit</span>
-            <span>Chế độ Giám sát nghiêm ngặt (Proctoring): Bạn phải duy trì chế độ toàn màn hình trong suốt thời gian làm bài.</span>
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">fullscreen_exit</span>
+            <span>Chế độ Giám sát nghiêm ngặt (Proctoring): Bạn phải duy trì toàn màn hình trong suốt thời gian làm bài.</span>
           </div>
           <button
             type="button"
             onClick={handleRequestFullscreen}
-            className="px-3 py-1 rounded-lg bg-white text-rose-700 font-bold hover:bg-rose-50 transition-colors text-xs flex items-center gap-1 shadow-xs"
+            className="px-3 py-1 rounded-lg bg-white text-rose-700 font-bold hover:bg-rose-50 transition-colors text-xs flex items-center gap-1 shadow-sm"
           >
             <span className="material-symbols-outlined text-[16px]">fullscreen</span>
             <span>Bật toàn màn hình</span>
@@ -787,17 +941,37 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
         </div>
       )}
 
+      {/* Unsynced Local Save Warning Banner */}
+      {(syncError || dirtyCount > 0) && !isSaving && syncError && (
+        <div className="bg-amber-50 border-b border-amber-300 text-amber-900 px-4 sm:px-6 py-2 text-xs font-semibold flex flex-wrap items-center justify-between gap-2 flex-shrink-0 z-30">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-[18px] text-amber-700">cloud_off</span>
+            <span>
+              Chưa đồng bộ máy chủ — Đang lưu cục bộ ({dirtyCount} câu chờ đồng bộ). {syncError}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void syncAllDirtyAnswers()}
+            className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center gap-1"
+          >
+            <span className="material-symbols-outlined text-[15px]">sync</span>
+            <span>Thử đồng bộ</span>
+          </button>
+        </div>
+      )}
+
       {/* Submit Error Banner */}
       {submitError && (
-        <div className="bg-rose-50 border-b border-rose-200 text-rose-800 px-6 py-2 text-xs font-semibold flex items-center justify-between flex-shrink-0 z-30">
+        <div className="bg-rose-50 border-b border-rose-200 text-rose-800 px-4 sm:px-6 py-2 text-xs font-semibold flex items-center justify-between gap-2 flex-shrink-0 z-30">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-[18px] text-rose-600">error</span>
             <span>{submitError}</span>
           </div>
           <button
             type="button"
-            onClick={() => handleSubmitExam()}
-            className="px-3 py-1 rounded-lg bg-rose-600 text-white font-bold hover:bg-rose-700"
+            onClick={() => void handleSubmitExam()}
+            className="px-3 py-1 rounded-lg bg-rose-600 text-white font-bold hover:bg-rose-700 flex-shrink-0"
           >
             Thử nộp lại
           </button>
@@ -805,20 +979,21 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       )}
 
       {/* Top Exam Header Bar */}
-      <div className="h-14 px-6 bg-surface-container-lowest border-b border-outline-variant/30 flex items-center justify-between flex-shrink-0 z-20">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="min-h-[56px] px-3 sm:px-6 py-2 bg-surface-container-lowest border-b border-outline-variant/30 flex items-center justify-between gap-2 flex-shrink-0 z-20">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
+            type="button"
             onClick={onExitLobby}
-            className="p-1.5 rounded-lg text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors"
+            className="p-1.5 rounded-lg text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors flex-shrink-0"
             title="Thoát về sảnh thi"
           >
             <span className="material-symbols-outlined text-[20px]">arrow_back</span>
           </button>
           <div className="flex flex-col min-w-0">
-            <h1 className="font-headline-sm text-sm font-bold text-on-surface truncate">
+            <h1 className="font-headline-sm text-xs sm:text-sm font-bold text-on-surface truncate">
               {examTitle}
             </h1>
-            <div className="flex items-center gap-2 text-[11px] text-outline">
+            <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-outline flex-wrap">
               <span>Phiên #{session.id}</span>
               {session.variantCode && (
                 <>
@@ -826,61 +1001,63 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                   <span className="font-mono font-bold text-primary">Mã đề {session.variantCode}</span>
                 </>
               )}
-              <span>•</span>
-              <span className="font-medium text-emerald-700">Chế độ thi CBT</span>
+              <span className="hidden sm:inline">•</span>
+              <span className="hidden sm:inline font-medium text-emerald-700">Chế độ thi CBT</span>
               {isProctoring && (
-                <>
-                  <span>•</span>
-                  <span className={`font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${
-                    violationCount > 0 ? 'bg-rose-100 text-rose-800' : 'bg-primary/10 text-primary'
-                  }`}>
-                    <span className="material-symbols-outlined text-[14px]">security</span>
-                    <span>Giám sát ({violationCount}/3 vi phạm)</span>
-                  </span>
-                </>
+                <span className={`font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1 ${
+                  violationCount > 0 ? 'bg-rose-100 text-rose-800' : 'bg-primary/10 text-primary'
+                }`}>
+                  <span className="material-symbols-outlined text-[13px]">security</span>
+                  <span>{violationCount}/3</span>
+                </span>
               )}
             </div>
           </div>
         </div>
 
         {/* Center: Timer & Auto-save Status */}
-        <div className="flex items-center gap-4">
-          <div className={`flex items-center gap-2 px-3 py-1 rounded-xl border font-mono text-sm font-bold shadow-xs ${
+        <div className="flex items-center gap-2 sm:gap-4 flex-shrink-0">
+          <div className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-xl border font-mono tabular-nums text-xs sm:text-sm font-bold shadow-sm ${
             remainingSeconds <= 300
-              ? 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse'
+              ? 'bg-rose-50 text-rose-700 border-rose-500 ring-1 ring-rose-300'
               : 'bg-surface-container-high text-primary border-outline-variant/40'
           }`}>
-            <span className="material-symbols-outlined text-[18px]">alarm</span>
-            <span>{formatTime(remainingSeconds)}</span>
+            <span className="material-symbols-outlined text-[16px] sm:text-[18px]">alarm</span>
+            <span>{formatCountdown(remainingSeconds)}</span>
           </div>
 
-          <div className="hidden md:flex items-center gap-1.5 text-xs text-on-surface-variant font-medium">
+          <div className="hidden xl:flex items-center gap-1.5 text-xs text-on-surface-variant font-medium">
             {isSaving ? (
               <>
                 <span className="material-symbols-outlined text-[15px] animate-spin text-primary">sync</span>
                 <span>Đang lưu...</span>
               </>
+            ) : syncError ? (
+              <span className="text-amber-700 font-semibold flex items-center gap-1">
+                <span className="material-symbols-outlined text-[15px]">cloud_off</span>
+                <span>Chưa đồng bộ máy chủ — Đang lưu cục bộ</span>
+              </span>
             ) : lastSavedTime ? (
               <>
                 <span className="material-symbols-outlined text-[15px] text-emerald-600">cloud_done</span>
                 <span>Đã lưu lúc {lastSavedTime}</span>
               </>
             ) : (
-              <span>Tự động lưu sau 15s</span>
+              <span>Tự động lưu mỗi 15s</span>
             )}
           </div>
         </div>
 
         {/* Right: Submit Button & Controls */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 flex-shrink-0">
           {isProctoring && (
             <button
               type="button"
               onClick={handleRequestFullscreen}
-              className={`p-1.5 rounded-lg border transition-colors flex items-center gap-1 text-xs font-semibold ${
+              className={`hidden sm:flex p-1.5 rounded-lg border transition-colors items-center gap-1 text-xs font-semibold ${
                 isFullscreen
                   ? 'bg-surface text-outline border-outline-variant/30 hover:bg-surface-container-high'
-                  : 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse'
+                  : 'bg-rose-50 text-rose-700 border-rose-400'
               }`}
               title={isFullscreen ? 'Đang toàn màn hình' : 'Nhấn để vào toàn màn hình'}
             >
@@ -891,22 +1068,25 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
           )}
 
           <button
+            type="button"
             onClick={handleToggleBookmark}
-            className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+            className={`flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
               currentAnswer.bookmarked
                 ? 'bg-amber-100 text-amber-900 border-amber-300'
                 : 'bg-surface text-outline border-outline-variant/40 hover:bg-surface-container-high'
             }`}
+            title="Đánh dấu câu hỏi (F)"
           >
             <span className="material-symbols-outlined text-[16px]">
               {currentAnswer.bookmarked ? 'bookmark' : 'bookmark_border'}
             </span>
-            <span className="hidden sm:inline">Đánh dấu (F)</span>
+            <span className="hidden md:inline">Đánh dấu (F)</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setShowSubmitModal(true)}
-            className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-label-md text-xs font-bold transition-all shadow-sm flex items-center gap-1.5"
+            className="px-3 sm:px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-label-md text-xs font-bold transition-all shadow-sm flex items-center gap-1"
           >
             <span className="material-symbols-outlined text-[16px]">send</span>
             <span>Nộp bài</span>
@@ -914,10 +1094,10 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Main Workspace Layout: Question Area + Palette Sidebar */}
+      {/* Main Workspace Layout: Question Area + Responsive Palette */}
       <div className="flex-1 flex overflow-hidden">
         {/* Left/Center Workspace */}
-        <div className="flex-1 overflow-y-auto p-6 flex flex-col justify-between">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6 flex flex-col justify-between min-w-0">
           {questionIds.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center space-y-3">
               <span className="material-symbols-outlined text-4xl text-rose-500">error</span>
@@ -951,11 +1131,11 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
               <p className="text-sm">Đang tải nội dung câu hỏi #{currentIndex + 1}...</p>
             </div>
           ) : (
-            <div className="space-y-6 max-w-5xl mx-auto w-full">
-              {/* Question Header & Shortcuts guide */}
-              <div className="flex items-center justify-between pb-3 border-b border-outline-variant/30">
-                <div className="flex items-center gap-3">
-                  <span className="px-3 py-1 rounded-lg bg-primary text-on-primary font-bold text-sm shadow-xs">
+            <div className="space-y-5 max-w-5xl mx-auto w-full">
+              {/* Question Header & Mobile Palette Button */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-outline-variant/30">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-3 py-1 rounded-lg bg-primary text-on-primary font-bold text-xs sm:text-sm shadow-sm">
                     Câu {currentIndex + 1} / {questionIds.length}
                   </span>
                   <span className="text-xs font-mono px-2 py-0.5 rounded bg-surface-container-high text-outline">
@@ -972,33 +1152,44 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                   </span>
                 </div>
 
-                <div className="hidden lg:flex items-center gap-2 text-[11px] text-outline">
-                  <span>Phím tắt:</span>
-                  <kbd className="px-1.5 py-0.5 rounded bg-surface-container-high border text-on-surface">←</kbd>
-                  <kbd className="px-1.5 py-0.5 rounded bg-surface-container-high border text-on-surface">→</kbd>
-                  <span>Chuyển câu</span>
-                  {currentQuestion.questionType === 'SINGLE_CHOICE' && (
-                    <>
-                      <kbd className="px-1.5 py-0.5 rounded bg-surface-container-high border text-on-surface">1..4</kbd>
-                      <span>Chọn A-D</span>
-                    </>
-                  )}
-                  <kbd className="px-1.5 py-0.5 rounded bg-surface-container-high border text-on-surface">F</kbd>
-                  <span>Cờ</span>
+                <div className="flex items-center gap-2">
+                  {/* Mobile / Tablet Question Palette Trigger */}
+                  <button
+                    type="button"
+                    onClick={() => setMobilePaletteOpen(true)}
+                    className="lg:hidden px-3 py-1.5 rounded-lg bg-primary/10 text-primary border border-primary/30 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">apps</span>
+                    <span>Bảng câu hỏi ({answeredCount}/{questionIds.length})</span>
+                  </button>
+
+                  <div className="hidden lg:flex items-center gap-2 text-[11px] text-outline">
+                    <span>Phím tắt:</span>
+                    <kbd className="px-1.5 py-0.5 rounded bg-surface-container-high border text-on-surface">←</kbd>
+                    <kbd className="px-1.5 py-0.5 rounded bg-surface-container-high border text-on-surface">→</kbd>
+                    <span>Chuyển câu</span>
+                    {currentQuestion.questionType === 'SINGLE_CHOICE' && (
+                      <>
+                        <kbd className="px-1.5 py-0.5 rounded bg-surface-container-high border text-on-surface">1..4</kbd>
+                        <span>Chọn A-D</span>
+                      </>
+                    )}
+                    <kbd className="px-1.5 py-0.5 rounded bg-surface-container-high border text-on-surface">F</kbd>
+                    <span>Cờ</span>
+                  </div>
                 </div>
               </div>
 
               {/* Split-pane Reading Layout if Question Group is present */}
               {currentQuestion.questionGroup ? (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                   {/* Left Column: Passage / Group Content */}
-                  <div className="lg:col-span-6 p-5 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 space-y-4 max-h-[62vh] overflow-y-auto">
+                  <div className="lg:col-span-6 p-4 sm:p-5 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 space-y-4 max-h-[62vh] overflow-y-auto">
                     <div className="flex items-center gap-2 text-primary font-bold text-xs uppercase tracking-wide">
                       <span className="material-symbols-outlined text-[18px]">menu_book</span>
                       <span>{currentQuestion.questionGroup.title || 'Ngữ liệu chung'}</span>
                     </div>
 
-                    {/* Listening Audio Player for Group (P3) */}
                     {(currentQuestion.audioUrl || currentQuestion.questionGroup.audioUrl || currentQuestion.questionGroup.audioProtected) && (
                       <ListeningAudioPlayer
                         key={audioKey}
@@ -1018,24 +1209,24 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
 
                     {currentQuestion.questionGroup.imageUrl && (
                       <img
-                        src={currentQuestion.questionGroup.imageUrl}
+                        src={resolveMediaUrl(currentQuestion.questionGroup.imageUrl) || currentQuestion.questionGroup.imageUrl}
                         alt="Hình minh họa ngữ liệu"
-                        className="max-h-64 rounded-xl border border-outline-variant/30 object-contain bg-white"
+                        className="max-h-64 max-w-full rounded-xl border border-outline-variant/30 object-contain bg-white"
                       />
                     )}
                   </div>
 
                   {/* Right Column: Question Content & Answering Area */}
-                  <div className="lg:col-span-6 p-5 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 space-y-5">
-                    <div className="text-base font-medium text-on-surface leading-relaxed">
+                  <div className="lg:col-span-6 p-4 sm:p-5 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 space-y-5">
+                    <div className="text-sm sm:text-base font-medium text-on-surface leading-relaxed">
                       <MathView content={currentQuestion.content} />
                     </div>
 
                     {currentQuestion.imageUrl && (
                       <img
-                        src={currentQuestion.imageUrl}
+                        src={resolveMediaUrl(currentQuestion.imageUrl) || currentQuestion.imageUrl}
                         alt="Hình minh họa câu hỏi"
-                        className="max-h-72 rounded-xl border border-outline-variant/30 object-contain bg-white"
+                        className="max-h-72 max-w-full rounded-xl border border-outline-variant/30 object-contain bg-white"
                       />
                     )}
 
@@ -1044,8 +1235,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                 </div>
               ) : (
                 /* Standard Single Column Layout */
-                <div className="p-6 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 space-y-6">
-                  {/* Listening Audio Player for Single Question (P3) */}
+                <div className="p-4 sm:p-6 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 space-y-5">
                   {currentQuestion.audioUrl && (
                     <ListeningAudioPlayer
                       key={audioKey}
@@ -1058,15 +1248,15 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                     />
                   )}
 
-                  <div className="text-base md:text-lg font-medium text-on-surface leading-relaxed">
+                  <div className="text-sm sm:text-base md:text-lg font-medium text-on-surface leading-relaxed">
                     <MathView content={currentQuestion.content} />
                   </div>
 
                   {currentQuestion.imageUrl && (
                     <img
-                      src={currentQuestion.imageUrl}
+                      src={resolveMediaUrl(currentQuestion.imageUrl) || currentQuestion.imageUrl}
                       alt="Hình minh họa câu hỏi"
-                      className="max-h-80 rounded-xl border border-outline-variant/30 object-contain bg-white"
+                      className="max-h-80 max-w-full rounded-xl border border-outline-variant/30 object-contain bg-white"
                     />
                   )}
 
@@ -1077,24 +1267,35 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
           )}
 
           {/* Bottom Navigation Buttons */}
-          <div className="max-w-5xl mx-auto w-full pt-4 mt-6 border-t border-outline-variant/30 flex items-center justify-between">
+          <div className="max-w-5xl mx-auto w-full pt-4 mt-6 border-t border-outline-variant/30 flex items-center justify-between gap-2">
             <button
+              type="button"
               onClick={() => goToQuestion(currentIndex - 1)}
               disabled={currentIndex === 0}
-              className="px-4 py-2 rounded-xl border border-outline-variant/40 font-semibold text-xs text-on-surface hover:bg-surface-container-high transition-colors disabled:opacity-40 flex items-center gap-1.5"
+              className="px-3 sm:px-4 py-2 rounded-xl border border-outline-variant/40 font-semibold text-xs text-on-surface hover:bg-surface-container-high transition-colors disabled:opacity-40 flex items-center gap-1"
             >
               <span className="material-symbols-outlined text-[16px]">arrow_back</span>
               <span>Câu trước</span>
             </button>
 
-            <div className="text-xs text-outline font-medium">
+            <button
+              type="button"
+              onClick={() => setMobilePaletteOpen(true)}
+              className="lg:hidden px-3 py-2 rounded-xl bg-surface-container text-primary font-bold text-xs flex items-center gap-1"
+            >
+              <span className="material-symbols-outlined text-[16px]">grid_view</span>
+              <span>{currentIndex + 1}/{questionIds.length}</span>
+            </button>
+
+            <div className="hidden lg:block text-xs text-outline font-medium">
               Câu {currentIndex + 1} của {questionIds.length}
             </div>
 
             <button
+              type="button"
               onClick={() => goToQuestion(currentIndex + 1)}
               disabled={currentIndex === questionIds.length - 1}
-              className="px-4 py-2 rounded-xl bg-primary text-on-primary font-semibold text-xs hover:bg-primary/90 transition-colors disabled:opacity-40 flex items-center gap-1.5"
+              className="px-3 sm:px-4 py-2 rounded-xl bg-primary text-on-primary font-semibold text-xs hover:bg-primary/90 transition-colors disabled:opacity-40 flex items-center gap-1"
             >
               <span>Câu tiếp theo</span>
               <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
@@ -1102,106 +1303,64 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Right Sidebar: Question Palette */}
-        <aside className="w-72 bg-surface-container-lowest border-l border-outline-variant/30 p-4 flex flex-col justify-between flex-shrink-0">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-headline-sm font-bold text-sm text-on-surface">
-                Bảng câu hỏi ({questionIds.length})
-              </h3>
-              <span className="text-xs font-semibold text-primary">
-                Đã làm: {answeredCount}/{questionIds.length}
-              </span>
-            </div>
-
-            {/* Status Legend */}
-            <div className="grid grid-cols-2 gap-2 text-[11px] text-on-surface-variant pt-1 border-t border-outline-variant/20">
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded bg-primary"></span>
-                <span>Đã trả lời</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded bg-surface-container-high border"></span>
-                <span>Chưa làm</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded border-2 border-primary bg-primary/20"></span>
-                <span>Đang xem</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded bg-amber-400"></span>
-                <span>Đánh dấu cờ</span>
-              </div>
-            </div>
-
-            {/* Questions Grid */}
-            <div className="grid grid-cols-5 gap-2 max-h-[50vh] overflow-y-auto p-1">
-              {questionIds.map((qId, idx) => {
-                const isCurrent = idx === currentIndex;
-                const answered = isQuestionAnswered(qId);
-                const bookmarked = answers[qId]?.bookmarked;
-
-                return (
-                  <button
-                    key={qId}
-                    onClick={() => goToQuestion(idx)}
-                    className={`relative h-10 rounded-xl font-bold text-xs transition-all flex items-center justify-center ${
-                      isCurrent
-                        ? 'ring-2 ring-primary ring-offset-2 border-primary font-black bg-primary/15 text-primary'
-                        : answered
-                        ? 'bg-primary text-on-primary shadow-xs'
-                        : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-container-highest'
-                    }`}
-                  >
-                    <span>{idx + 1}</span>
-                    {bookmarked && (
-                      <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white"></span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Bottom Palette Actions */}
-          <div className="space-y-3 pt-4 border-t border-outline-variant/30">
-            <div className="text-xs text-on-surface-variant space-y-1">
-              <div className="flex justify-between">
-                <span>Số câu hoàn thành:</span>
-                <span className="font-bold text-emerald-700">{answeredCount}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Số câu đánh dấu:</span>
-                <span className="font-bold text-amber-700">{bookmarkedCount}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Số câu còn lại:</span>
-                <span className="font-bold text-outline">{questionIds.length - answeredCount}</span>
-              </div>
-            </div>
-
-            <button
-              onClick={() => setShowSubmitModal(true)}
-              disabled={isSubmitting}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-label-md text-sm font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-50"
-            >
-              <span className="material-symbols-outlined text-[18px]">verified</span>
-              <span>Nộp bài thi</span>
-            </button>
-          </div>
+        {/* Desktop Right Sidebar: Question Palette */}
+        <aside className="hidden lg:flex w-72 bg-surface-container-lowest border-l border-outline-variant/30 p-4 flex-col justify-between flex-shrink-0">
+          {renderPaletteContent()}
         </aside>
       </div>
 
+      {/* Mobile / Tablet Slide-over Question Palette Drawer */}
+      {mobilePaletteOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden bg-black/50 flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobilePaletteOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Bảng điều hướng câu hỏi"
+            className="w-[86vw] max-w-xs h-full bg-surface-container-lowest p-4 flex flex-col justify-between shadow-2xl border-l border-outline-variant/30 overflow-y-auto"
+          >
+            <div className="space-y-4">
+              <div className="flex items-center justify-between pb-2 border-b border-outline-variant/20">
+                <span className="font-bold text-sm text-primary">Điều hướng câu hỏi</span>
+                <button
+                  type="button"
+                  onClick={() => setMobilePaletteOpen(false)}
+                  className="p-1.5 rounded-lg text-outline hover:bg-surface-container"
+                  aria-label="Đóng bảng câu hỏi"
+                >
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </div>
+              {renderPaletteContent()}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Confirmation Submit Modal */}
       {showSubmitModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest rounded-2xl p-6 max-w-md w-full border border-outline-variant/40 shadow-xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmitting) setShowSubmitModal(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cbt-submit-modal-title"
+            className="bg-surface-container-lowest rounded-2xl p-6 max-w-md w-full border border-outline-variant/40 shadow-xl space-y-4"
+          >
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center">
                 <span className="material-symbols-outlined text-[24px]">help</span>
               </div>
               <div>
-                <h3 className="font-headline-sm font-bold text-base text-on-surface">
+                <h3 id="cbt-submit-modal-title" className="font-headline-sm font-bold text-base text-on-surface">
                   Xác nhận nộp bài thi
                 </h3>
                 <p className="text-xs text-on-surface-variant">
@@ -1225,12 +1384,13 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
               </div>
               <div className="flex justify-between">
                 <span className="text-outline">Thời gian còn lại:</span>
-                <span className="font-bold text-primary">{formatTime(remainingSeconds)}</span>
+                <span className="font-bold text-primary">{formatCountdown(remainingSeconds)}</span>
               </div>
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
+                type="button"
                 onClick={() => setShowSubmitModal(false)}
                 disabled={isSubmitting}
                 className="px-4 py-2 rounded-xl text-xs font-semibold text-outline hover:bg-surface-container-high transition-colors"
@@ -1238,7 +1398,8 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                 Tiếp tục làm bài
               </button>
               <button
-                onClick={handleSubmitExam}
+                type="button"
+                onClick={() => void handleSubmitExam()}
                 disabled={isSubmitting}
                 className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50"
               >
@@ -1261,14 +1422,19 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
 
       {/* Proctoring Violation Warning Modal (P4) */}
       {warningModal && warningModal.isOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest rounded-2xl p-6 max-w-md w-full border-2 border-rose-500 shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="proctoring-warning-modal-title"
+            className="bg-surface-container-lowest rounded-2xl p-6 max-w-md w-full border-2 border-rose-500 shadow-2xl space-y-4"
+          >
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined text-[30px] animate-pulse">warning</span>
+                <span className="material-symbols-outlined text-[30px]" aria-hidden="true">warning</span>
               </div>
               <div>
-                <h3 className="font-headline-sm font-bold text-base text-rose-700">
+                <h3 id="proctoring-warning-modal-title" className="font-headline-sm font-bold text-base text-rose-700">
                   Cảnh báo vi phạm quy chế thi ({warningModal.count}/3)
                 </h3>
                 <p className="text-xs text-on-surface-variant font-medium">
@@ -1298,7 +1464,7 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                   type="button"
                   onClick={() => {
                     setWarningModal(null);
-                    handleRequestFullscreen();
+                    void handleRequestFullscreen();
                   }}
                   className="w-full py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition-colors shadow-sm flex items-center justify-center gap-2"
                 >
@@ -1313,11 +1479,9 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
     </div>
   );
 
-  // Sub-renderer for answer options
   function renderAnswerWidget() {
     if (!currentQuestion) return null;
 
-    // 1. SINGLE_CHOICE / MCQ
     if (currentQuestion.questionType === 'SINGLE_CHOICE') {
       const options = currentQuestion.options || [];
       return (
@@ -1329,10 +1493,11 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
             return (
               <button
                 key={opt.id}
+                type="button"
                 onClick={() => handleSelectOption(opt.id)}
-                className={`w-full p-4 rounded-xl border text-left transition-all flex items-start gap-3.5 ${
+                className={`w-full p-3.5 sm:p-4 rounded-xl border text-left transition-all flex items-start gap-3 ${
                   isSelected
-                    ? 'border-primary bg-primary/10 ring-1 ring-primary text-on-surface shadow-xs'
+                    ? 'border-primary bg-primary/10 ring-1 ring-primary text-on-surface shadow-sm'
                     : 'border-outline-variant/40 bg-surface-container-lowest hover:bg-surface-container-high text-on-surface'
                 }`}
               >
@@ -1345,17 +1510,17 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
                 >
                   {opt.optionLabel || String.fromCharCode(65 + optIndex)}
                 </div>
-                <div className="flex-1 text-sm md:text-base leading-relaxed pt-0.5 space-y-2">
+                <div className="flex-1 text-sm md:text-base leading-relaxed pt-0.5 space-y-2 min-w-0">
                   <MathView content={opt.optionText} />
                   {opt.imageUrl && (
                     <img
-                      src={opt.imageUrl}
+                      src={resolveMediaUrl(opt.imageUrl) || opt.imageUrl}
                       alt={`Hình minh họa phương án ${opt.optionLabel || String.fromCharCode(65 + optIndex)}`}
-                      className="max-h-40 rounded-lg border border-outline-variant/30 object-contain bg-white"
+                      className="max-h-40 max-w-full rounded-lg border border-outline-variant/30 object-contain bg-white"
                     />
                   )}
                 </div>
-                <span className="hidden sm:inline-block text-[10px] font-mono text-outline px-1.5 py-0.5 rounded bg-surface-container-low border border-outline-variant/30">
+                <span className="hidden sm:inline-block text-[10px] font-mono text-outline px-1.5 py-0.5 rounded bg-surface-container-low border border-outline-variant/30 flex-shrink-0">
                   Phím {shortcutKey}
                 </span>
               </button>
@@ -1365,14 +1530,27 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       );
     }
 
-    // 2. TRUE_FALSE (4 items a, b, c, d)
     if (currentQuestion.questionType === 'TRUE_FALSE') {
-      const items = currentQuestion.trueFalseItems || [
-        { key: 'a', text: 'Mệnh đề a) của bài toán' },
-        { key: 'b', text: 'Mệnh đề b) của bài toán' },
-        { key: 'c', text: 'Mệnh đề c) của bài toán' },
-        { key: 'd', text: 'Mệnh đề d) của bài toán' }
-      ];
+      const items =
+        Array.isArray(currentQuestion.trueFalseItems) && currentQuestion.trueFalseItems.length > 0
+          ? currentQuestion.trueFalseItems
+          : Array.isArray(currentQuestion.options) && currentQuestion.options.length > 0
+          ? currentQuestion.options.map((opt, idx) => ({
+              key: (opt.optionLabel || String.fromCharCode(97 + idx)).toLowerCase(),
+              text: opt.optionText
+            }))
+          : [];
+
+      if (items.length === 0) {
+        return (
+          <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium flex items-start gap-2">
+            <span className="material-symbols-outlined text-[18px] text-amber-700 flex-shrink-0">warning</span>
+            <span>
+              Dữ liệu các mệnh đề Đúng/Sai của câu hỏi này chưa được tải đầy đủ từ máy chủ. Vui lòng thử tải lại trang hoặc báo cáo sự cố sau khi nộp bài.
+            </span>
+          </div>
+        );
+      }
 
       const tfPayload = (currentAnswer.answerPayload as Record<string, boolean>) || {};
 
@@ -1387,32 +1565,34 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
               const currentVal = tfPayload[item.key];
 
               return (
-                <div key={item.key} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div key={item.key} className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-start gap-3 flex-1 min-w-0">
                     <span className="w-6 h-6 rounded-full bg-surface-container-high text-outline text-xs font-bold flex items-center justify-center flex-shrink-0 mt-0.5">
                       {item.key}
                     </span>
-                    <div className="text-sm text-on-surface leading-relaxed">
+                    <div className="text-sm text-on-surface leading-relaxed min-w-0">
                       <MathView content={item.text} />
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2 self-end sm:self-center flex-shrink-0">
                     <button
+                      type="button"
                       onClick={() => handleToggleTrueFalse(item.key, true)}
                       className={`px-4 py-1.5 rounded-lg text-xs font-bold border transition-all ${
                         currentVal === true
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                           : 'bg-surface-container-low text-outline border-outline-variant/40 hover:bg-emerald-50 hover:text-emerald-700'
                       }`}
                     >
                       Đúng
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleToggleTrueFalse(item.key, false)}
                       className={`px-4 py-1.5 rounded-lg text-xs font-bold border transition-all ${
                         currentVal === false
-                          ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                          ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
                           : 'bg-surface-container-low text-outline border-outline-variant/40 hover:bg-rose-50 hover:text-rose-700'
                       }`}
                     >
@@ -1427,7 +1607,6 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       );
     }
 
-    // 3. MATCHING
     if (currentQuestion.questionType === 'MATCHING') {
       const matchingPayload = (currentAnswer.answerPayload as Record<string, string>) || {};
       return (
@@ -1439,7 +1618,6 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
       );
     }
 
-    // 4. SHORT_ANSWER
     const shortVal = (currentAnswer.answerPayload?.value as string) || '';
 
     return (
@@ -1454,15 +1632,15 @@ export const StudentCBTWorkspace: React.FC<StudentCBTWorkspaceProps> = ({
             onChange={(e) => handleShortAnswerChange(e.target.value)}
             onBlur={() => {
               if (currentQId && answersRef.current[currentQId]?.isDirty) {
-                persistAnswer(currentQId, answersRef.current[currentQId]);
+                void persistAnswer(currentQId, answersRef.current[currentQId]);
               }
             }}
             placeholder="Ví dụ: 12 hoặc 3.5 hoặc -4..."
-            className="w-full px-4 py-3 rounded-xl border border-outline-variant/50 bg-surface-container-lowest text-on-surface font-mono text-base focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all shadow-xs"
+            className="w-full px-4 py-3 rounded-xl border border-outline-variant/50 bg-surface-container-lowest text-on-surface font-mono text-base focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all shadow-sm"
           />
         </div>
         <p className="text-xs text-on-surface-variant">
-          Ghi chú: Thí sinh điền số nguyên hoặc số thập phân theo yêu cầu câu hỏi. Nhấn phím bất kỳ ra ngoài để tự động lưu.
+          Ghi chú: Thí sinh điền số nguyên hoặc số thập phân theo yêu cầu câu hỏi. Nhấn ra ngoài ô nhập để lưu ngay lên máy chủ.
         </p>
       </div>
     );

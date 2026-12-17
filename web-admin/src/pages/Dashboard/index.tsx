@@ -81,33 +81,23 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
         <div className="flex items-center gap-2">
           {onNavigate && (
-            <>
-              <button
-                type="button"
-                onClick={() => onNavigate('create-exam')}
-                className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold shadow-sm hover:bg-primary/90 transition-all flex items-center gap-1.5"
-              >
-                <span className="material-symbols-outlined text-[18px]">add_circle</span>
-                <span>Tạo đề thi mới</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('student-lobby')}
-                className="px-4 py-2 rounded-xl border border-primary/40 bg-primary/5 hover:bg-primary/10 text-primary text-xs font-bold transition-all flex items-center gap-1.5"
-              >
-                <span className="material-symbols-outlined text-[18px]">laptop_mac</span>
-                <span>Cổng thi trực tuyến</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => onNavigate('create-exam')}
+              className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold shadow-sm hover:bg-primary/90 transition-all flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[18px]">add_circle</span>
+              <span>Tạo đề thi mới</span>
+            </button>
           )}
         </div>
       </div>
 
       {/* Center Executive Card - Strict WEB-001 DOM Contract: First h3, First p containing 'phân hóa điểm số' */}
-      <div className="p-6 rounded-2xl bg-gradient-to-br from-primary/10 via-surface to-secondary/10 border border-primary/20 shadow-xs space-y-3">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary text-on-primary text-[11px] font-bold">
-          <span className="material-symbols-outlined text-[16px]">verified</span>
-          <span>HỆ THỐNG ĐIỀU HÀNH CHUẨN HÓA V-SAT 2026</span>
+      <div className="p-6 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 border-l-4 border-l-primary shadow-sm space-y-3">
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-primary text-on-primary text-[11px] font-bold whitespace-nowrap max-w-full">
+          <span className="material-symbols-outlined text-[16px]" aria-hidden="true">verified</span>
+          <span>ĐIỀU HÀNH CHUẨN HÓA V-SAT 2026</span>
         </div>
         <h3 className="text-xl md:text-2xl font-black text-on-surface tracking-tight">
           Trung tâm Điều hành V-SAT Compass
@@ -134,8 +124,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       )}
 
       {/* KPI Cards Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-2">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 tabular-nums">
+        <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-sm space-y-2">
           <div className="flex items-center justify-between text-outline">
             <span className="text-xs font-bold text-on-surface-variant">Tổng số đề thi</span>
             <span className="material-symbols-outlined text-primary text-xl">description</span>
@@ -153,7 +143,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           </div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-2">
+        <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-sm space-y-2">
           <div className="flex items-center justify-between text-outline">
             <span className="text-xs font-bold text-on-surface-variant">Câu hỏi chờ duyệt</span>
             <span className="material-symbols-outlined text-secondary text-xl">fact_check</span>
@@ -167,7 +157,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           </div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-2">
+        <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-sm space-y-2">
           <div className="flex items-center justify-between text-outline">
             <span className="text-xs font-bold text-on-surface-variant">Lượt thi hôm nay</span>
             <span className="material-symbols-outlined text-amber-600 text-xl">event_available</span>
@@ -176,12 +166,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             {loading ? '...' : stats ? stats.totalSessionsToday.toLocaleString('vi-VN') : '—'}
           </div>
           <div className="text-[11px] text-amber-700 font-semibold flex items-center gap-1">
-            <span className="material-symbols-outlined text-xs">sensors</span>
+            <span className="material-symbols-outlined text-xs" aria-hidden="true">trending_up</span>
             <span>{stats ? `${recent7DaysTotal.toLocaleString('vi-VN')} lượt trong 7 ngày qua` : 'Giám sát Proctoring active'}</span>
           </div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-xs space-y-2">
+        <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 shadow-sm space-y-2">
           <div className="flex items-center justify-between text-outline">
             <span className="text-xs font-bold text-on-surface-variant">Tổng người dùng</span>
             <span className="material-symbols-outlined text-primary text-xl">group</span>

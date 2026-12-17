@@ -8,8 +8,10 @@ import type {
   ExamQuestionDetail,
   QuestionImportResult,
   ExamScheduleItem,
-  ScoringProfileItem
+  ScoringProfileItem,
+  SubjectTopicItem
 } from '../types/exam';
+import { getExpectedVsatDuration } from '../types/exam';
 import type {
   PublicExamSummary,
   PublicExamWindow,
@@ -17,6 +19,7 @@ import type {
   StudentSessionInfo,
   StudentQuestionContent,
   SaveSessionAnswerPayload,
+  SaveAnswerResult,
   SubmitAnswerPayload,
   SessionAnswerKeysData,
   AiExplanationPayload,
@@ -30,6 +33,17 @@ import type {
   SessionViolationResponse,
   SessionAudioPlayResponse
 } from '../types/student-cbt';
+import type {
+  AdminPackagePayload,
+  AdminPackageUpdateRequest,
+  AuditLogItem,
+  PackageDetailItem,
+  PackageSummaryItem,
+  PageResult,
+  PaymentOrderItem,
+  TransactionItem,
+  UserExamAccessItem
+} from '../types/commerce';
 
 const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) || (import.meta.env.PROD ? 'https://vsat-compass-api.onrender.com/api/v1' : 'http://localhost:18080/api/v1');
 const ACCESS_TOKEN_KEY = 'vsat_access_token';
@@ -47,6 +61,7 @@ export interface AuthUser {
   phone?: string | null;
   avatarUrl?: string | null;
   emailVerified?: boolean;
+  hasGoogleLinked?: boolean;
 }
 
 export interface LoginResult {
@@ -272,11 +287,182 @@ export async function logoutSession(): Promise<void> {
   }
 }
 
+export async function registerAccount(payload: {
+  email: string;
+  password: string;
+  fullName: string;
+  phone?: string;
+}): Promise<LoginResult> {
+  try {
+    const res = await fetch(`${BASE_URL}/auth/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({
+        email: payload.email.toLowerCase().trim(),
+        password: payload.password,
+        fullName: payload.fullName.trim(),
+        phone: payload.phone?.trim() || undefined
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      const message = json?.error?.message || json?.message || `Đăng ký tài khoản thất bại (HTTP ${res.status})`;
+      return { ok: false, error: message };
+    }
+    const data = json?.data;
+    const accessToken: string | null = data?.accessToken || data?.token || null;
+    const refreshToken: string | null = data?.refreshToken || null;
+    const user: AuthUser | null = data?.user || null;
+    if (!accessToken || !user) {
+      return { ok: false, error: 'Phản hồi đăng ký từ máy chủ không hợp lệ.' };
+    }
+    setAuthSession(accessToken, refreshToken, user);
+    return { ok: true, user };
+  } catch {
+    return { ok: false, error: 'Không thể kết nối đến máy chủ xác thực.' };
+  }
+}
+
+export async function loginWithGoogle(idToken: string): Promise<LoginResult> {
+  try {
+    const res = await fetch(`${BASE_URL}/auth/google`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({
+        idToken,
+        deviceInfo: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 120) : 'web'
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      const message = json?.error?.message || json?.message || `Đăng nhập Google thất bại (HTTP ${res.status})`;
+      return { ok: false, error: message };
+    }
+    const data = json?.data;
+    const accessToken: string | null = data?.accessToken || data?.token || null;
+    const refreshToken: string | null = data?.refreshToken || null;
+    const user: AuthUser | null = data?.user || null;
+    if (!accessToken || !user) {
+      return { ok: false, error: 'Phản hồi đăng nhập Google không hợp lệ.' };
+    }
+    setAuthSession(accessToken, refreshToken, user);
+    return { ok: true, user };
+  } catch {
+    return { ok: false, error: 'Không thể kết nối đến máy chủ xác thực Google.' };
+  }
+}
+
+const NETWORK_ERROR_VI = 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra mạng hoặc thử lại sau.';
+
+export function formatFriendlyNetworkError(err: unknown, fallback = NETWORK_ERROR_VI): string {
+  if (err instanceof Error) {
+    const msg = err.message || '';
+    const lower = msg.toLowerCase();
+    if (
+      err.name === 'TypeError' ||
+      lower.includes('failed to fetch') ||
+      lower.includes('networkerror') ||
+      lower.includes('network request failed') ||
+      lower.includes('load failed') ||
+      lower.includes('fetch failed')
+    ) {
+      return NETWORK_ERROR_VI;
+    }
+    return msg || fallback;
+  }
+  return fallback;
+}
+
+async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err: unknown) {
+    throw new Error(formatFriendlyNetworkError(err));
+  }
+}
+
+export async function requestPasswordReset(email: string): Promise<string> {
+  const res = await safeFetch(`${BASE_URL}/auth/forgot-password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json'
+    },
+    body: JSON.stringify({ email: email.toLowerCase().trim() })
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể gửi yêu cầu đặt lại mật khẩu (HTTP ${res.status})`));
+  }
+  const json = await res.json().catch(() => null);
+  return json?.message || 'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi.';
+}
+
+export async function confirmPasswordReset(payload: {
+  token: string;
+  newPassword: string;
+}): Promise<string> {
+  const res = await safeFetch(`${BASE_URL}/auth/reset-password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json'
+    },
+    body: JSON.stringify({
+      token: payload.token.trim(),
+      newPassword: payload.newPassword
+    })
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Đặt lại mật khẩu thất bại (HTTP ${res.status})`));
+  }
+  const json = await res.json().catch(() => null);
+  return json?.message || 'Đặt lại mật khẩu thành công.';
+}
+
+export async function sendEmailVerificationOtp(): Promise<string> {
+  const res = await authenticatedFetch(`${BASE_URL}/auth/verify-email/send`, {
+    method: 'POST'
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể gửi mã OTP xác thực email (HTTP ${res.status})`));
+  }
+  const json = await res.json().catch(() => null);
+  return json?.message || 'Đã gửi mã OTP xác thực tới email của bạn.';
+}
+
+export async function confirmEmailVerificationOtp(otp: string): Promise<AuthUser> {
+  const res = await authenticatedFetch(`${BASE_URL}/auth/verify-email/confirm`, {
+    method: 'POST',
+    body: JSON.stringify({ otp: otp.trim() })
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Xác thực mã OTP thất bại (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  const updated = json?.data as AuthUser | undefined;
+  if (!updated) {
+    throw new Error('Phản hồi xác thực email không hợp lệ.');
+  }
+  try {
+    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(updated));
+  } catch {
+    // ignore
+  }
+  return updated;
+}
+
 export async function updateMyProfile(payload: {
   fullName?: string;
   email?: string;
   phone?: string;
   avatarUrl?: string;
+  currentPassword?: string;
 }): Promise<AuthUser> {
   const res = await authenticatedFetch(`${BASE_URL}/auth/me`, {
     method: 'PUT',
@@ -410,7 +596,7 @@ async function authenticatedFetch(url: string, init?: RequestInit): Promise<Resp
     headers: { ...headers, ...(init?.headers || {}) }
   };
 
-  let res = await fetch(url, options);
+  let res = await safeFetch(url, options);
   if (res.status === 401) {
     const newToken = await refreshSession();
     if (newToken) {
@@ -418,7 +604,7 @@ async function authenticatedFetch(url: string, init?: RequestInit): Promise<Resp
         ...options.headers,
         'Authorization': `Bearer ${newToken}`
       };
-      res = await fetch(url, { ...options, headers: retryHeaders });
+      res = await safeFetch(url, { ...options, headers: retryHeaders });
     }
     if (res.status === 401) {
       clearAuthSession();
@@ -463,9 +649,10 @@ export async function fetchExams(params?: {
     subjectId: item.subjectId || 1,
     subjectName: getSubjectNameById(item.subjectId || 1),
     questionCount: item.questionCount ?? 0,
-    durationMinutes: item.durationMinutes || 90,
+    durationMinutes: item.durationMinutes || getExpectedVsatDuration(item.subjectId || 1),
     difficulty: item.difficulty || 'MEDIUM',
     pricingType: item.pricingType || 'FREE',
+    price: item.price !== undefined && item.price !== null ? Number(item.price) : 0,
     status: item.status || 'DRAFT',
     tags: item.tags || 'vsat,2026',
     totalAttempts: item.totalAttempts || 0,
@@ -487,14 +674,17 @@ export async function fetchExamDetail(id: number): Promise<ExamDetail | null> {
           examCode: item.examCode,
           title: item.title,
           subjectId: item.subjectId,
-          subjectName: item.subjectCode || getSubjectNameById(item.subjectId || 1),
+          subjectName: getSubjectNameById(item.subjectId || 1),
           description: item.description,
           questionCount: item.questionCount ?? 0,
           durationMinutes: item.durationMinutes,
           difficulty: item.difficulty,
           pricingType: item.pricingType || 'FREE',
+          price: item.price !== undefined && item.price !== null ? Number(item.price) : 0,
           status: item.status,
           tags: item.tags,
+          scoringProfileCode: item.scoringProfileCode || 'VSAT_2026_DRAFT_SPEC_150',
+          lockVersion: item.lockVersion ?? 0,
           updatedAt: item.updatedAt ? item.updatedAt.substring(0, 10) : undefined
         };
       }
@@ -506,15 +696,17 @@ export async function fetchExamDetail(id: number): Promise<ExamDetail | null> {
 }
 
 export async function createExam(exam: Partial<ExamDetail>): Promise<ExamDetail> {
+  const resolvedPricingType = exam.pricingType || 'FREE';
+  const resolvedPrice = resolvedPricingType === 'FREE' ? 0 : Math.max(0, Number(exam.price ?? 0));
   const payload = {
-    examCode: exam.examCode || `VSAT_2026_${Date.now() % 10000}`,
+    examCode: exam.examCode || `VSAT_2026_${Date.now() % 100000}`,
     title: exam.title || 'Đề thi thử V-SAT 2026',
     subjectId: exam.subjectId || 1,
     description: exam.description || 'Đề thi chuẩn hóa V-SAT 2026',
-    durationMinutes: exam.durationMinutes || (exam.subjectId === 1 || exam.subjectId === 8 ? 90 : 60),
+    durationMinutes: exam.durationMinutes || getExpectedVsatDuration(exam.subjectId || 1, exam.subjectName, exam.examCode),
     difficulty: exam.difficulty || 'HARD',
-    pricingType: 'FREE',
-    price: 0,
+    pricingType: resolvedPricingType,
+    price: resolvedPrice,
     tags: exam.tags || 'vsat,2026',
     scoringProfileCode: exam.scoringProfileCode
   };
@@ -534,14 +726,18 @@ export async function createExam(exam: Partial<ExamDetail>): Promise<ExamDetail>
     id: created.id,
     examCode: created.examCode,
     title: created.title,
+    pricingType: created.pricingType || resolvedPricingType,
+    price: created.price !== undefined && created.price !== null ? Number(created.price) : resolvedPrice,
     status: created.status || 'DRAFT',
-    questionCount: created.questionCount || 0,
+    questionCount: created.questionCount ?? 0,
     lockVersion: created.lockVersion ?? 0,
     scoringProfileCode: created.scoringProfileCode || exam.scoringProfileCode
   } as ExamDetail;
 }
 
-export async function updateExam(id: number, exam: Partial<ExamDetail>): Promise<void> {
+export async function updateExam(id: number, exam: Partial<ExamDetail>): Promise<ExamDetail | null> {
+  const resolvedPricingType = exam.pricingType || 'FREE';
+  const resolvedPrice = resolvedPricingType === 'FREE' ? 0 : Math.max(0, Number(exam.price ?? 0));
   const res = await authenticatedFetch(`${BASE_URL}/admin/exams/${id}`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -550,6 +746,8 @@ export async function updateExam(id: number, exam: Partial<ExamDetail>): Promise
       description: exam.description,
       durationMinutes: exam.durationMinutes,
       difficulty: exam.difficulty,
+      pricingType: resolvedPricingType,
+      price: resolvedPrice,
       tags: exam.tags,
       scoringProfileCode: exam.scoringProfileCode,
       lockVersion: exam.lockVersion
@@ -564,6 +762,25 @@ export async function updateExam(id: number, exam: Partial<ExamDetail>): Promise
     const errJson = await res.json().catch(() => ({}));
     throw new Error(errJson?.error?.message || errJson?.message || `Không thể cập nhật đề thi (HTTP ${res.status})`);
   }
+  const json = await res.json().catch(() => null);
+  const updated = json?.data;
+  if (!updated) return null;
+  return {
+    ...exam,
+    id: updated.id ?? id,
+    examCode: updated.examCode ?? exam.examCode ?? `VSAT_${id}`,
+    title: updated.title ?? exam.title ?? '',
+    subjectId: updated.subjectId ?? exam.subjectId ?? 1,
+    subjectName: getSubjectNameById(updated.subjectId ?? exam.subjectId ?? 1),
+    questionCount: updated.questionCount ?? exam.questionCount ?? 0,
+    durationMinutes: updated.durationMinutes ?? exam.durationMinutes ?? 90,
+    difficulty: updated.difficulty ?? exam.difficulty ?? 'MEDIUM',
+    pricingType: updated.pricingType || resolvedPricingType,
+    price: updated.price !== undefined && updated.price !== null ? Number(updated.price) : resolvedPrice,
+    status: updated.status ?? exam.status ?? 'DRAFT',
+    lockVersion: updated.lockVersion ?? ((exam.lockVersion ?? 0) + 1),
+    scoringProfileCode: updated.scoringProfileCode || exam.scoringProfileCode
+  };
 }
 
 export async function discardDraftExam(id: number): Promise<void> {
@@ -582,7 +799,7 @@ export async function publishExam(id: number): Promise<boolean> {
   });
   if (!res.ok) {
     if (res.status === 403) {
-      throw new Error('Chỉ SUPER_ADMIN được phát hành đề');
+      throw new Error('Chỉ Quản trị cấp cao mới được phát hành đề');
     }
     const errJson = await res.json().catch(() => ({}));
     const message = errJson?.error?.message || errJson?.message || `Lỗi phát hành đề thi (HTTP ${res.status})`;
@@ -613,13 +830,23 @@ export async function fetchBankQuestions(params?: {
   questionType?: string;
   q?: string;
 }): Promise<FullQuestionItem[]> {
+  const currentUser = getStoredUser();
+  const isCollaboratorOnly = currentUser?.role?.toUpperCase() === 'COLLABORATOR';
+
   const query = new URLSearchParams();
   if (params?.status && params.status !== 'ALL') query.append('status', params.status);
   if (params?.subjectId) query.append('subjectId', params.subjectId.toString());
   if (params?.questionType && params.questionType !== 'ALL') query.append('questionType', params.questionType);
   if (params?.q) query.append('q', params.q);
 
-  const res = await authenticatedFetch(`${BASE_URL}/admin/questions/picker?${query.toString()}`);
+  let res = await authenticatedFetch(
+    isCollaboratorOnly
+      ? `${BASE_URL}/collaborator/questions?${query.toString()}`
+      : `${BASE_URL}/admin/questions/picker?${query.toString()}`
+  );
+  if (!res.ok && !isCollaboratorOnly && res.status === 403) {
+    res = await authenticatedFetch(`${BASE_URL}/collaborator/questions?${query.toString()}`);
+  }
   if (!res.ok) {
     const errJson = await res.json().catch(() => ({}));
     throw new Error(errJson?.error?.message || errJson?.message || `Không thể tải ngân hàng câu hỏi (HTTP ${res.status})`);
@@ -634,16 +861,31 @@ export async function fetchBankQuestions(params?: {
     questionCode: q.questionCode || `Q_${q.id}`,
     subjectId: q.subjectId || 1,
     subjectName: getSubjectNameById(q.subjectId || 1),
-    topicName: 'Kiến thức cốt lõi',
+    topicId: q.topicId,
+    topicName: q.topicName || 'Kiến thức cốt lõi',
     questionType: q.questionType || 'SINGLE_CHOICE',
     cognitiveLevel: q.cognitiveLevel || 'UNDERSTANDING',
     difficulty: q.difficulty || 'MEDIUM',
-    questionText: q.questionTextSnippet || 'Nội dung câu hỏi...',
+    questionText: q.questionTextSnippet || q.questionText || 'Nội dung câu hỏi...',
+    imageUrl: q.imageUrl || undefined,
     status: q.status || 'APPROVED',
     rawPoints: 6.0,
     audioUrl: q.audioUrl || q.questionGroup?.audioUrl,
     updatedAt: q.updatedAt ? q.updatedAt.substring(0, 10) : ''
   }));
+}
+
+export async function submitQuestionForReview(id: number): Promise<ReviewActionResult> {
+  try {
+    const res = await authenticatedFetch(`${BASE_URL}/collaborator/questions/${id}/submit-for-review`, {
+      method: 'POST'
+    });
+    if (res.ok) return { ok: true };
+    const err = await res.json().catch(() => ({}));
+    return { ok: false, error: err?.error?.message || err?.message || `Gửi duyệt thất bại (HTTP ${res.status})` };
+  } catch (e: unknown) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Lỗi kết nối mạng' };
+  }
 }
 
 export interface ReviewActionResult {
@@ -687,6 +929,107 @@ export async function fetchReviewQueue(params?: {
   }));
 }
 
+function normalizeFullQuestionItem(q: any, fallback?: Partial<FullQuestionItem>): FullQuestionItem {
+  const rawOptions = Array.isArray(q?.options) ? q.options : [];
+  const questionType = q?.questionType || fallback?.questionType || 'SINGLE_CHOICE';
+  const subjectId = q?.subjectId ?? fallback?.subjectId ?? 1;
+
+  let trueFalseItems = q?.trueFalseItems;
+  let matchingPairs = q?.matchingPairs;
+  let shortAnswerKey = q?.shortAnswerKey;
+
+  if (questionType === 'TRUE_FALSE' && (!Array.isArray(trueFalseItems) || trueFalseItems.length === 0) && rawOptions.length > 0) {
+    trueFalseItems = rawOptions.map((opt: any, idx: number) => ({
+      key: (opt.optionLabel ?? opt.label ?? String.fromCharCode(97 + idx)).toLowerCase(),
+      text: opt.optionText ?? opt.text ?? '',
+      isCorrect: Boolean(opt.isCorrect)
+    }));
+  } else if (questionType === 'TRUE_FALSE' && (!Array.isArray(trueFalseItems) || trueFalseItems.length === 0) && fallback?.trueFalseItems) {
+    trueFalseItems = fallback.trueFalseItems;
+  }
+
+  if (questionType === 'MATCHING' && (!Array.isArray(matchingPairs) || matchingPairs.length === 0) && rawOptions.length > 0) {
+    matchingPairs = rawOptions.map((opt: any, idx: number) => {
+      const textVal = String(opt.optionText ?? opt.text ?? '');
+      const parts = textVal.split('⇄').map((s: string) => s.trim());
+      return {
+        left: parts[0] || opt.optionLabel || opt.label || `${idx + 1}. `,
+        right: parts[1] || ''
+      };
+    });
+  } else if (questionType === 'MATCHING' && (!Array.isArray(matchingPairs) || matchingPairs.length === 0) && fallback?.matchingPairs) {
+    matchingPairs = fallback.matchingPairs;
+  }
+
+  if (questionType === 'SHORT_ANSWER' && !shortAnswerKey && rawOptions.length > 0) {
+    shortAnswerKey = {
+      acceptedAnswer: rawOptions[0].optionText ?? rawOptions[0].text ?? '',
+      tolerance: 0,
+      unit: ''
+    };
+  } else if (questionType === 'SHORT_ANSWER' && !shortAnswerKey && fallback?.shortAnswerKey) {
+    shortAnswerKey = fallback.shortAnswerKey;
+  }
+
+  const audioUrl = q?.audioUrl || q?.questionGroup?.audioUrl || fallback?.audioUrl || undefined;
+  const audioObjectKey = (q as any)?.audioObjectKey || q?.questionGroup?.audioObjectKey || fallback?.audioObjectKey || undefined;
+  const maxPlays = q?.maxPlays || q?.questionGroup?.maxPlays || fallback?.maxPlays || 2;
+  const lockVersion = q?.lockVersion !== undefined ? q.lockVersion : (fallback?.lockVersion ?? 1);
+
+  const questionGroup = q?.questionGroup
+    ? {
+        ...q.questionGroup,
+        audioUrl: audioUrl || q.questionGroup.audioUrl,
+        audioObjectKey: audioObjectKey || q.questionGroup.audioObjectKey,
+        audioProtected: Boolean(q.questionGroup.audioProtected || audioObjectKey),
+        maxPlays
+      }
+    : ((audioUrl || audioObjectKey) ? {
+        id: q?.questionGroupId || fallback?.questionGroupId || 0,
+        audioUrl,
+        audioObjectKey,
+        audioProtected: Boolean(audioObjectKey),
+        maxPlays
+      } : fallback?.questionGroup);
+
+  const normalizedOptions = rawOptions.length > 0
+    ? rawOptions.map((opt: any, idx: number) => ({
+        label: opt.optionLabel ?? opt.label ?? String.fromCharCode(65 + idx),
+        text: opt.optionText ?? opt.text ?? '',
+        isCorrect: Boolean(opt.isCorrect)
+      }))
+    : fallback?.options;
+
+  return {
+    ...fallback,
+    id: q?.id ?? fallback?.id ?? 0,
+    questionCode: q?.questionCode ?? fallback?.questionCode ?? `Q_${q?.id ?? 0}`,
+    subjectId,
+    subjectName: getSubjectNameById(subjectId),
+    topicId: q?.topicId ?? fallback?.topicId,
+    topicName: q?.topicName ?? fallback?.topicName,
+    questionGroupId: q?.questionGroupId ?? fallback?.questionGroupId,
+    questionGroup,
+    questionType,
+    cognitiveLevel: q?.cognitiveLevel || fallback?.cognitiveLevel || 'UNDERSTANDING',
+    difficulty: q?.difficulty || fallback?.difficulty || 'MEDIUM',
+    questionText: q?.questionText ?? fallback?.questionText ?? '',
+    imageUrl: q?.imageUrl !== undefined ? (q.imageUrl || undefined) : fallback?.imageUrl,
+    explanation: q?.explanation ?? fallback?.explanation ?? '',
+    status: q?.status || fallback?.status || 'DRAFT',
+    rawPoints: q?.rawPoints ?? fallback?.rawPoints ?? 6.0,
+    lockVersion,
+    audioUrl,
+    audioObjectKey,
+    maxPlays,
+    updatedAt: q?.updatedAt ? String(q.updatedAt).substring(0, 10) : fallback?.updatedAt,
+    options: normalizedOptions,
+    trueFalseItems,
+    matchingPairs,
+    shortAnswerKey
+  } as FullQuestionItem;
+}
+
 export async function fetchQuestionDetail(id: number): Promise<FullQuestionItem | null> {
   let res = await authenticatedFetch(BASE_URL + "/admin/questions/" + id);
   if (!res.ok) {
@@ -699,88 +1042,7 @@ export async function fetchQuestionDetail(id: number): Promise<FullQuestionItem 
   const q = json.data;
   if (!q) return null;
 
-  const rawOptions = q.options || [];
-  let trueFalseItems = q.trueFalseItems;
-  let matchingPairs = q.matchingPairs;
-  let shortAnswerKey = q.shortAnswerKey;
-
-  if (q.questionType === 'TRUE_FALSE' && (!trueFalseItems || trueFalseItems.length === 0) && rawOptions.length > 0) {
-    trueFalseItems = rawOptions.map((opt: any, idx: number) => ({
-      key: (opt.optionLabel || String.fromCharCode(97 + idx)).toLowerCase(),
-      text: opt.optionText || '',
-      isCorrect: Boolean(opt.isCorrect)
-    }));
-  }
-
-  if (q.questionType === 'MATCHING' && (!matchingPairs || matchingPairs.length === 0) && rawOptions.length > 0) {
-    matchingPairs = rawOptions.map((opt: any, idx: number) => {
-      const parts = (opt.optionText || '').split('⇄').map((s: string) => s.trim());
-      return {
-        left: parts[0] || opt.optionLabel || `${idx + 1}. `,
-        right: parts[1] || ''
-      };
-    });
-  }
-
-  if (q.questionType === 'SHORT_ANSWER' && !shortAnswerKey && rawOptions.length > 0) {
-    shortAnswerKey = {
-      acceptedAnswer: rawOptions[0].optionText || '',
-      tolerance: 0,
-      unit: ''
-    };
-  }
-
-  const audioUrl = q.audioUrl || q.questionGroup?.audioUrl || undefined;
-  const audioObjectKey = (q as any).audioObjectKey || q.questionGroup?.audioObjectKey || undefined;
-  const maxPlays = q.maxPlays || q.questionGroup?.maxPlays || 2;
-  const lockVersion = q.lockVersion !== undefined ? q.lockVersion : 1;
-
-  const questionGroup = q.questionGroup
-    ? {
-        ...q.questionGroup,
-        audioUrl: audioUrl || q.questionGroup.audioUrl,
-        audioObjectKey: audioObjectKey || q.questionGroup.audioObjectKey,
-        audioProtected: Boolean(q.questionGroup.audioProtected || audioObjectKey),
-        maxPlays
-      }
-    : ((audioUrl || audioObjectKey) ? {
-        id: q.questionGroupId || 0,
-        audioUrl,
-        audioObjectKey,
-        audioProtected: Boolean(audioObjectKey),
-        maxPlays
-      } : undefined);
-
-  return {
-    id: q.id,
-    questionCode: q.questionCode,
-    subjectId: q.subjectId,
-    subjectName: getSubjectNameById(q.subjectId || 1),
-    topicId: q.topicId,
-    questionGroupId: q.questionGroupId,
-    questionGroup,
-    questionType: q.questionType,
-    cognitiveLevel: q.cognitiveLevel || "UNDERSTANDING",
-    difficulty: q.difficulty,
-    questionText: q.questionText || "",
-    imageUrl: q.imageUrl || undefined,
-    explanation: q.explanation || "",
-    status: q.status,
-    rawPoints: q.rawPoints || 6.0,
-    lockVersion,
-    audioUrl,
-    audioObjectKey,
-    maxPlays,
-    updatedAt: q.updatedAt ? q.updatedAt.substring(0, 10) : undefined,
-    options: rawOptions.map((opt: any) => ({
-      label: opt.optionLabel,
-      text: opt.optionText,
-      isCorrect: opt.isCorrect
-    })),
-    trueFalseItems,
-    matchingPairs,
-    shortAnswerKey
-  } as FullQuestionItem;
+  return normalizeFullQuestionItem(q);
 }
 
 export async function approveBankQuestion(id: number, comment?: string): Promise<ReviewActionResult> {
@@ -924,17 +1186,12 @@ export async function createBankQuestion(q: Partial<FullQuestionItem>): Promise<
   if (res.ok) {
     const json = await res.json();
     const created = json.data;
-    return {
+    return normalizeFullQuestionItem(created, {
       ...q,
-      id: created.id,
-      questionCode: created.questionCode,
-      status: created.status || 'DRAFT',
-      lockVersion: created.lockVersion || 1,
-      imageUrl: created.imageUrl || q.imageUrl,
-      audioUrl: created.audioUrl || created.questionGroup?.audioUrl || audioUrl,
-      audioObjectKey: created.questionGroup?.audioObjectKey || audioObjectKey,
-      maxPlays: created.maxPlays || maxPlays
-    } as FullQuestionItem;
+      audioUrl: created?.audioUrl || created?.questionGroup?.audioUrl || audioUrl,
+      audioObjectKey: created?.questionGroup?.audioObjectKey || audioObjectKey,
+      maxPlays: created?.maxPlays || maxPlays
+    });
   }
   const errJson = await res.json().catch(() => ({}));
   const message = errJson?.error?.message || errJson?.message || (
@@ -996,7 +1253,8 @@ export async function updateBankQuestion(id: number, q: Partial<FullQuestionItem
 
   if (res.ok) {
     const json = await res.json();
-    return json.data as FullQuestionItem;
+    if (!json?.data) return null;
+    return normalizeFullQuestionItem(json.data, q);
   }
 
   const errJson = await res.json().catch(() => ({}));
@@ -1067,44 +1325,55 @@ export async function fetchQuestionPicker(params?: {
   page?: number;
   size?: number;
 }): Promise<QuestionPickerItem[]> {
-  try {
-    const query = new URLSearchParams();
-    if (params?.subjectId) query.append('subjectId', params.subjectId.toString());
-    if (params?.topicId) query.append('topicId', params.topicId.toString());
-    if (params?.questionType) query.append('questionType', params.questionType);
-    if (params?.q) query.append('q', params.q);
-    query.append('page', (params?.page ?? 0).toString());
-    query.append('size', (params?.size ?? 50).toString());
+  const query = new URLSearchParams();
+  if (params?.subjectId) query.append('subjectId', params.subjectId.toString());
+  if (params?.topicId) query.append('topicId', params.topicId.toString());
+  if (params?.questionType) query.append('questionType', params.questionType);
+  if (params?.q) query.append('q', params.q);
+  query.append('page', (params?.page ?? 0).toString());
+  query.append('size', (params?.size ?? 50).toString());
 
-    const res = await authenticatedFetch(`${BASE_URL}/admin/questions/picker?${query.toString()}`);
-    if (res.ok) {
-      const json = await res.json();
-      const content = json.data?.content || json.data;
-      if (Array.isArray(content)) {
-        return content.map((q: any) => ({
-          id: q.id,
-          questionCode: q.questionCode || `Q_${q.id}`,
-          questionTextSnippet: q.questionTextSnippet || 'Câu hỏi V-SAT...',
-          subjectId: q.subjectId,
-          topicId: q.topicId,
-          questionType: q.questionType || 'SINGLE_CHOICE',
-          difficulty: q.difficulty || 'MEDIUM',
-          status: q.status || 'APPROVED',
-          imageUrl: q.imageUrl
-        }));
-      }
-    }
-  } catch (err) {
-    console.warn('fetchQuestionPicker failed:', err);
+  const res = await authenticatedFetch(`${BASE_URL}/admin/questions/picker?${query.toString()}`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải danh sách câu hỏi nguồn (HTTP ${res.status})`));
   }
+  const json = await res.json();
+  const content = json.data?.content || json.data;
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  return content.map((q: any) => ({
+    id: q.id,
+    questionCode: q.questionCode || `Q_${q.id}`,
+    questionTextSnippet: q.questionTextSnippet || 'Câu hỏi V-SAT...',
+    subjectId: q.subjectId,
+    topicId: q.topicId,
+    topicName: q.topicName,
+    questionType: q.questionType || 'SINGLE_CHOICE',
+    difficulty: q.difficulty || 'MEDIUM',
+    status: q.status || 'APPROVED',
+    imageUrl: q.imageUrl
+  }));
+}
 
-  return [
-    { id: 101, questionCode: 'MATH_TF_001', questionTextSnippet: 'Cho hàm số $f(x) = x^3 - 3x^2 + 2$...', subjectId: 1, questionType: 'TRUE_FALSE', difficulty: 'HARD', status: 'APPROVED' },
-    { id: 102, questionCode: 'MATH_TF_002', questionTextSnippet: 'Trong không gian $Oxyz$, cho mặt cầu $(S)...$', subjectId: 1, questionType: 'TRUE_FALSE', difficulty: 'MEDIUM', status: 'APPROVED' },
-    { id: 103, questionCode: 'MATH_MCQ_001', questionTextSnippet: 'Cho tích phân $I = \\int_{0}^{1} (2x+1)e^x dx$...', subjectId: 1, questionType: 'SINGLE_CHOICE', difficulty: 'EASY', status: 'APPROVED' },
-    { id: 104, questionCode: 'PHY_MATCH_001', questionTextSnippet: 'Ghép mỗi đại lượng trong $x = A\\cos(\\omega t + \\varphi)...$', subjectId: 3, questionType: 'MATCHING', difficulty: 'HARD', status: 'APPROVED' },
-    { id: 105, questionCode: 'CHEM_SA_001', questionTextSnippet: 'Hòa tan $5.4\\text{ g}$ bột nhôm $(\\text{Al})$ vào dung dịch $\\text{HCl}...$', subjectId: 4, questionType: 'SHORT_ANSWER', difficulty: 'VERY_HARD', status: 'APPROVED' }
-  ];
+export async function fetchSubjectTopics(subjectId: number): Promise<SubjectTopicItem[]> {
+  try {
+    const res = await fetch(`${BASE_URL}/subjects/${subjectId}/topics`, {
+      headers: { Accept: 'application/json' }
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    const list = json?.data;
+    if (!Array.isArray(list)) return [];
+    return list.map((t: any) => ({
+      id: Number(t.id),
+      subjectId: Number(t.subjectId ?? subjectId),
+      code: t.code,
+      name: t.name || `Chủ đề #${t.id}`
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchBlueprints(subjectId?: number): Promise<BlueprintItem[]> {
@@ -1245,6 +1514,28 @@ export interface MediaUploadResult {
   expiresInSeconds?: number;
 }
 
+export async function uploadAvatarFile(file: File): Promise<MediaUploadResult> {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const res = await authenticatedFetch(`${BASE_URL}/media/avatar`, {
+    method: 'POST',
+    body: formData
+  });
+
+  if (res.ok) {
+    const json = await res.json();
+    return json.data as MediaUploadResult;
+  }
+
+  if (res.status === 404) {
+    return uploadMediaFile(file, 'AVATAR');
+  }
+
+  const errJson = await res.json().catch(() => ({}));
+  throw new Error(errJson?.error?.message || errJson?.message || `Tải ảnh đại diện thất bại (HTTP ${res.status})`);
+}
+
 export async function uploadMediaFile(
   file: File,
   category: 'QUESTION_IMAGE' | 'EXAM_AUDIO' | 'AVATAR' = 'QUESTION_IMAGE'
@@ -1303,7 +1594,7 @@ export async function downloadImportTemplate(): Promise<Blob> {
   });
 
   if (!res.ok) {
-    throw new Error(`Download template failed with status ${res.status}`);
+    throw new Error(await extractApiError(res, `Không thể tải tệp mẫu import (HTTP ${res.status})`));
   }
 
   return await res.blob();
@@ -1355,8 +1646,7 @@ export async function createSchedule(data: {
     body: JSON.stringify(data)
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => null);
-    throw new Error(err?.message || "Loi tao ca thi (" + res.status + ")");
+    throw new Error(await extractApiError(res, `Lỗi tạo ca thi (HTTP ${res.status})`));
   }
   const json = await res.json();
   return json.data;
@@ -1368,8 +1658,7 @@ export async function updateSchedule(id: number, data: Partial<ExamScheduleItem>
     body: JSON.stringify(data)
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => null);
-    throw new Error(err?.message || "Loi cap nhat ca thi (" + res.status + ")");
+    throw new Error(await extractApiError(res, `Lỗi cập nhật ca thi (HTTP ${res.status})`));
   }
   const json = await res.json();
   return json.data;
@@ -1380,8 +1669,7 @@ export async function updateScheduleStatus(id: number, status: "UPCOMING" | "RUN
     method: "PATCH"
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => null);
-    throw new Error(err?.message || "Loi doi trang thai ca thi (" + res.status + ")");
+    throw new Error(await extractApiError(res, `Lỗi đổi trạng thái ca thi (HTTP ${res.status})`));
   }
   const json = await res.json();
   return json.data;
@@ -1392,8 +1680,7 @@ export async function releaseScheduleResults(id: number, released: boolean): Pro
     method: 'PATCH'
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => null);
-    throw new Error(err?.error?.message || err?.message || `Lỗi cập nhật công bố kết quả (${res.status})`);
+    throw new Error(await extractApiError(res, `Lỗi cập nhật công bố kết quả (HTTP ${res.status})`));
   }
   const json = await res.json();
   return json.data;
@@ -1404,8 +1691,7 @@ export async function deleteSchedule(id: number): Promise<void> {
     method: "DELETE"
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => null);
-    throw new Error(err?.message || "Loi xoa ca thi (" + res.status + ")");
+    throw new Error(await extractApiError(res, `Lỗi xóa ca thi (HTTP ${res.status})`));
   }
 }
 
@@ -1550,7 +1836,7 @@ export async function fetchUsers(params?: {
     return { content: [], totalElements: 0, totalPages: 0, page: 0, size: params?.size ?? 50 };
   }
   if (res.status === 403) {
-    throw new Error('403 Forbidden: Tài khoản hiện tại không có quyền SUPER_ADMIN');
+    throw new Error('Không có quyền truy cập: Tài khoản hiện tại cần quyền Quản trị cấp cao');
   }
   const err = await res.json().catch(() => ({}));
   throw new Error(err?.error?.message || err?.message || `Lỗi tải danh sách người dùng (${res.status})`);
@@ -1566,7 +1852,7 @@ export async function lockUser(id: number): Promise<{ ok: boolean; message?: str
       return { ok: true, message: json?.message || 'Đã khoá tài khoản' };
     }
     const err = await res.json().catch(() => ({}));
-    const msg = err?.error?.message || err?.message || (res.status === 403 ? 'Chỉ SUPER_ADMIN mới có quyền khóa tài khoản' : `Khóa tài khoản thất bại (${res.status})`);
+    const msg = err?.error?.message || err?.message || (res.status === 403 ? 'Chỉ Quản trị cấp cao mới có quyền khóa tài khoản' : `Khóa tài khoản thất bại (${res.status})`);
     return { ok: false, message: msg };
   } catch (e: any) {
     return { ok: false, message: e?.message || 'Lỗi kết nối máy chủ' };
@@ -1583,7 +1869,7 @@ export async function unlockUser(id: number): Promise<{ ok: boolean; message?: s
       return { ok: true, message: json?.message || 'Đã mở khoá tài khoản' };
     }
     const err = await res.json().catch(() => ({}));
-    const msg = err?.error?.message || err?.message || (res.status === 403 ? 'Chỉ SUPER_ADMIN mới có quyền mở khóa tài khoản' : `Mở khóa thất bại (${res.status})`);
+    const msg = err?.error?.message || err?.message || (res.status === 403 ? 'Chỉ Quản trị cấp cao mới có quyền mở khóa tài khoản' : `Mở khóa thất bại (${res.status})`);
     return { ok: false, message: msg };
   } catch (e: any) {
     return { ok: false, message: e?.message || 'Lỗi kết nối máy chủ' };
@@ -1603,9 +1889,9 @@ export async function updateUserRole(id: number, role: UserRole): Promise<{ ok: 
     const err = await res.json().catch(() => ({}));
     const msg = err?.error?.message || err?.message || (
       res.status === 403
-        ? 'Chỉ SUPER_ADMIN mới có quyền thay đổi vai trò người dùng'
+        ? 'Chỉ Quản trị cấp cao mới có quyền thay đổi vai trò người dùng'
         : res.status === 409
-        ? 'Xung đột: Không thể hạ quyền Super Admin cuối cùng'
+        ? 'Xung đột: Không thể hạ quyền Quản trị cấp cao cuối cùng'
         : `Cập nhật vai trò thất bại (${res.status})`
     );
     return { ok: false, message: msg };
@@ -1697,9 +1983,12 @@ export async function updateTicket(
 const LOCAL_CBT_ANSWERS_PREFIX = 'vsat_cbt_answers_';
 
 export async function fetchPublicExams(page = 0, size = 20): Promise<{ content: PublicExamSummary[]; totalElements: number }> {
-  const res = await fetch(`${BASE_URL}/exams?page=${page}&size=${size}`, {
-    headers: { 'Accept': 'application/json' }
-  });
+  const hasToken = Boolean(getStoredToken());
+  const res = hasToken
+    ? await authenticatedFetch(`${BASE_URL}/exams?page=${page}&size=${size}`)
+    : await safeFetch(`${BASE_URL}/exams?page=${page}&size=${size}`, {
+        headers: { 'Accept': 'application/json' }
+      });
   if (!res.ok) {
     throw new Error(await extractApiError(res, `Không thể tải danh sách đề thi (${res.status})`));
   }
@@ -1711,14 +2000,16 @@ export async function fetchPublicExams(page = 0, size = 20): Promise<{ content: 
       examCode: item.examCode || `VSAT_EXAM_${item.id}`,
       title: item.title || 'Đề thi V-SAT 2026',
       subjectId: item.subjectId || 1,
-      subjectName: item.subjectName || (item.subjectId === 1 ? 'Toán học' : (item.subjectId === 2 ? 'Tiếng Anh' : 'V-SAT')),
-      questionCount: item.questionCount || 25,
-      durationMinutes: item.durationMinutes || 90,
+      subjectName: item.subjectName || getSubjectNameById(item.subjectId || 1),
+      questionCount: item.questionCount ?? 25,
+      durationMinutes: item.durationMinutes || getExpectedVsatDuration(item.subjectId || 1),
       difficulty: item.difficulty || 'MEDIUM',
       totalAttempts: item.totalAttempts || 0,
       avgScore: item.avgScore,
       description: item.description,
-      pricingType: item.pricingType || 'FREE'
+      pricingType: item.pricingType || 'FREE',
+      price: item.price !== undefined && item.price !== null ? Number(item.price) : 0,
+      hasAccess: item.hasAccess !== undefined ? Boolean(item.hasAccess) : (item.pricingType || 'FREE') === 'FREE'
     }));
     return {
       content: mapped,
@@ -1729,9 +2020,12 @@ export async function fetchPublicExams(page = 0, size = 20): Promise<{ content: 
 }
 
 export async function fetchPublicExamDetail(examId: number): Promise<PublicExamSummary | null> {
-  const res = await fetch(`${BASE_URL}/exams/${examId}`, {
-    headers: { 'Accept': 'application/json' }
-  });
+  const hasToken = Boolean(getStoredToken());
+  const res = hasToken
+    ? await authenticatedFetch(`${BASE_URL}/exams/${examId}`)
+    : await safeFetch(`${BASE_URL}/exams/${examId}`, {
+        headers: { 'Accept': 'application/json' }
+      });
   if (!res.ok) {
     throw new Error(await extractApiError(res, `Không thể tải chi tiết đề thi (${res.status})`));
   }
@@ -1743,19 +2037,21 @@ export async function fetchPublicExamDetail(examId: number): Promise<PublicExamS
     examCode: item.examCode,
     title: item.title,
     subjectId: item.subjectId,
-    subjectName: item.subjectName || 'V-SAT',
+    subjectName: item.subjectName || getSubjectNameById(item.subjectId || 1),
     questionCount: item.questionCount,
     durationMinutes: item.durationMinutes,
     difficulty: item.difficulty,
     totalAttempts: item.totalAttempts,
     avgScore: item.avgScore,
     description: item.description,
-    pricingType: item.pricingType
+    pricingType: item.pricingType || 'FREE',
+    price: item.price !== undefined && item.price !== null ? Number(item.price) : 0,
+    hasAccess: item.hasAccess !== undefined ? Boolean(item.hasAccess) : (item.pricingType || 'FREE') === 'FREE'
   };
 }
 
 export async function fetchPublicExamWindows(): Promise<PublicExamWindow[]> {
-  const res = await fetch(`${BASE_URL}/exam-windows`, { headers: { 'Accept': 'application/json' } });
+  const res = await safeFetch(`${BASE_URL}/exam-windows`, { headers: { 'Accept': 'application/json' } });
   if (!res.ok) {
     throw new Error(await extractApiError(res, `Không thể tải danh sách ca thi (${res.status})`));
   }
@@ -1789,8 +2085,7 @@ export async function startStudentSession(payload: StartSessionPayload): Promise
   });
 
   if (!res.ok) {
-    const errJson = await res.json().catch(() => null);
-    throw new Error(errJson?.message || `Không thể khởi tạo phiên thi (HTTP ${res.status}).`);
+    throw new Error(await extractApiError(res, `Không thể khởi tạo phiên thi (HTTP ${res.status}).`));
   }
 
   const json = await res.json();
@@ -1812,6 +2107,7 @@ export async function startStudentSession(payload: StartSessionPayload): Promise
     totalQuestions: info.totalQuestions ?? (info.orderedQuestionIds?.length || 0),
     timeSpentSeconds: info.timeSpentSeconds || 0,
     startedAt: info.startedAt || new Date().toISOString(),
+    deadlineAt: info.deadlineAt ?? null,
     orderedQuestionIds: info.orderedQuestionIds || [],
     scoreReleased: info.scoreReleased,
     answersReleased: info.answersReleased,
@@ -1834,6 +2130,37 @@ export async function fetchSessionQuestion(sessionId: number, questionId: number
     return null;
   }
   const questionType = q.questionType || 'SINGLE_CHOICE';
+  const mappedOptions = Array.isArray(q.options)
+    ? q.options.map((opt: any, idx: number) => {
+        let defaultLabel = '';
+        if (questionType === 'MATCHING') {
+          defaultLabel = String(idx + 1);
+        } else if (questionType === 'TRUE_FALSE') {
+          defaultLabel = String.fromCharCode(97 + idx);
+        } else {
+          defaultLabel = String.fromCharCode(65 + idx);
+        }
+        const rawText = opt.optionText ?? opt.content ?? '';
+        const optionText = (questionType === 'MATCHING' && rawText.includes('⇄'))
+          ? rawText.split('⇄')[0].trim()
+          : rawText;
+        return {
+          id: opt.id ?? idx + 1,
+          optionLabel: opt.optionLabel || defaultLabel,
+          optionText,
+          imageUrl: opt.imageUrl || null
+        };
+      })
+    : undefined;
+
+  const derivedTrueFalseItems =
+    questionType === 'TRUE_FALSE' && (!Array.isArray(q.trueFalseItems) || q.trueFalseItems.length === 0) && mappedOptions?.length
+      ? mappedOptions.map((opt: { optionLabel?: string; optionText: string }, idx: number) => ({
+          key: (opt.optionLabel || String.fromCharCode(97 + idx)).toLowerCase(),
+          text: opt.optionText
+        }))
+      : q.trueFalseItems;
+
   return {
     id: q.id,
     questionCode: q.questionCode || `Q_${q.id}`,
@@ -1848,36 +2175,17 @@ export async function fetchSessionQuestion(sessionId: number, questionId: number
     audioUrl: q.audioUrl || q.questionGroup?.audioUrl || null,
     audioDurationSec: q.audioDurationSec || q.questionGroup?.audioDurationSec || null,
     maxPlays: q.maxPlays || q.questionGroup?.maxPlays || 2,
-    trueFalseItems: q.trueFalseItems,
+    trueFalseItems: derivedTrueFalseItems,
     matchingChoices: Array.isArray(q.matchingChoices) ? q.matchingChoices : undefined,
-    options: q.options?.map((opt: any, idx: number) => {
-      let defaultLabel = '';
-      if (questionType === 'MATCHING') {
-        defaultLabel = String(idx + 1);
-      } else if (questionType === 'TRUE_FALSE') {
-        defaultLabel = String.fromCharCode(97 + idx);
-      } else {
-        defaultLabel = String.fromCharCode(65 + idx);
-      }
-      const rawText = opt.optionText ?? opt.content ?? '';
-      const optionText = (questionType === 'MATCHING' && rawText.includes('⇄'))
-        ? rawText.split('⇄')[0].trim()
-        : rawText;
-      return {
-        id: opt.id ?? idx + 1,
-        optionLabel: opt.optionLabel || defaultLabel,
-        optionText,
-        imageUrl: opt.imageUrl || null
-      };
-    })
+    options: mappedOptions
   };
 }
 
 export async function saveSessionAnswer(
   sessionId: number,
   payload: SaveSessionAnswerPayload
-): Promise<boolean> {
-  // Luôn lưu câu trả lời của thí sinh vào localStorage
+): Promise<SaveAnswerResult> {
+  // Luôn lưu câu trả lời của thí sinh vào localStorage để chống mất dữ liệu cục bộ
   try {
     const key = `${LOCAL_CBT_ANSWERS_PREFIX}${sessionId}`;
     const raw = localStorage.getItem(key);
@@ -1894,13 +2202,17 @@ export async function saveSessionAnswer(
       body: JSON.stringify(payload)
     });
     if (res.ok) {
-      return true;
+      return { ok: true };
     }
-  } catch (err) {
+    const errMsg = await extractApiError(res, `Không thể đồng bộ đáp án lên máy chủ (HTTP ${res.status})`);
+    return { ok: false, error: errMsg };
+  } catch (err: unknown) {
     console.warn(`[saveSessionAnswer(${sessionId})] API failed, kept local state:`, err);
+    return {
+      ok: false,
+      error: formatFriendlyNetworkError(err, 'Mất kết nối máy chủ — đáp án đang được lưu cục bộ.')
+    };
   }
-
-  return true;
 }
 
 export function getLocalSessionAnswers(sessionId: number): Record<number, SubmitAnswerPayload> {
@@ -2067,6 +2379,7 @@ export async function fetchStudentSession(sessionId: number): Promise<StudentSes
     totalQuestions: info.totalQuestions ?? 0,
     timeSpentSeconds: info.timeSpentSeconds ?? 0,
     startedAt: info.startedAt,
+    deadlineAt: info.deadlineAt ?? null,
     submittedAt: info.submittedAt,
     orderedQuestionIds: info.orderedQuestionIds || [],
     scoreReleased: info.scoreReleased,
@@ -2126,6 +2439,17 @@ export async function requestAiExplanation(payload: AiExplanationPayload): Promi
     throw new Error('Phản hồi giải thích AI không hợp lệ từ máy chủ');
   }
   return json.data;
+}
+
+export async function fetchMyWeakTopics(limit = 4): Promise<import('../types/student-cbt').WeakTopicStat[]> {
+  try {
+    const res = await authenticatedFetch(`${BASE_URL}/my-stats/weak-topics?limit=${limit}`);
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json?.data) ? json.data : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function createStudentTicket(payload: StudentTicketPayload): Promise<StudentTicketResult> {
@@ -2210,6 +2534,409 @@ export async function reportSessionViolation(
     throw new Error('Phản hồi proctoring không hợp lệ từ máy chủ');
   }
   return json.data;
+}
+
+// -------------------------------------------------------------
+// Commercial Packages, VietQR Payments & Entitlements (MON-1/MON-2)
+// -------------------------------------------------------------
+
+function mapPackageSummary(p: any): PackageSummaryItem {
+  return {
+    id: Number(p.id),
+    code: String(p.code || ''),
+    name: String(p.name || ''),
+    description: p.description ?? null,
+    packageType: p.packageType || 'COMBO_PACK',
+    subjectId: p.subjectId !== undefined && p.subjectId !== null ? Number(p.subjectId) : null,
+    price: Number(p.price ?? 0),
+    originalPrice: p.originalPrice !== undefined && p.originalPrice !== null ? Number(p.originalPrice) : null,
+    examCount: Number(p.examCount ?? 0),
+    durationDays: p.durationDays !== undefined && p.durationDays !== null ? Number(p.durationDays) : null,
+    aiDailyQuota: p.aiDailyQuota !== undefined && p.aiDailyQuota !== null ? Number(p.aiDailyQuota) : null,
+    isActive: p.isActive !== undefined ? Boolean(p.isActive) : true,
+    createdAt: p.createdAt ?? null,
+    updatedAt: p.updatedAt ?? null
+  };
+}
+
+function mapPackageDetail(p: any): PackageDetailItem {
+  return {
+    ...mapPackageSummary(p),
+    exams: Array.isArray(p.exams)
+      ? p.exams.map((ex: any) => ({
+          id: Number(ex.id),
+          examCode: String(ex.examCode || `VSAT_${ex.id}`),
+          title: String(ex.title || ''),
+          subjectId: Number(ex.subjectId ?? 1),
+          difficulty: ex.difficulty,
+          pricingType: ex.pricingType,
+          price: ex.price !== undefined && ex.price !== null ? Number(ex.price) : 0
+        }))
+      : []
+  };
+}
+
+function mapPaymentOrder(o: any): PaymentOrderItem {
+  return {
+    transactionId: Number(o.transactionId ?? o.id ?? 0),
+    orderCode: String(o.orderCode || o.transactionCode || ''),
+    amount: Number(o.amount ?? 0),
+    status: o.status || 'PENDING',
+    examId: o.examId !== undefined && o.examId !== null ? Number(o.examId) : null,
+    packageId: o.packageId !== undefined && o.packageId !== null ? Number(o.packageId) : null,
+    itemName: o.itemName ?? null,
+    paymentMethod: o.paymentMethod ?? 'VIETQR',
+    provider: o.provider ?? 'VIETQR',
+    bankCode: o.bankCode ?? null,
+    accountNumber: o.accountNumber ?? null,
+    accountName: o.accountName ?? null,
+    transferContent: o.transferContent ?? o.orderCode ?? null,
+    qrImageUrl: o.qrImageUrl ?? o.qrUrl ?? null,
+    qrUrl: o.qrUrl ?? o.qrImageUrl ?? null,
+    expiresAt: o.expiresAt ?? null,
+    paidAt: o.paidAt ?? null,
+    createdAt: o.createdAt ?? null
+  };
+}
+
+function mapTransaction(t: any): TransactionItem {
+  return {
+    id: Number(t.id),
+    transactionCode: String(t.transactionCode || ''),
+    userId: Number(t.userId ?? 0),
+    transactionType: String(t.transactionType || 'PACKAGE'),
+    amount: Number(t.amount ?? 0),
+    receivedAmount: t.receivedAmount !== undefined && t.receivedAmount !== null ? Number(t.receivedAmount) : null,
+    status: t.status || 'PENDING',
+    examId: t.examId !== undefined && t.examId !== null ? Number(t.examId) : null,
+    packageId: t.packageId !== undefined && t.packageId !== null ? Number(t.packageId) : null,
+    description: t.description ?? null,
+    paymentMethod: t.paymentMethod ?? null,
+    provider: t.provider ?? null,
+    providerTxId: t.providerTxId ?? null,
+    expiresAt: t.expiresAt ?? null,
+    paidAt: t.paidAt ?? null,
+    createdAt: t.createdAt ?? null
+  };
+}
+
+function mapEntitlement(a: any): UserExamAccessItem {
+  return {
+    id: Number(a.id),
+    userId: Number(a.userId ?? 0),
+    examId: Number(a.examId ?? 0),
+    examCode: a.examCode ?? null,
+    examTitle: a.examTitle ?? null,
+    packageId: a.packageId !== undefined && a.packageId !== null ? Number(a.packageId) : null,
+    transactionId: a.transactionId !== undefined && a.transactionId !== null ? Number(a.transactionId) : null,
+    grantedBy: a.grantedBy !== undefined && a.grantedBy !== null ? Number(a.grantedBy) : null,
+    grantedAt: a.grantedAt ?? null,
+    expiresAt: a.expiresAt ?? null,
+    maxAttempts: a.maxAttempts !== undefined && a.maxAttempts !== null ? Number(a.maxAttempts) : null,
+    usedAttempts: a.usedAttempts !== undefined && a.usedAttempts !== null ? Number(a.usedAttempts) : 0,
+    revokedAt: a.revokedAt ?? null,
+    active: Boolean(a.active)
+  };
+}
+
+export async function fetchPublicPackages(): Promise<PackageSummaryItem[]> {
+  const res = await safeFetch(`${BASE_URL}/packages`, {
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải danh sách gói ôn thi (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  const list = json?.data;
+  return Array.isArray(list) ? list.map(mapPackageSummary) : [];
+}
+
+export async function fetchPublicPackageDetail(id: number): Promise<PackageDetailItem> {
+  const res = await safeFetch(`${BASE_URL}/packages/${id}`, {
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải chi tiết gói ôn thi (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  if (!json?.data) {
+    throw new Error('Phản hồi chi tiết gói ôn thi không hợp lệ.');
+  }
+  return mapPackageDetail(json.data);
+}
+
+export async function createPaymentOrder(payload: {
+  examId?: number;
+  packageId?: number;
+}): Promise<PaymentOrderItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/payments/orders`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tạo đơn thanh toán VietQR (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  if (!json?.data) {
+    throw new Error('Phản hồi đơn thanh toán không hợp lệ.');
+  }
+  return mapPaymentOrder(json.data);
+}
+
+export async function fetchPaymentOrder(orderCode: string): Promise<PaymentOrderItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/payments/orders/${encodeURIComponent(orderCode)}`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể kiểm tra trạng thái đơn hàng (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  if (!json?.data) {
+    throw new Error('Phản hồi trạng thái đơn hàng không hợp lệ.');
+  }
+  return mapPaymentOrder(json.data);
+}
+
+export async function cancelPaymentOrder(orderCode: string): Promise<PaymentOrderItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/payments/orders/${encodeURIComponent(orderCode)}/cancel`, {
+    method: 'POST'
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể hủy đơn hàng (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  if (!json?.data) {
+    throw new Error('Phản hồi hủy đơn hàng không hợp lệ.');
+  }
+  return mapPaymentOrder(json.data);
+}
+
+export async function fetchMyEntitlements(): Promise<UserExamAccessItem[]> {
+  const res = await authenticatedFetch(`${BASE_URL}/entitlements/me`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải danh sách đề đã mở khóa (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  return Array.isArray(json?.data) ? json.data.map(mapEntitlement) : [];
+}
+
+export async function fetchMyTransactions(page = 0, size = 20): Promise<PageResult<TransactionItem>> {
+  const res = await authenticatedFetch(`${BASE_URL}/entitlements/me/transactions?page=${page}&size=${size}`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải lịch sử giao dịch (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  const data = json?.data;
+  const content = Array.isArray(data?.content) ? data.content.map(mapTransaction) : [];
+  return {
+    content,
+    totalElements: Number(data?.totalElements ?? content.length),
+    totalPages: Number(data?.totalPages ?? 1),
+    page: Number(data?.number ?? page),
+    size: Number(data?.size ?? size)
+  };
+}
+
+// -------------------------------------------------------------
+// Admin Commerce & Audit Logs Endpoints
+// -------------------------------------------------------------
+
+export async function fetchAdminPackages(page = 0, size = 30): Promise<PageResult<PackageSummaryItem>> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/packages?page=${page}&size=${size}`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải danh sách gói đề thi (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  const data = json?.data;
+  const content = Array.isArray(data?.content)
+    ? data.content.map(mapPackageSummary)
+    : Array.isArray(data)
+    ? data.map(mapPackageSummary)
+    : [];
+  return {
+    content,
+    totalElements: Number(data?.totalElements ?? content.length),
+    totalPages: Number(data?.totalPages ?? 1),
+    page: Number(data?.number ?? page),
+    size: Number(data?.size ?? size)
+  };
+}
+
+export async function fetchAdminPackageDetail(id: number): Promise<PackageDetailItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/packages/${id}`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải chi tiết gói đề thi (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  return mapPackageDetail(json.data);
+}
+
+export async function createAdminPackage(payload: AdminPackagePayload): Promise<PackageDetailItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/packages`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tạo gói đề thi (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  return mapPackageDetail(json.data);
+}
+
+export async function updateAdminPackage(id: number, payload: AdminPackageUpdateRequest): Promise<PackageDetailItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/packages/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể cập nhật gói đề thi (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  return mapPackageDetail(json.data);
+}
+
+export async function setAdminPackageStatus(id: number, active: boolean): Promise<PackageDetailItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/packages/${id}/status?active=${active}`, {
+    method: 'PATCH'
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể đổi trạng thái gói đề thi (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  return mapPackageDetail(json.data);
+}
+
+export async function fetchAdminTransactions(params?: {
+  status?: string;
+  page?: number;
+  size?: number;
+}): Promise<PageResult<TransactionItem>> {
+  const qs = new URLSearchParams();
+  if (params?.status && params.status !== 'ALL') qs.set('status', params.status);
+  qs.set('page', String(params?.page ?? 0));
+  qs.set('size', String(params?.size ?? 20));
+
+  const res = await authenticatedFetch(`${BASE_URL}/admin/transactions?${qs.toString()}`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải danh sách giao dịch (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  const data = json?.data;
+  const content = Array.isArray(data?.content) ? data.content.map(mapTransaction) : [];
+  return {
+    content,
+    totalElements: Number(data?.totalElements ?? content.length),
+    totalPages: Number(data?.totalPages ?? 1),
+    page: Number(data?.number ?? (params?.page ?? 0)),
+    size: Number(data?.size ?? (params?.size ?? 20))
+  };
+}
+
+export async function approveAdminTransaction(id: number, note?: string): Promise<TransactionItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/transactions/${id}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ note: note?.trim() || undefined })
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể duyệt giao dịch (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  return mapTransaction(json.data);
+}
+
+export async function rejectAdminTransaction(id: number, note?: string): Promise<TransactionItem> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/transactions/${id}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ note: note?.trim() || undefined })
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể từ chối giao dịch (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  return mapTransaction(json.data);
+}
+
+export async function grantAdminEntitlement(payload: {
+  userId: number;
+  examId?: number;
+  packageId?: number;
+  durationDays?: number;
+  maxAttempts?: number;
+  amount?: number;
+  note?: string;
+}): Promise<UserExamAccessItem[]> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/entitlements/grant`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể cấp quyền truy cập đề thi (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  return Array.isArray(json?.data) ? json.data.map(mapEntitlement) : [];
+}
+
+export async function revokeAdminEntitlement(payload: {
+  userId: number;
+  examId: number;
+}): Promise<void> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/entitlements/revoke`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể thu hồi quyền truy cập (HTTP ${res.status})`));
+  }
+}
+
+export async function fetchUserEntitlements(userId: number): Promise<UserExamAccessItem[]> {
+  const res = await authenticatedFetch(`${BASE_URL}/admin/entitlements/users/${userId}`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải quyền truy cập của người dùng #${userId} (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  return Array.isArray(json?.data) ? json.data.map(mapEntitlement) : [];
+}
+
+export async function fetchAdminAuditLogs(params?: {
+  action?: string;
+  entityType?: string;
+  page?: number;
+  size?: number;
+}): Promise<PageResult<AuditLogItem>> {
+  const qs = new URLSearchParams();
+  if (params?.action && params.action !== 'ALL') qs.set('action', params.action);
+  if (params?.entityType && params.entityType !== 'ALL') qs.set('entityType', params.entityType);
+  qs.set('page', String(params?.page ?? 0));
+  qs.set('size', String(params?.size ?? 25));
+
+  const res = await authenticatedFetch(`${BASE_URL}/admin/audit-logs?${qs.toString()}`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, `Không thể tải nhật ký kiểm toán (HTTP ${res.status})`));
+  }
+  const json = await res.json();
+  const data = json?.data;
+  const rawList = Array.isArray(data?.content) ? data.content : Array.isArray(data) ? data : [];
+  const content: AuditLogItem[] = rawList.map((row: any) => ({
+    id: Number(row.id ?? 0),
+    userId: row.actorUserId ?? row.userId ?? row.user_id ?? null,
+    userEmail: row.actorEmail ?? row.userEmail ?? row.user_email ?? null,
+    userFullName: row.actorFullName ?? row.userFullName ?? row.user_full_name ?? null,
+    action: String(row.action || 'UNKNOWN'),
+    entityType: String(row.entityType ?? row.entity_type ?? 'SYSTEM'),
+    entityId: row.entityId ?? row.entity_id ?? null,
+    oldValue: row.oldValue ?? row.old_value ?? null,
+    newValue: row.newValue ?? row.new_value ?? null,
+    ipAddress: row.ipAddress ?? row.ip_address ?? null,
+    userAgent: row.userAgent ?? row.user_agent ?? null,
+    description: row.description ?? null,
+    createdAt: row.createdAt ?? row.created_at ?? null
+  }));
+  return {
+    content,
+    totalElements: Number(data?.totalElements ?? content.length),
+    totalPages: Number(data?.totalPages ?? 1),
+    page: Number(data?.number ?? (params?.page ?? 0)),
+    size: Number(data?.size ?? (params?.size ?? 25))
+  };
 }
 
 

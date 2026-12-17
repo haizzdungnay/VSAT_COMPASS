@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import type { ExamDetail, ScoringProfileItem } from '../../types/exam';
+import type { DifficultyLevel, ExamDetail, ExamPricingType, ScoringProfileItem } from '../../types/exam';
 import { getExpectedVsatDuration } from '../../types/exam';
 import { SUBJECTS, fetchSubjects, fetchScoringProfiles } from '../../services/api';
 
@@ -125,6 +125,54 @@ export const Step1General: React.FC<Step1Props> = ({ exam, onChange }) => {
           </div>
         </div>
 
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-space-md">
+          <div className="space-y-1">
+            <label className="font-label-md text-on-surface">Độ khó đề thi *</label>
+            <select
+              value={exam.difficulty || 'MEDIUM'}
+              onChange={(e) => onChange({ difficulty: e.target.value as DifficultyLevel })}
+              className="w-full h-10 px-3 text-body-md bg-surface-container-low rounded-lg border border-outline-variant/40 focus:outline-none focus:border-primary"
+            >
+              <option value="EASY">Dễ</option>
+              <option value="MEDIUM">Trung bình</option>
+              <option value="HARD">Khó</option>
+              <option value="VERY_HARD">Rất khó</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-label-md text-on-surface">Loại thương mại (Pricing Type) *</label>
+            <select
+              value={exam.pricingType || 'FREE'}
+              onChange={(e) => {
+                const nextType = e.target.value as ExamPricingType;
+                onChange({
+                  pricingType: nextType,
+                  price: nextType === 'FREE' ? 0 : (exam.price && exam.price > 0 ? exam.price : 29000)
+                });
+              }}
+              className="w-full h-10 px-3 text-body-md bg-surface-container-low rounded-lg border border-outline-variant/40 focus:outline-none focus:border-primary"
+            >
+              <option value="FREE">Miễn phí (FREE)</option>
+              <option value="PAID">Bán lẻ qua VietQR (PAID)</option>
+              <option value="PACKAGE">Chỉ mở theo Gói VIP (PACKAGE)</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-label-md text-on-surface">Giá đề lẻ (VNĐ)</label>
+            <input
+              type="number"
+              min={0}
+              step={1000}
+              disabled={(exam.pricingType || 'FREE') === 'FREE'}
+              value={(exam.pricingType || 'FREE') === 'FREE' ? 0 : (exam.price ?? 0)}
+              onChange={(e) => onChange({ price: Math.max(0, Number(e.target.value) || 0) })}
+              className="w-full h-10 px-3 text-body-md font-mono bg-surface-container-low rounded-lg border border-outline-variant/40 focus:outline-none focus:border-primary disabled:opacity-50"
+            />
+          </div>
+        </div>
+
         <div className="space-y-1">
           <label className="font-label-md text-on-surface">Mô tả đề thi</label>
           <textarea
@@ -193,7 +241,7 @@ export const Step1General: React.FC<Step1Props> = ({ exam, onChange }) => {
         </div>
 
         {exam.deliveryMode === 'SCHEDULED_MOCK' && (
-          <div className="p-space-md rounded-lg bg-surface-container-low border border-outline-variant/30 grid grid-cols-1 md:grid-cols-3 gap-space-md animate-fadeIn">
+          <div className="p-space-md rounded-lg bg-surface-container-low border border-outline-variant/30 grid grid-cols-1 md:grid-cols-3 gap-space-md animate-fade-in">
             <div className="space-y-1">
               <label className="font-label-sm text-outline">Thời gian mở ca thi (Start)</label>
               <input

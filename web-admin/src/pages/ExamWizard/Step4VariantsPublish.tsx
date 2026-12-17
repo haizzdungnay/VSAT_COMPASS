@@ -1,20 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import type { ExamDetail, ExamVariantItem, ExamQuestionDetail } from '../../types/exam';
-import { VSAT_TOTAL_QUESTIONS, VSAT_PART_COUNTS } from '../../types/exam';
+import { VSAT_TOTAL_QUESTIONS, VSAT_PART_COUNTS, getExpectedVsatDuration } from '../../types/exam';
 import { fetchExamVariants, generateExamVariants, publishExam, submitExamForReview, fetchExamQuestions } from '../../services/api';
 
 interface Step4Props {
   exam: ExamDetail;
   onPublishSuccess: () => void;
+  onSaveDraftAndExit?: () => Promise<void> | void;
 }
 
-export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSuccess }) => {
+export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSuccess, onSaveDraftAndExit }) => {
   const [shuffleQuestions, setShuffleQuestions] = useState(true);
   const [shuffleMcq, setShuffleMcq] = useState(true);
   const [shuffleMatching, setShuffleMatching] = useState(true);
   const [isPublishing, setIsPublishing] = useState(false);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [variants, setVariants] = useState<ExamVariantItem[]>([]);
   const [questions, setQuestions] = useState<ExamQuestionDetail[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -35,11 +37,14 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
   const matchCount = questions.filter(q => q.questionType === 'MATCHING').length;
   const saCount = questions.filter(q => q.questionType === 'SHORT_ANSWER').length;
 
+  const expectedDuration = getExpectedVsatDuration(exam.subjectId, exam.subjectName, exam.examCode);
+  const isDurationValid = exam.durationMinutes === expectedDuration;
   const isExamValid = questions.length === VSAT_TOTAL_QUESTIONS &&
     tfCount === VSAT_PART_COUNTS.TRUE_FALSE &&
     scCount === VSAT_PART_COUNTS.SINGLE_CHOICE &&
     matchCount === VSAT_PART_COUNTS.MATCHING &&
-    saCount === VSAT_PART_COUNTS.SHORT_ANSWER;
+    saCount === VSAT_PART_COUNTS.SHORT_ANSWER &&
+    isDurationValid;
 
   const handleRegenerate = async () => {
     if (exam.id <= 0) {
@@ -79,7 +84,7 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Có lỗi khi xuất bản đề thi.';
       setErrorMessage(msg);
-      if (msg.includes('SUPER_ADMIN') || msg.includes('403')) {
+      if (msg.includes('Quản trị cấp cao') || msg.includes('không có quyền') || msg.includes('SUPER_ADMIN') || msg.includes('403')) {
         setCanSubmitReview(true);
       }
     } finally {
@@ -267,11 +272,11 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
           <div className="space-y-2">
             {[
               { text: `Đầy đủ 25 câu hỏi chuẩn V-SAT (${questions.length}/25 câu)`, ok: questions.length === VSAT_TOTAL_QUESTIONS },
-              { text: `Cấu trúc tỷ lệ 9/6/5/5 (${tfCount} Đ/S, ${scCount} TN, ${matchCount} Ghép, ${saCount} Điền)`, ok: isExamValid },
-              { text: 'Đúng 150 điểm thô chuẩn V-SAT', ok: isExamValid },
+              { text: `Cấu trúc tỷ lệ 9/6/5/5 (${tfCount} Đ/S, ${scCount} TN, ${matchCount} Ghép, ${saCount} Điền)`, ok: tfCount === 9 && scCount === 6 && matchCount === 5 && saCount === 5 },
+              { text: 'Đúng 150 điểm thô chuẩn V-SAT', ok: questions.length === VSAT_TOTAL_QUESTIONS },
               { text: `Đã sinh ${variants.length} mã đề hoán vị đẳng trị`, ok: variants.length > 0 },
-              { text: 'Đã cấu hình thời lượng & ca thi', ok: true },
-              { text: 'Phân quyền xuất bản: SUPER_ADMIN (hoặc gửi duyệt)', ok: true }
+              { text: `Thời lượng làm bài: ${exam.durationMinutes} phút (chuẩn ${expectedDuration} phút)`, ok: isDurationValid },
+              { text: 'Phân quyền xuất bản: Quản trị cấp cao (hoặc gửi duyệt)', ok: Boolean(exam.id > 0) }
             ].map((item, i) => (
               <div key={i} className="flex items-center gap-2 text-body-sm text-on-surface">
                 <span className={`material-symbols-outlined text-[18px] ${item.ok ? 'text-emerald-600' : 'text-amber-600'}`}>
@@ -310,10 +315,22 @@ export const Step4VariantsPublish: React.FC<Step4Props> = ({ exam, onPublishSucc
 
           <button
             type="button"
-            onClick={onPublishSuccess}
-            className="w-full h-9 rounded-lg bg-surface-container-low hover:bg-surface-container-high text-on-surface-variant font-label-md text-label-md"
+            disabled={isSavingDraft}
+            onClick={async () => {
+              if (!onSaveDraftAndExit) {
+                onPublishSuccess();
+                return;
+              }
+              setIsSavingDraft(true);
+              try {
+                await onSaveDraftAndExit();
+              } finally {
+                setIsSavingDraft(false);
+              }
+            }}
+            className="w-full h-9 rounded-lg bg-surface-container-low hover:bg-surface-container-high text-on-surface-variant font-label-md text-label-md disabled:opacity-50"
           >
-            Lưu bản nháp & Quay lại
+            {isSavingDraft ? 'Đang lưu bản nháp...' : 'Lưu bản nháp & Quay lại'}
           </button>
         </div>
       </div>

@@ -14,7 +14,9 @@ export interface PublicExamSummary {
   totalAttempts?: number;
   avgScore?: number;
   description?: string;
-  pricingType?: 'FREE' | 'PAID';
+  pricingType?: 'FREE' | 'PAID' | 'PACKAGE';
+  price?: number;
+  hasAccess?: boolean;
 }
 
 export interface PublicExamWindow {
@@ -52,6 +54,7 @@ export interface StudentSessionInfo {
   totalQuestions: number;
   timeSpentSeconds?: number;
   startedAt?: string;
+  deadlineAt?: string | null;
   submittedAt?: string;
   orderedQuestionIds: number[];
   scoreReleased?: boolean;
@@ -120,6 +123,11 @@ export interface SaveSessionAnswerPayload {
   timeSpentSeconds?: number;
 }
 
+export interface SaveAnswerResult {
+  ok: boolean;
+  error?: string;
+}
+
 export type SubmitAnswerPayload = SaveSessionAnswerPayload;
 
 export interface QuestionAnswerKeyItem {
@@ -137,9 +145,21 @@ export interface SessionAnswerKeysData {
   questions: QuestionAnswerKeyItem[];
 }
 
+export type AiTutorMode = 'EXPLAIN' | 'HINT' | 'TRAP_ANALYSIS';
+
 export interface AiExplanationPayload {
   questionId: number;
   selectedOptionId?: number;
+  mode?: AiTutorMode;
+  studentAnswerSummary?: string;
+}
+
+export interface WeakTopicStat {
+  topic_id: number;
+  topic_name: string;
+  correct: number;
+  total: number;
+  percentage: number;
 }
 
 export interface AiExplanationResponse {
@@ -177,7 +197,7 @@ export type AdmissionTier = 'SAFE' | 'FIT' | 'RISK';
 
 export interface AdmissionPredictionRequest {
   totalScore: number;
-  subjectCombo?: string; // 'ALL' | 'A00' | 'A01' | 'D01' | 'B00' | 'C00'
+  subjectCombo?: string;
   universityCode?: string;
   region?: string;
 }
@@ -228,4 +248,3 @@ export interface SessionAudioPlayResponse {
   audioUrl?: string | null;
   expiresInSeconds?: number | null;
 }
-

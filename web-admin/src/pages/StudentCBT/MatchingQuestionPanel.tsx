@@ -166,7 +166,7 @@ export const MatchingQuestionPanel: React.FC<MatchingQuestionPanelProps> = ({
                         title={`Ghép ${premiseKey} với ${choice.key}`}
                         className={`min-w-[36px] h-8 px-2.5 rounded-lg text-xs font-bold border transition-all ${
                           isSelected
-                            ? 'bg-primary text-on-primary border-primary shadow-xs ring-2 ring-primary/20'
+                            ? 'bg-primary text-on-primary border-primary shadow-sm ring-2 ring-primary/20'
                             : 'bg-surface-container-low text-on-surface-variant border-outline-variant/40 hover:bg-primary/10 hover:text-primary hover:border-primary/40'
                         }`}
                       >

@@ -1,46 +1,46 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import type { UserSummaryItem, UserRole, UserStatus } from '../../services/api';
-import { fetchUsers, lockUser, unlockUser, updateUserRole } from '../../services/api';
+import { fetchUsers, lockUser, unlockUser, updateUserRole, resolveMediaUrl } from '../../services/api';
 import { useFeedback } from '../../components/common/useFeedback';
 
 const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'ALL', label: 'Tất cả vai trò' },
-  { value: 'STUDENT', label: 'Học sinh (STUDENT)' },
-  { value: 'COLLABORATOR', label: 'Cộng tác viên (COLLABORATOR)' },
-  { value: 'CONTENT_ADMIN', label: 'Quản trị nội dung (CONTENT_ADMIN)' },
-  { value: 'SUPER_ADMIN', label: 'Quản trị tối cao (SUPER_ADMIN)' }
+  { value: 'STUDENT', label: 'Thí sinh' },
+  { value: 'COLLABORATOR', label: 'Cộng tác viên' },
+  { value: 'CONTENT_ADMIN', label: 'Quản trị học thuật' },
+  { value: 'SUPER_ADMIN', label: 'Quản trị cấp cao' }
 ];
 
 const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'ALL', label: 'Tất cả trạng thái' },
-  { value: 'ACTIVE', label: 'Đang hoạt động (ACTIVE)' },
-  { value: 'LOCKED', label: 'Đã khóa (LOCKED)' },
-  { value: 'SUSPENDED', label: 'Tạm ngưng (SUSPENDED)' },
-  { value: 'DEACTIVATED', label: 'Vô hiệu hóa (DEACTIVATED)' }
+  { value: 'ACTIVE', label: 'Đang hoạt động' },
+  { value: 'LOCKED', label: 'Đã khóa' },
+  { value: 'SUSPENDED', label: 'Tạm ngưng' },
+  { value: 'DEACTIVATED', label: 'Vô hiệu hóa' }
 ];
 
 function getRoleBadge(role: UserRole) {
   switch (role) {
     case 'SUPER_ADMIN':
       return {
-        label: 'SUPER ADMIN',
-        className: 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950 dark:text-amber-200'
+        label: 'Quản trị cấp cao',
+        className: 'bg-amber-100 text-amber-900 border-amber-300'
       };
     case 'CONTENT_ADMIN':
       return {
-        label: 'CONTENT ADMIN',
-        className: 'bg-purple-100 text-purple-900 border-purple-300 dark:bg-purple-950 dark:text-purple-200'
+        label: 'Quản trị học thuật',
+        className: 'bg-primary-fixed text-on-primary-fixed border-primary/30'
       };
     case 'COLLABORATOR':
       return {
-        label: 'CỘNG TÁC VIÊN',
-        className: 'bg-cyan-100 text-cyan-900 border-cyan-300 dark:bg-cyan-950 dark:text-cyan-200'
+        label: 'Cộng tác viên',
+        className: 'bg-cyan-100 text-cyan-900 border-cyan-300'
       };
     case 'STUDENT':
     default:
       return {
-        label: 'HỌC SINH',
-        className: 'bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200'
+        label: 'Thí sinh',
+        className: 'bg-slate-100 text-slate-800 border-slate-300'
       };
   }
 }
@@ -50,23 +50,23 @@ function getStatusBadge(status: UserStatus) {
     case 'ACTIVE':
       return {
         label: 'Đang hoạt động',
-        className: 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
+        className: 'bg-emerald-50 text-emerald-700 border-emerald-300'
       };
     case 'LOCKED':
       return {
         label: 'Đã khóa',
-        className: 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-300'
+        className: 'bg-rose-50 text-rose-700 border-rose-300'
       };
     case 'SUSPENDED':
       return {
         label: 'Tạm ngưng',
-        className: 'bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950 dark:text-amber-300'
+        className: 'bg-amber-50 text-amber-700 border-amber-300'
       };
     case 'DEACTIVATED':
     default:
       return {
         label: 'Vô hiệu hóa',
-        className: 'bg-gray-100 text-gray-600 border-gray-300 dark:bg-gray-800 dark:text-gray-400'
+        className: 'bg-gray-100 text-gray-600 border-gray-300'
       };
   }
 }
@@ -163,6 +163,17 @@ export const UsersPage: React.FC = () => {
     };
   }, [roleFilter, statusFilter, appliedKeyword, page]);
 
+  useEffect(() => {
+    if (!editingUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && actionLoadingId !== editingUser.id) {
+        setEditingUser(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingUser, actionLoadingId]);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setPage(0);
@@ -223,7 +234,7 @@ export const UsersPage: React.FC = () => {
     setActionLoadingId(null);
 
     if (res.ok) {
-      setSuccessMessage(`Đã cập nhật vai trò của ${editingUser.full_name} thành ${selectedNewRole}.`);
+      setSuccessMessage(`Đã cập nhật vai trò của ${editingUser.full_name} thành ${getRoleBadge(selectedNewRole).label}.`);
       setEditingUser(null);
       await loadUsers();
     } else {
@@ -238,7 +249,7 @@ export const UsersPage: React.FC = () => {
         <div>
           <h1 className="font-headline-lg text-on-surface">Quản lý người dùng</h1>
           <p className="font-body-md text-outline mt-1">
-            Phân quyền tài khoản (Super Admin), kiểm soát trạng thái đăng nhập và truy cập khảo thí.
+            Phân quyền tài khoản Quản trị cấp cao, kiểm soát trạng thái đăng nhập và truy cập khảo thí.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -260,7 +271,7 @@ export const UsersPage: React.FC = () => {
 
       {/* Error Banner */}
       {errorMessage && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-200 flex items-start gap-3">
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 flex items-start gap-3">
           <span className="material-symbols-outlined text-[22px] flex-shrink-0 text-rose-600">
             error
           </span>
@@ -279,7 +290,7 @@ export const UsersPage: React.FC = () => {
 
       {/* Success Banner */}
       {successMessage && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-200 flex items-start gap-3">
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 flex items-start gap-3">
           <span className="material-symbols-outlined text-[22px] flex-shrink-0 text-emerald-600">
             check_circle
           </span>
@@ -408,7 +419,7 @@ export const UsersPage: React.FC = () => {
                           <div className="w-9 h-9 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-sm uppercase flex-shrink-0">
                             {user.avatar_url ? (
                               <img
-                                src={user.avatar_url}
+                                src={resolveMediaUrl(user.avatar_url) || user.avatar_url}
                                 alt={user.full_name}
                                 className="w-full h-full rounded-full object-cover"
                               />
@@ -472,7 +483,7 @@ export const UsersPage: React.FC = () => {
                             title="Đổi vai trò"
                             className="px-2.5 py-1 text-[12px] rounded border border-outline-variant/60 bg-surface hover:bg-surface-container font-medium text-on-surface transition-colors"
                           >
-                            Đổi Role
+                            Đổi vai trò
                           </button>
 
                           {/* Lock / Unlock */}
@@ -529,10 +540,22 @@ export const UsersPage: React.FC = () => {
 
       {/* Role Change Modal */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md bg-surface-container-lowest rounded-xl border border-outline-variant/40 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && actionLoadingId !== editingUser.id) {
+              setEditingUser(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-role-modal-title"
+            className="w-full max-w-md bg-surface-container-lowest rounded-xl border border-outline-variant/40 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+          >
             <div className="p-5 border-b border-outline-variant/30">
-              <h3 className="font-headline-sm text-on-surface">Cập nhật vai trò người dùng</h3>
+              <h3 id="user-role-modal-title" className="font-headline-sm text-on-surface">Cập nhật vai trò người dùng</h3>
               <p className="text-body-sm text-outline mt-1">
                 Người dùng: <span className="font-semibold text-on-surface">{editingUser.full_name}</span> (ID: #{editingUser.id})
               </p>
@@ -561,7 +584,7 @@ export const UsersPage: React.FC = () => {
                           onChange={() => setSelectedNewRole(r)}
                           className="text-primary focus:ring-primary"
                         />
-                        <span>{r}</span>
+                        <span>{getRoleBadge(r).label}</span>
                       </div>
                       <span className="text-[11px] text-outline">
                         {r === 'SUPER_ADMIN'
@@ -577,8 +600,8 @@ export const UsersPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[12px] dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">
-                <span className="font-bold">Lưu ý:</span> Không thể hạ quyền tài khoản nếu đây là Super Admin duy nhất còn lại trên hệ thống.
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[12px]">
+                <span className="font-bold">Lưu ý:</span> Không thể hạ quyền tài khoản nếu đây là tài khoản Quản trị cấp cao duy nhất còn lại trên hệ thống.
               </div>
             </div>
             <div className="p-4 bg-surface-container-low/50 border-t border-outline-variant/30 flex justify-end gap-2">

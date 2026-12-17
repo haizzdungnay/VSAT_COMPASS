@@ -205,7 +205,7 @@ export const Step3Preview: React.FC<Step3Props> = ({ exam, onPublish }) => {
 
             {/* Section 2: MCQ Demo */}
             <div className="space-y-3">
-              <div className="p-2.5 rounded-lg bg-indigo-50 border border-indigo-200 flex justify-between items-center text-indigo-900 font-bold text-body-sm">
+              <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 flex justify-between items-center text-sky-900 font-bold text-body-sm">
                 <span>PHẦN II. TRẮC NGHIỆM 4 LỰA CHỌN (Gồm 6 câu hỏi từ Câu 10 đến Câu 15)</span>
                 <span>36 ĐIỂM</span>
               </div>

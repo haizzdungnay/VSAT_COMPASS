@@ -117,7 +117,7 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       {/* Confirmation Modal */}
       {pendingConfirm && (
         <div
-          className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-4"
           onClick={() => handleConfirmChoice(false)}
         >
           <div
@@ -125,6 +125,7 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
+            aria-labelledby="feedback-confirm-title"
           >
             <div className="flex items-start gap-3">
               <div
@@ -139,7 +140,7 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 </span>
               </div>
               <div className="space-y-1">
-                <h3 className="text-base font-bold text-on-surface">
+                <h3 id="feedback-confirm-title" className="text-base font-bold text-on-surface">
                   {pendingConfirm.options.title}
                 </h3>
                 <p className="text-xs text-on-surface-variant leading-relaxed">

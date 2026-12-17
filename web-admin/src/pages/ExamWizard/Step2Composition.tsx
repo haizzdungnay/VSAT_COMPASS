@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import type { ExamDetail, QuestionPickerItem, BlueprintItem, ExamQuestionDetail } from '../../types/exam';
+import React, { useState, useEffect, useMemo } from 'react';
+import type { ExamDetail, QuestionPickerItem, BlueprintItem, ExamQuestionDetail, SubjectTopicItem } from '../../types/exam';
 import {
   fetchQuestionPicker,
   fetchBlueprints,
+  fetchSubjectTopics,
   generateByMatrix,
   addQuestionToExam,
   removeQuestionFromExam,
@@ -22,6 +23,7 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
   const [selectedTopic, setSelectedTopic] = useState('ALL');
   const [search, setSearch] = useState('');
   const [candidates, setCandidates] = useState<QuestionPickerItem[]>([]);
+  const [topics, setTopics] = useState<SubjectTopicItem[]>([]);
   const [blueprints, setBlueprints] = useState<BlueprintItem[]>([]);
   const [selectedBlueprintId, setSelectedBlueprintId] = useState<number>(initialBlueprintId || 1);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -34,7 +36,13 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
   const [maxExposureRate, setMaxExposureRate] = useState<number>(0.3);
 
   useEffect(() => {
-    fetchQuestionPicker({ subjectId: exam.subjectId }).then(setCandidates).catch(() => {});
+    fetchQuestionPicker({ subjectId: exam.subjectId })
+      .then(setCandidates)
+      .catch((err: unknown) => {
+        setCandidates([]);
+        setCompositionError(err instanceof Error ? err.message : 'Không thể tải danh sách câu hỏi nguồn.');
+      });
+    fetchSubjectTopics(exam.subjectId).then(setTopics).catch(() => setTopics([]));
     fetchBlueprints(exam.subjectId).then(bps => {
       setBlueprints(bps);
       if (initialBlueprintId && bps.some(b => b.id === initialBlueprintId)) {
@@ -52,6 +60,21 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
       }).catch(() => {});
     }
   }, [exam.subjectId, exam.id, initialBlueprintId]);
+
+  const availableTopics = useMemo(() => {
+    if (topics.length > 0) return topics;
+    const derived = new Map<number, SubjectTopicItem>();
+    for (const c of candidates) {
+      if (c.topicId && !derived.has(c.topicId)) {
+        derived.set(c.topicId, {
+          id: c.topicId,
+          subjectId: exam.subjectId,
+          name: c.topicName || `Chủ đề #${c.topicId}`
+        });
+      }
+    }
+    return Array.from(derived.values());
+  }, [topics, candidates, exam.subjectId]);
 
   const handleAddQuestion = async (q: QuestionPickerItem) => {
     if (examQuestions.some(eq => eq.questionId === q.id)) {
@@ -117,10 +140,16 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
     }
   };
 
+  const effectiveSelectedTopic =
+    selectedTopic === 'ALL' || availableTopics.some(t => String(t.id) === selectedTopic)
+      ? selectedTopic
+      : 'ALL';
+
   const filteredCandidates = candidates.filter(q => {
     const matchesSearch = !search || q.questionCode.toLowerCase().includes(search.toLowerCase()) ||
       q.questionTextSnippet.toLowerCase().includes(search.toLowerCase());
-    return matchesSearch;
+    const matchesTopic = effectiveSelectedTopic === 'ALL' || String(q.topicId ?? '') === effectiveSelectedTopic;
+    return matchesSearch && matchesTopic;
   });
 
   // Calculate dynamic stats according to V-SAT 2026 part order: TF -> MCQ -> MATCHING -> SHORT_ANSWER
@@ -201,14 +230,16 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
               />
 
               <select
-                value={selectedTopic}
+                value={effectiveSelectedTopic}
                 onChange={(e) => setSelectedTopic(e.target.value)}
                 className="w-full h-8 px-2 text-body-sm bg-surface-container-low rounded border border-outline-variant/40"
               >
-                <option value="ALL">Tất cả chủ đề</option>
-                <option value="CALCULUS">Giải tích & Đạo hàm</option>
-                <option value="GEOMETRY">Hình học không gian Oxyz</option>
-                <option value="PROBABILITY">Xác suất & Thống kê</option>
+                <option value="ALL">Tất cả chủ đề ({candidates.length})</option>
+                {availableTopics.map((topic) => (
+                  <option key={topic.id} value={String(topic.id)}>
+                    {topic.name}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -295,17 +326,17 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
             </div>
 
             {/* Section 2: Trắc nghiệm 4 lựa chọn (Phần II) */}
-            <div className="rounded-lg border border-indigo-200 bg-indigo-50/20 p-3 space-y-2">
+            <div className="rounded-lg border border-sky-200 bg-sky-50/25 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-100 text-indigo-800">
+                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-sky-100 text-sky-800">
                     Phần II: Trắc nghiệm 4 lựa chọn (SINGLE_CHOICE)
                   </span>
                   <span className="text-body-sm font-semibold">
                     {part2Questions.length} câu hỏi · {(part2Questions.length * 6).toFixed(1)} đ
                   </span>
                 </div>
-                <span className="font-mono text-[11px] text-indigo-800 font-bold">
+                <span className="font-mono text-[11px] text-sky-800 font-bold">
                   {part2Questions.length}/6 câu
                 </span>
               </div>
@@ -315,7 +346,7 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
               {part2Questions.length > 0 && (
                 <div className="space-y-1.5 pt-1">
                   {part2Questions.map((q) => (
-                    <div key={q.id || q.questionId} className="flex items-center justify-between bg-surface p-2 rounded border border-indigo-100 text-xs">
+                    <div key={q.id || q.questionId} className="flex items-center justify-between bg-surface p-2 rounded border border-sky-100 text-xs">
                       <span className="font-mono text-[11px] font-bold text-primary">{q.questionCode}</span>
                       <span className="truncate max-w-[240px] text-on-surface">{q.questionText}</span>
                       <button
@@ -425,8 +456,22 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
                 <span className="font-bold text-emerald-700">{totalScore.toFixed(1)} / 150</span>
               </div>
               <div className="flex justify-between text-body-sm">
-                <span className="text-outline">Lỗi render LaTeX:</span>
-                <span className="font-bold text-emerald-600">0 lỗi</span>
+                <span className="text-outline">Trạng thái cấu trúc:</span>
+                <span className={`font-bold ${
+                  part1Questions.length === 9 &&
+                  part2Questions.length === 6 &&
+                  part3Questions.length === 5 &&
+                  part4Questions.length === 5
+                    ? 'text-emerald-600'
+                    : 'text-amber-600'
+                }`}>
+                  {part1Questions.length === 9 &&
+                  part2Questions.length === 6 &&
+                  part3Questions.length === 5 &&
+                  part4Questions.length === 5
+                    ? 'Đạt chuẩn 9/6/5/5'
+                    : `Thiếu ${Math.max(0, 25 - totalQuestions)} câu`}
+                </span>
               </div>
             </div>
 
@@ -516,7 +561,7 @@ export const Step2Composition: React.FC<Step2Props> = ({ exam, onChange, initial
               <span className="material-symbols-outlined text-[18px]">
                 {isGenerating ? 'sync' : 'auto_mode'}
               </span>
-              <span>{isGenerating ? 'Đang giải bài toán tối ưu ma trận...' : 'Sinh đề thi & 4 mã đề biến thể'}</span>
+              <span>{isGenerating ? 'Đang giải bài toán tối ưu ma trận...' : `Sinh đề thi & ${variantCount} mã đề biến thể`}</span>
             </button>
           </div>
         </div>

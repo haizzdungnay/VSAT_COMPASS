@@ -5,6 +5,7 @@ import type {
   ExamItem,
   ExamScheduleItem
 } from '../../types/exam';
+import { formatSessionStatusVi } from '../../types/exam';
 import {
   exportAdminSessions,
   fetchAdminSessionDetail,
@@ -31,6 +32,12 @@ export const ExamSessionsPage: React.FC<ExamSessionsPageProps> = ({ initialWindo
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [onlyViolations, setOnlyViolations] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>('');
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearchQuery(searchQuery), 300);
+    return () => window.clearTimeout(t);
+  }, [searchQuery]);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -57,7 +64,7 @@ export const ExamSessionsPage: React.FC<ExamSessionsPageProps> = ({ initialWindo
         examId: selectedExamId ? Number(selectedExamId) : undefined,
         status: statusFilter,
         minViolations: onlyViolations ? 1 : undefined,
-        q: searchQuery,
+        q: debouncedSearchQuery,
         page,
         size: 20
       });
@@ -72,19 +79,26 @@ export const ExamSessionsPage: React.FC<ExamSessionsPageProps> = ({ initialWindo
     } finally {
       setLoading(false);
     }
-  }, [selectedWindowId, selectedExamId, statusFilter, onlyViolations, searchQuery, page]);
+  }, [selectedWindowId, selectedExamId, statusFilter, onlyViolations, debouncedSearchQuery, page]);
 
   useEffect(() => {
     let cancelled = false;
-    fetchAdminSessions({
-      examWindowId: selectedWindowId ? Number(selectedWindowId) : undefined,
-      examId: selectedExamId ? Number(selectedExamId) : undefined,
-      status: statusFilter,
-      minViolations: onlyViolations ? 1 : undefined,
-      q: searchQuery,
-      page,
-      size: 20
-    })
+    Promise.resolve()
+      .then(() => {
+        if (!cancelled) {
+          setLoading(true);
+          setErrorMessage(null);
+        }
+        return fetchAdminSessions({
+          examWindowId: selectedWindowId ? Number(selectedWindowId) : undefined,
+          examId: selectedExamId ? Number(selectedExamId) : undefined,
+          status: statusFilter,
+          minViolations: onlyViolations ? 1 : undefined,
+          q: debouncedSearchQuery,
+          page,
+          size: 20
+        });
+      })
       .then(res => {
         if (cancelled) return;
         setSessions(res.content);
@@ -104,7 +118,18 @@ export const ExamSessionsPage: React.FC<ExamSessionsPageProps> = ({ initialWindo
     return () => {
       cancelled = true;
     };
-  }, [selectedWindowId, selectedExamId, statusFilter, onlyViolations, searchQuery, page]);
+  }, [selectedWindowId, selectedExamId, statusFilter, onlyViolations, debouncedSearchQuery, page]);
+
+  useEffect(() => {
+    if (!detailModal.open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDetailModal({ open: false, loading: false, detail: null, error: null });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [detailModal.open]);
 
   const handleOpenDetail = async (sessionId: number) => {
     setDetailModal({ open: true, loading: true, detail: null, error: null });
@@ -214,30 +239,30 @@ export const ExamSessionsPage: React.FC<ExamSessionsPageProps> = ({ initialWindo
 
       {/* KPI cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs">
+        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-sm">
           <span className="font-label-sm uppercase text-outline">Tổng phiên (lọc)</span>
           <div className="font-headline-lg font-bold text-on-surface mt-1">{totalElements}</div>
         </div>
-        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs">
+        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-sm">
           <span className="font-label-sm uppercase text-outline">Đang thi (trang)</span>
           <div className="font-headline-lg font-bold text-sky-700 mt-1">{inProgressCount}</div>
         </div>
-        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs">
+        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-sm">
           <span className="font-label-sm uppercase text-outline">Đã nộp (trang)</span>
           <div className="font-headline-lg font-bold text-emerald-700 mt-1">{submittedCount}</div>
         </div>
-        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-amber-200 bg-amber-50/40 shadow-xs">
+        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-amber-200 bg-amber-50/40 shadow-sm">
           <span className="font-label-sm uppercase text-amber-800">Có vi phạm</span>
           <div className="font-headline-lg font-bold text-amber-700 mt-1">{flaggedCount}</div>
         </div>
-        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-rose-200 bg-rose-50/40 shadow-xs">
+        <div className="bg-surface-container-lowest p-4 rounded-2xl border border-rose-200 bg-rose-50/40 shadow-sm">
           <span className="font-label-sm uppercase text-rose-800">Thu bài tự động</span>
           <div className="font-headline-lg font-bold text-rose-700 mt-1">{autoSubmittedCount}</div>
         </div>
       </div>
 
       {/* Filters */}
-      <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs grid grid-cols-1 md:grid-cols-5 gap-3 items-center">
+      <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-sm grid grid-cols-1 md:grid-cols-5 gap-3 items-center">
         <select
           value={selectedWindowId}
           onChange={(e) => { setSelectedWindowId(e.target.value); setPage(0); }}
@@ -350,7 +375,7 @@ export const ExamSessionsPage: React.FC<ExamSessionsPageProps> = ({ initialWindo
                             ? 'bg-emerald-100 text-emerald-800'
                             : 'bg-sky-100 text-sky-800'
                         }`}>
-                          {s.status}
+                          {formatSessionStatusVi(s.status)}
                         </span>
                       </td>
                       <td className="p-3.5">
@@ -422,16 +447,29 @@ export const ExamSessionsPage: React.FC<ExamSessionsPageProps> = ({ initialWindo
 
       {/* Proctoring Detail Modal */}
       {detailModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest w-full max-w-2xl rounded-2xl border border-outline-variant/30 shadow-xl overflow-hidden max-h-[85vh] flex flex-col">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setDetailModal({ open: false, loading: false, detail: null, error: null });
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="session-proctoring-modal-title"
+            className="bg-surface-container-lowest w-full max-w-2xl rounded-2xl border border-outline-variant/30 shadow-xl overflow-hidden max-h-[85vh] flex flex-col"
+          >
             <div className="p-5 border-b border-outline-variant/20 flex items-center justify-between bg-surface-container-low/50">
-              <h2 className="font-headline-sm text-on-surface flex items-center gap-2">
+              <h2 id="session-proctoring-modal-title" className="font-headline-sm text-on-surface flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary">security</span>
                 Chi tiết Phiên thi & Nhật ký Giám sát
               </h2>
               <button
                 type="button"
                 onClick={() => setDetailModal({ open: false, loading: false, detail: null, error: null })}
+                aria-label="Đóng chi tiết phiên thi"
                 className="text-outline hover:text-on-surface"
               >
                 <span className="material-symbols-outlined">close</span>
@@ -445,7 +483,7 @@ export const ExamSessionsPage: React.FC<ExamSessionsPageProps> = ({ initialWindo
                 <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800">{detailModal.error}</div>
               ) : detailModal.detail && (
                 <>
-                  <div className="grid grid-cols-2 gap-3 p-4 rounded-xl bg-surface-container-low border border-outline-variant/20">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-surface-container-low border border-outline-variant/20">
                     <div><span className="text-outline">Thí sinh:</span> <strong>{detailModal.detail.studentName || `#${detailModal.detail.userId}`}</strong></div>
                     <div><span className="text-outline">Email:</span> <strong>{detailModal.detail.studentEmail || '—'}</strong></div>
                     <div><span className="text-outline">Mã đề:</span> <strong className="font-mono">{detailModal.detail.variantCode || 'Mặc định'}</strong></div>

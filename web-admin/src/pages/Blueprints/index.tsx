@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import type { BlueprintItem, BlueprintCellItem, QuestionType, CognitiveLevel } from '../../types/exam';
+import { VSAT_SPEC, formatDifficultyVi } from '../../types/exam';
 import { fetchBlueprints, fetchSubjects, createBlueprint, updateBlueprint, deleteBlueprint } from '../../services/api';
+import { useFeedback } from '../../components/common/useFeedback';
 
 interface BlueprintsPageProps {
   onCreateExamClick?: (blueprint?: BlueprintItem) => void;
 }
 
 export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClick }) => {
+  const { toast, confirm } = useFeedback();
   const [subjects, setSubjects] = useState<Array<{ id: number; code: string; name: string }>>([]);
   const [selectedSubjectId, setSelectedSubjectId] = useState<number>(1);
   const [blueprints, setBlueprints] = useState<BlueprintItem[]>([]);
@@ -51,6 +54,17 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
       });
     return () => { active = false; };
   }, [selectedSubjectId]);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingModal && !document.querySelector('[aria-labelledby="feedback-confirm-title"]')) {
+        setIsModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModalOpen, savingModal]);
 
   const currentBlueprint: BlueprintItem | undefined =
     blueprints.find(b => b.id === selectedBlueprintId) ||
@@ -137,10 +151,12 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
           setSelectedSubjectId(created.subjectId);
           setSelectedBlueprintId(created.id);
         }
+        toast('success', 'Đã tạo ma trận đề thi mới.');
       } else if (editingBlueprint.id) {
         const updated = await updateBlueprint(editingBlueprint.id, payload);
         setBlueprints(prev => prev.map(b => (b.id === updated.id ? updated : b)));
         setSelectedBlueprintId(updated.id);
+        toast('success', 'Đã cập nhật ma trận đề thi.');
       }
       setIsModalOpen(false);
     } catch (err: unknown) {
@@ -152,6 +168,14 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
 
   const handleDeleteBlueprint = async () => {
     if (!editingBlueprint.id) return;
+    const ok = await confirm({
+      title: 'Xác nhận xóa ma trận đề thi',
+      message: `Bạn có chắc chắn muốn xóa ma trận "${editingBlueprint.name || editingBlueprint.code}"? Hành động này không thể hoàn tác.`,
+      confirmText: 'Xóa ma trận',
+      danger: true
+    });
+    if (!ok) return;
+
     setSavingModal(true);
     setModalError('');
     try {
@@ -162,6 +186,7 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
         return remaining;
       });
       setIsModalOpen(false);
+      toast('success', 'Đã xóa ma trận đề thi.');
     } catch (err: unknown) {
       setModalError(err instanceof Error ? err.message : 'Không thể xóa ma trận đề thi');
     } finally {
@@ -188,6 +213,13 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
       default: return { name: type, detail: '' };
     }
   };
+
+  const totalCellQuestions = (currentBlueprint?.cells || []).reduce(
+    (sum, cell) => sum + (Number(cell.questionCount) || 0),
+    0
+  );
+  const totalCellScore = totalCellQuestions * VSAT_SPEC.pointsPerQuestion;
+  const barColors = ['bg-sky-600', 'bg-emerald-600', 'bg-amber-600', 'bg-teal-600', 'bg-rose-600', 'bg-slate-600'];
 
   return (
     <div className="p-margin max-w-7xl mx-auto space-y-6">
@@ -342,54 +374,57 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
 
           {/* Visual Percentage Distribution Bar */}
           <div className="bg-surface-container-lowest p-6 rounded-2xl border border-outline-variant/30 space-y-4 shadow-sm">
-            <div className="flex justify-between items-center">
-              <h2 className="font-headline-sm text-on-surface">Tỷ trọng điểm theo Dạng thức (4 Phần cấu trúc)</h2>
-              <span className="text-label-sm text-outline">Tổng: 100% (150 điểm)</span>
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <h2 className="font-headline-sm text-on-surface">Tỷ trọng điểm theo Dạng thức ({currentBlueprint.cells.length} phần cấu trúc)</h2>
+              <span className="text-label-sm text-outline">
+                Tổng: {totalCellQuestions} câu ({totalCellScore.toFixed(1)} điểm)
+              </span>
             </div>
 
             {/* Segmented Bar */}
-            <div className="h-6 w-full rounded-xl overflow-hidden flex shadow-inner border border-outline-variant/20">
-              <div className="bg-sky-500 h-full flex items-center justify-center text-white font-mono text-[11px] font-bold" style={{ width: '36%' }}>
-                Phần I (36%)
-              </div>
-              <div className="bg-emerald-500 h-full flex items-center justify-center text-white font-mono text-[11px] font-bold" style={{ width: '24%' }}>
-                Phần II (24%)
-              </div>
-              <div className="bg-amber-500 h-full flex items-center justify-center text-white font-mono text-[11px] font-bold" style={{ width: '20%' }}>
-                Phần III (20%)
-              </div>
-              <div className="bg-purple-500 h-full flex items-center justify-center text-white font-mono text-[11px] font-bold" style={{ width: '20%' }}>
-                Phần IV (20%)
-              </div>
+            <div className="h-6 w-full rounded-xl overflow-hidden flex shadow-inner border border-outline-variant/20 bg-surface-container">
+              {currentBlueprint.cells.map((cell, idx) => {
+                const count = Number(cell.questionCount) || 0;
+                const score = count * VSAT_SPEC.pointsPerQuestion;
+                const pct = totalCellScore > 0 ? (score / totalCellScore) * 100 : 0;
+                if (pct <= 0) return null;
+                return (
+                  <div
+                    key={cell.id || idx}
+                    className={`${barColors[idx % barColors.length]} h-full flex items-center justify-center text-white font-mono text-[11px] font-bold truncate px-1`}
+                    style={{ width: `${pct}%` }}
+                    title={`${cell.topicName}: ${count} câu (${score}đ — ${pct.toFixed(0)}%)`}
+                  >
+                    {pct >= 12 ? `P${idx + 1} (${pct.toFixed(0)}%)` : `${pct.toFixed(0)}%`}
+                  </div>
+                );
+              })}
             </div>
 
             {/* Legend */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-body-sm pt-1">
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded bg-sky-500 flex-shrink-0"></span>
-                <span className="text-on-surface-variant font-medium">Phần I (Đúng/Sai): 9 câu (54đ)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded bg-emerald-500 flex-shrink-0"></span>
-                <span className="text-on-surface-variant font-medium">Phần II (MCQ): 6 câu (36đ)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded bg-amber-500 flex-shrink-0"></span>
-                <span className="text-on-surface-variant font-medium">Phần III (Ghép): 5 câu (30đ)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded bg-purple-500 flex-shrink-0"></span>
-                <span className="text-on-surface-variant font-medium">Phần IV (Điền): 5 câu (30đ)</span>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-body-sm pt-1">
+              {currentBlueprint.cells.map((cell, idx) => {
+                const count = Number(cell.questionCount) || 0;
+                const score = count * VSAT_SPEC.pointsPerQuestion;
+                const qType = getQuestionTypeLabel(cell.questionType);
+                return (
+                  <div key={cell.id || idx} className="flex items-center gap-2">
+                    <span className={`w-3.5 h-3.5 rounded ${barColors[idx % barColors.length]} flex-shrink-0`}></span>
+                    <span className="text-on-surface-variant font-medium text-xs">
+                      Phần {idx + 1} ({qType.name}): {count} câu ({score}đ)
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
           {/* Matrix Detail Table */}
           <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 overflow-hidden shadow-sm">
-            <div className="p-4 border-b border-outline-variant/20 bg-surface-container-low/40 flex justify-between items-center">
+            <div className="p-4 border-b border-outline-variant/20 bg-surface-container-low/40 flex flex-wrap justify-between items-center gap-2">
               <div>
                 <h3 className="font-headline-sm text-on-surface">Chi tiết Ma trận 3 chiều V-SAT</h3>
-                <p className="text-body-sm text-outline">Phân bổ 25 câu hỏi theo Dạng thức × Mức độ nhận thức × Điểm số</p>
+                <p className="text-body-sm text-outline">Phân bổ {totalCellQuestions} câu hỏi theo Dạng thức × Mức độ nhận thức × Điểm số</p>
               </div>
               <span className="font-mono text-[12px] px-2.5 py-1 rounded-full bg-primary-container text-on-primary-container font-semibold">
                 Phiên bản {currentBlueprint.version}.0
@@ -414,8 +449,9 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
                   {currentBlueprint.cells.map((cell, idx) => {
                     const cog = getCognitiveLabel(cell.cognitiveLevel);
                     const qType = getQuestionTypeLabel(cell.questionType);
-                    const maxScore = idx === 0 ? 54 : (idx === 1 ? 36 : 30);
-                    const weightPct = ((maxScore / 150) * 100).toFixed(1);
+                    const count = Number(cell.questionCount) || 0;
+                    const maxScore = count * VSAT_SPEC.pointsPerQuestion;
+                    const weightPct = totalCellScore > 0 ? ((maxScore / totalCellScore) * 100).toFixed(1) : '0.0';
 
                     return (
                       <tr key={cell.id || idx} className="hover:bg-surface-container-low/40 transition-colors">
@@ -435,15 +471,15 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
                           </span>
                         </td>
                         <td className="p-3.5 text-center">
-                          <span className="font-mono text-[11px] text-outline">
-                            {cell.difficulty || 'MEDIUM'}
+                          <span className="text-[11px] text-outline font-medium">
+                            {formatDifficultyVi(cell.difficulty || 'MEDIUM')}
                           </span>
                         </td>
                         <td className="p-3.5 text-center font-bold text-on-surface">
-                          {cell.questionCount}
+                          {count}
                         </td>
                         <td className="p-3.5 text-center font-bold text-primary">
-                          {maxScore}.0
+                          {maxScore.toFixed(1)}
                         </td>
                         <td className="p-3.5 text-center font-mono text-outline">
                           {weightPct}%
@@ -455,11 +491,11 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
                 <tfoot>
                   <tr className="bg-surface-container-low/80 font-bold border-t border-outline-variant/30 text-on-surface">
                     <td colSpan={5} className="p-3.5 text-right uppercase font-label-md text-outline">
-                      Tổng cộng quy chuẩn V-SAT:
+                      Tổng cộng ma trận hiện tại:
                     </td>
-                    <td className="p-3.5 text-center text-primary text-[15px]">25 câu</td>
-                    <td className="p-3.5 text-center text-primary text-[15px]">150.0 đ</td>
-                    <td className="p-3.5 text-center text-primary text-[15px]">100%</td>
+                    <td className="p-3.5 text-center text-primary text-[15px]">{totalCellQuestions} câu</td>
+                    <td className="p-3.5 text-center text-primary text-[15px]">{totalCellScore.toFixed(1)} đ</td>
+                    <td className="p-3.5 text-center text-primary text-[15px]">{totalCellScore > 0 ? '100%' : '0%'}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -474,11 +510,21 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
 
       {/* Blueprint Create / Edit Modal (rendered only when isModalOpen === true) */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl border border-outline-variant/30 shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-fade-in">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingModal) setIsModalOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="blueprint-modal-title"
+            className="bg-surface rounded-2xl border border-outline-variant/30 shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-fade-in"
+          >
             {/* Modal Header */}
             <div className="p-5 border-b border-outline-variant/20 flex items-center justify-between bg-surface-container-low/40">
-              <h2 className="text-xl font-bold text-on-surface flex items-center gap-2">
+              <h2 id="blueprint-modal-title" className="text-xl font-bold text-on-surface flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-[24px]">
                   {modalMode === 'create' ? 'add_box' : 'edit_note'}
                 </span>
@@ -487,6 +533,7 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({ onCreateExamClic
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
+                aria-label="Đóng cửa sổ ma trận"
                 className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-surface-container-high text-outline transition-colors"
               >
                 <span className="material-symbols-outlined text-[20px]">close</span>

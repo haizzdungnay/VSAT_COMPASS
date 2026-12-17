@@ -1,33 +1,34 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import type { TicketItem, TicketStatus } from '../../services/api';
 import type { FullQuestionItem } from '../../types/exam';
+import { formatDifficultyVi } from '../../types/exam';
 import { fetchTickets, updateTicket, fetchQuestionDetail } from '../../services/api';
 import { MathView } from '../../components/MathView';
 
 const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'ALL', label: 'Tất cả trạng thái' },
-  { value: 'OPEN', label: 'Mới tạo (OPEN)' },
-  { value: 'IN_PROGRESS', label: 'Đang xử lý (IN_PROGRESS)' },
-  { value: 'CLOSED', label: 'Đã giải quyết (CLOSED)' }
+  { value: 'OPEN', label: 'Mới tiếp nhận' },
+  { value: 'IN_PROGRESS', label: 'Đang xử lý' },
+  { value: 'CLOSED', label: 'Đã giải quyết' }
 ];
 
 function getTicketStatusBadge(status: TicketStatus) {
   switch (status) {
     case 'OPEN':
       return {
-        label: 'Mới tạo (OPEN)',
-        className: 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-300'
+        label: 'Mới tiếp nhận',
+        className: 'bg-rose-50 text-rose-700 border-rose-300'
       };
     case 'IN_PROGRESS':
       return {
         label: 'Đang xử lý',
-        className: 'bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950 dark:text-amber-300'
+        className: 'bg-amber-50 text-amber-700 border-amber-300'
       };
     case 'CLOSED':
     default:
       return {
         label: 'Đã đóng',
-        className: 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
+        className: 'bg-emerald-50 text-emerald-700 border-emerald-300'
       };
   }
 }
@@ -237,7 +238,7 @@ export const TicketsPage: React.FC = () => {
 
       {/* Global Alerts */}
       {errorMessage && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-200 flex items-start gap-3">
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 flex items-start gap-3">
           <span className="material-symbols-outlined text-[22px] flex-shrink-0 text-rose-600">
             error
           </span>
@@ -255,7 +256,7 @@ export const TicketsPage: React.FC = () => {
       )}
 
       {successMessage && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-200 flex items-start gap-3">
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 flex items-start gap-3">
           <span className="material-symbols-outlined text-[22px] flex-shrink-0 text-emerald-600">
             check_circle
           </span>
@@ -274,7 +275,7 @@ export const TicketsPage: React.FC = () => {
 
       {/* Filter Bar */}
       <div className="p-4 rounded-xl bg-surface-container-lowest border border-outline-variant/30 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="text-[11px] font-bold text-outline uppercase tracking-wider">
             Lọc theo trạng thái:
           </span>
@@ -353,7 +354,7 @@ export const TicketsPage: React.FC = () => {
                         {t.message}
                       </div>
 
-                      <div className="flex items-center justify-between text-[11px] text-outline">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-outline">
                         <span>
                           {t.questionId ? (
                             <span className="text-primary font-semibold">Câu hỏi #{t.questionId}</span>
@@ -402,7 +403,7 @@ export const TicketsPage: React.FC = () => {
               {/* Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/30 pb-4">
                 <div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <h2 className="font-headline-sm text-on-surface">Ticket #{selectedTicket.id}</h2>
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
@@ -453,7 +454,7 @@ export const TicketsPage: React.FC = () => {
                           Mã: {questionDetail.questionCode} • {questionDetail.subjectName || 'Toán học'}
                         </span>
                         <span className="px-2 py-0.5 rounded bg-surface border border-outline-variant/40 text-outline text-[11px]">
-                          Dạng: {questionDetail.questionType} • Độ khó: {questionDetail.difficulty}
+                          Dạng: {questionDetail.questionType} • Độ khó: {formatDifficultyVi(questionDetail.difficulty)}
                         </span>
                       </div>
 

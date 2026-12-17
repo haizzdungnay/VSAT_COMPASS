@@ -1,25 +1,46 @@
 import React, { useState, useEffect } from 'react';
 import type { FullQuestionItem } from '../../types/exam';
 import {
+  formatCognitiveLevelVi,
+  formatDifficultyVi,
+  formatQuestionStatusVi
+} from '../../types/exam';
+import {
   fetchBankQuestions,
   approveBankQuestion,
   rejectBankQuestion,
+  submitQuestionForReview,
   fetchQuestionDetail,
+  getStoredUser,
+  resolveMediaUrl,
   SUBJECTS
 } from '../../services/api';
+import { normalizeBackendRole } from '../../utils/rbac';
 import { MathView } from '../../components/MathView';
+import { useFeedback } from '../../components/common/useFeedback';
 import { QuestionCreateModal } from './QuestionCreateModal';
 
 export const QuestionBank: React.FC = () => {
+  const { toast } = useFeedback();
+  const currentRole = normalizeBackendRole(getStoredUser()?.role);
+  const canModerate = currentRole === 'SUPER_ADMIN' || currentRole === 'CONTENT_ADMIN';
+
   const [questions, setQuestions] = useState<FullQuestionItem[]>([]);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<FullQuestionItem | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [actionId, setActionId] = useState<number | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(t);
+  }, [search]);
 
   const getSubjectId = (filter: string): number | undefined => {
     if (filter === 'ALL') return undefined;
@@ -50,13 +71,14 @@ export const QuestionBank: React.FC = () => {
   useEffect(() => {
     let ignore = false;
     const load = async () => {
+      setLoading(true);
       try {
         const subjectId = getSubjectId(subjectFilter);
         const data = await fetchBankQuestions({
           status: statusFilter,
           subjectId,
           questionType: typeFilter,
-          q: search
+          q: debouncedSearch
         });
         if (!ignore) {
           setQuestions(data);
@@ -67,22 +89,59 @@ export const QuestionBank: React.FC = () => {
           setQuestions([]);
           setApiError(err instanceof Error ? err.message : 'Không thể tải ngân hàng câu hỏi');
         }
+      } finally {
+        if (!ignore) setLoading(false);
       }
     };
     load();
     return () => {
       ignore = true;
     };
-  }, [subjectFilter, typeFilter, statusFilter, search]);
+  }, [subjectFilter, typeFilter, statusFilter, debouncedSearch]);
 
   const handleApprove = async (id: number) => {
-    await approveBankQuestion(id);
-    setQuestions(prev => prev.map(q => q.id === id ? { ...q, status: 'APPROVED' } : q));
+    setActionId(id);
+    try {
+      const res = await approveBankQuestion(id);
+      if (res.ok) {
+        setQuestions(prev => prev.map(q => q.id === id ? { ...q, status: 'APPROVED' } : q));
+        toast('success', 'Đã phê duyệt câu hỏi thành công.');
+      } else {
+        toast('error', res.error || 'Không thể phê duyệt câu hỏi.');
+      }
+    } finally {
+      setActionId(null);
+    }
   };
 
   const handleReject = async (id: number) => {
-    await rejectBankQuestion(id);
-    setQuestions(prev => prev.map(q => q.id === id ? { ...q, status: 'ARCHIVED' } : q));
+    setActionId(id);
+    try {
+      const res = await rejectBankQuestion(id, 'Từ chối từ Ngân hàng câu hỏi');
+      if (res.ok) {
+        setQuestions(prev => prev.map(q => q.id === id ? { ...q, status: 'ARCHIVED' } : q));
+        toast('success', 'Đã chuyển câu hỏi sang trạng thái Từ chối.');
+      } else {
+        toast('error', res.error || 'Không thể từ chối câu hỏi.');
+      }
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const handleSubmitForReview = async (id: number) => {
+    setActionId(id);
+    try {
+      const res = await submitQuestionForReview(id);
+      if (res.ok) {
+        setQuestions(prev => prev.map(q => q.id === id ? { ...q, status: 'PENDING_REVIEW' } : q));
+        toast('success', 'Đã gửi câu hỏi vào hàng đợi duyệt.');
+      } else {
+        toast('error', res.error || 'Không thể gửi duyệt câu hỏi.');
+      }
+    } finally {
+      setActionId(null);
+    }
   };
 
   const handleEdit = async (id: number) => {
@@ -235,10 +294,21 @@ export const QuestionBank: React.FC = () => {
 
       {/* Questions list */}
       <div className="space-y-4">
-        {filtered.map((q) => {
+        {loading && questions.length === 0 ? (
+          <div className="p-12 text-center bg-surface-container-lowest rounded-xl border border-outline-variant/30 text-outline flex flex-col items-center gap-2">
+            <span className="material-symbols-outlined text-[32px] animate-spin text-primary">progress_activity</span>
+            <span className="text-body-sm">Đang tải ngân hàng câu hỏi...</span>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-12 text-center bg-surface-container-lowest rounded-xl border border-outline-variant/30 text-outline space-y-2">
+            <span className="material-symbols-outlined text-[42px] text-outline/40">quiz</span>
+            <div className="font-headline-sm text-on-surface">Chưa có câu hỏi phù hợp</div>
+            <p className="text-body-sm text-outline">Thử thay đổi bộ lọc môn học / dạng câu hỏi hoặc thêm câu hỏi mới.</p>
+          </div>
+        ) : filtered.map((q) => {
           const typeBadgeColor =
             q.questionType === 'TRUE_FALSE' ? 'bg-cyan-100 text-cyan-800' :
-            q.questionType === 'SINGLE_CHOICE' ? 'bg-indigo-100 text-indigo-800' :
+            q.questionType === 'SINGLE_CHOICE' ? 'bg-sky-100 text-sky-800' :
             q.questionType === 'MATCHING' ? 'bg-amber-100 text-amber-800' :
             'bg-emerald-100 text-emerald-800';
 
@@ -248,7 +318,9 @@ export const QuestionBank: React.FC = () => {
             q.questionType === 'MATCHING' ? 'Phần 3: Ghép hợp' :
             'Phần 4: Điền số / Trả lời ngắn';
 
-          const effectiveAudio = (q as any).audioUrl || q.questionGroup?.audioUrl;
+          const rawAudio = q.audioUrl || q.questionGroup?.audioUrl;
+          const effectiveAudio = resolveMediaUrl(rawAudio);
+          const resolvedImg = resolveMediaUrl(q.imageUrl);
 
           return (
             <div
@@ -267,18 +339,18 @@ export const QuestionBank: React.FC = () => {
                   <span className="text-[12px] text-outline">
                     {q.subjectName || 'Toán học'} • {q.topicName || 'Chung'}
                   </span>
-                  <span className="px-1.5 py-0.2 rounded bg-surface-container text-on-surface-variant text-[11px]">
-                    {q.difficulty}
+                  <span className="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant text-[11px]">
+                    {formatDifficultyVi(q.difficulty)}
                   </span>
-                  <span className="px-1.5 py-0.2 rounded bg-surface-container text-on-surface-variant text-[11px]">
-                    {q.cognitiveLevel}
+                  <span className="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant text-[11px]">
+                    {formatCognitiveLevelVi(q.cognitiveLevel)}
                   </span>
                   {q.lockVersion !== undefined && (
                     <span className="font-mono text-[10px] text-outline">v{q.lockVersion}</span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
                     Điểm: 6.0đ
                   </span>
@@ -286,10 +358,11 @@ export const QuestionBank: React.FC = () => {
                     className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                       q.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' :
                       q.status === 'PENDING_REVIEW' ? 'bg-amber-100 text-amber-800' :
+                      q.status === 'NEEDS_REVISION' ? 'bg-orange-100 text-orange-800' :
                       'bg-surface-container-high text-on-surface-variant'
                     }`}
                   >
-                    {q.status}
+                    {formatQuestionStatusVi(q.status)}
                   </span>
                   <button
                     type="button"
@@ -314,8 +387,15 @@ export const QuestionBank: React.FC = () => {
               )}
 
               {/* Question stem (LaTeX rendered via MathView) */}
-              <div className="text-body-md font-medium text-on-surface leading-relaxed">
+              <div className="text-body-md font-medium text-on-surface leading-relaxed space-y-2">
                 <MathView content={q.questionText} />
+                {resolvedImg && (
+                  <img
+                    src={resolvedImg}
+                    alt={`Hình minh họa ${q.questionCode}`}
+                    className="max-h-48 rounded-lg border border-outline-variant/30 object-contain bg-white"
+                  />
+                )}
               </div>
 
               {/* Subitems rendered by format */}
@@ -399,21 +479,35 @@ export const QuestionBank: React.FC = () => {
               )}
 
               {/* Actions footer */}
-              {q.status === 'PENDING_REVIEW' && (
+              {canModerate && q.status === 'PENDING_REVIEW' && (
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-outline-variant/20">
                   <button
                     type="button"
+                    disabled={actionId === q.id}
                     onClick={() => handleReject(q.id)}
-                    className="h-8 px-3 rounded bg-surface-container hover:bg-surface-container-high text-red-600 text-label-sm font-semibold transition-colors"
+                    className="h-8 px-3 rounded bg-surface-container hover:bg-surface-container-high text-red-600 text-label-sm font-semibold transition-colors disabled:opacity-50"
                   >
                     Từ chối
                   </button>
                   <button
                     type="button"
+                    disabled={actionId === q.id}
                     onClick={() => handleApprove(q.id)}
-                    className="h-8 px-3 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-label-sm font-bold shadow-sm transition-colors"
+                    className="h-8 px-3 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-label-sm font-bold shadow-sm transition-colors disabled:opacity-50"
                   >
-                    Duyệt câu hỏi
+                    {actionId === q.id ? 'Đang xử lý...' : 'Duyệt câu hỏi'}
+                  </button>
+                </div>
+              )}
+              {(q.status === 'DRAFT' || q.status === 'NEEDS_REVISION') && (
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-outline-variant/20">
+                  <button
+                    type="button"
+                    disabled={actionId === q.id}
+                    onClick={() => handleSubmitForReview(q.id)}
+                    className="h-8 px-3 rounded bg-primary/10 hover:bg-primary/20 text-primary text-label-sm font-bold transition-colors disabled:opacity-50"
+                  >
+                    {actionId === q.id ? 'Đang gửi...' : 'Gửi duyệt'}
                   </button>
                 </div>
               )}

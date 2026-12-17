@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { FullQuestionItem, QuestionType, CognitiveLevel, DifficultyLevel } from '../../types/exam';
-import { createBankQuestion, updateBankQuestion, uploadMediaFile, SUBJECTS, getSubjectNameById } from '../../services/api';
+import { createBankQuestion, updateBankQuestion, uploadMediaFile, resolveMediaUrl, SUBJECTS, getSubjectNameById } from '../../services/api';
 import { MathView } from '../../components/MathView';
 import { useFeedback } from '../../components/common/useFeedback';
 
@@ -92,6 +92,17 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
   );
 
   const { toast } = useFeedback();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSubmitting, onClose]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setConflictError(null);
@@ -172,15 +183,25 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-surface-container-lowest w-full max-w-4xl rounded-2xl shadow-2xl border border-outline-variant/30 flex flex-col max-h-[90vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="question-create-modal-title"
+        className="bg-surface-container-lowest w-full max-w-4xl rounded-2xl shadow-2xl border border-outline-variant/30 flex flex-col max-h-[90vh]"
+      >
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-outline-variant/20 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-primary text-[24px]">
               {isEditing ? 'edit_note' : 'post_add'}
             </span>
-            <h2 className="font-headline-sm text-on-surface">
+            <h2 id="question-create-modal-title" className="font-headline-sm text-on-surface">
               {isEditing
                 ? `Chỉnh sửa câu hỏi ${initialData?.questionCode || `#${initialData?.id}`} (lockVersion v${initialData?.lockVersion ?? 0})`
                 : 'Nhập câu hỏi mới chuẩn V-SAT 2026'}
@@ -189,6 +210,7 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
           <button
             onClick={onClose}
             type="button"
+            aria-label="Đóng cửa sổ câu hỏi"
             className="p-1 rounded text-outline hover:text-on-surface hover:bg-surface-container"
           >
             <span className="material-symbols-outlined">close</span>
@@ -198,7 +220,7 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
         {/* Modal Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-6 overflow-y-auto flex-1">
           {conflictError && (
-            <div className="p-4 rounded-xl bg-red-50 border border-red-300 text-red-900 text-body-sm flex items-start gap-2.5 shadow-xs">
+            <div className="p-4 rounded-xl bg-red-50 border border-red-300 text-red-900 text-body-sm flex items-start gap-2.5 shadow-sm">
               <span className="material-symbols-outlined text-red-600 text-[22px] shrink-0">gpp_maybe</span>
               <div className="space-y-0.5">
                 <div className="font-bold">Cảnh báo Xung đột Phiên bản (Optimistic Locking 409)</div>
@@ -370,7 +392,7 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
                       <span className="material-symbols-outlined text-[16px]">headphones</span>
                       <span>Nghe thử Audio Listening:</span>
                     </div>
-                    <audio controls preload="none" src={audioObjectKey ? audioPreviewUrl : audioUrl.trim()} className="w-full h-8" />
+                    <audio controls preload="none" src={resolveMediaUrl(audioObjectKey ? audioPreviewUrl : audioUrl.trim()) || (audioObjectKey ? audioPreviewUrl : audioUrl.trim())} className="w-full h-8" />
                   </div>
                 )}
 
@@ -458,7 +480,7 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
             )}
             {imageUrl.trim() && (
               <img
-                src={imageUrl.trim()}
+                src={resolveMediaUrl(imageUrl.trim()) || imageUrl.trim()}
                 alt="Preview câu hỏi"
                 className="max-h-40 rounded-lg border border-outline-variant/30 object-contain bg-white"
               />
@@ -553,18 +575,18 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
 
           {/* DẠNG THỨC 2: MCQ 4 LỰA CHỌN */}
           {questionType === 'SINGLE_CHOICE' && (
-            <div className="p-4 rounded-xl bg-indigo-50/40 border border-indigo-200 space-y-3">
+            <div className="p-4 rounded-xl bg-sky-50/50 border border-sky-200 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-label-md text-indigo-900 font-bold">4 Phương án trắc nghiệm (Chọn 1 đáp án đúng)</span>
-                <span className="text-[11px] text-indigo-800">Mỗi câu đúng 4.0 điểm</span>
+                <span className="font-label-md text-sky-900 font-bold">4 Phương án trắc nghiệm (Chọn 1 đáp án đúng)</span>
+                <span className="text-[11px] text-sky-800">Mỗi câu đúng 6.0 điểm</span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {mcqOptions.map((opt, idx) => (
-                  <div key={opt.label} className="p-2.5 bg-surface-container-lowest rounded-lg border border-indigo-100 space-y-1.5">
+                  <div key={opt.label} className="p-2.5 bg-surface-container-lowest rounded-lg border border-sky-200/70 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-primary font-mono">Phương án {opt.label}</span>
-                      <label className="flex items-center gap-1 text-[11px] font-bold text-indigo-800 cursor-pointer">
+                      <label className="flex items-center gap-1 text-[11px] font-bold text-sky-800 cursor-pointer">
                         <input
                           type="radio"
                           name="mcq_correct"
@@ -605,7 +627,7 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
             <div className="p-4 rounded-xl bg-amber-50/40 border border-amber-200 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-label-md text-amber-900 font-bold">4 Cặp ghép hợp (Cột 1 ghép với Cột 2)</span>
-                <span className="text-[11px] text-amber-800">9.0 điểm / câu chuẩn</span>
+                <span className="text-[11px] text-amber-800">6.0 điểm / câu chuẩn (1.5đ/cặp)</span>
               </div>
 
               <div className="space-y-2">
@@ -642,7 +664,7 @@ const QuestionCreateModalForm: React.FC<Omit<ModalProps, 'isOpen'>> = ({ onClose
             <div className="p-4 rounded-xl bg-emerald-50/40 border border-emerald-200 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-label-md text-emerald-900 font-bold">Khóa đáp án Điền số / Trả lời ngắn</span>
-                <span className="text-[11px] text-emerald-800">Đúng hoàn toàn = 8.75 điểm</span>
+                <span className="text-[11px] text-emerald-800">Đúng hoàn toàn = 6.0 điểm</span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

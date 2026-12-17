@@ -1,21 +1,26 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import type {
+  AiTutorMode,
   StudentSessionInfo,
   StudentQuestionContent,
   QuestionAnswerKeyItem,
-  SubmitAnswerPayload
+  SubmitAnswerPayload,
+  WeakTopicStat
 } from '../../types/student-cbt';
 import {
   fetchSessionAnswerKeys,
   fetchSessionQuestion,
   fetchStudentSession,
+  fetchMyWeakTopics,
   requestAiExplanation,
   createStudentTicket,
   getLocalSessionAnswers,
-  fetchSessionAnswers
+  fetchSessionAnswers,
+  resolveMediaUrl
 } from '../../services/api';
 import { MathView } from '../../components/MathView';
 import { AdmissionPredictorWidget } from './AdmissionPredictorWidget';
+import { formatResultPolicyVi } from '../../utils/cbt';
 
 interface StudentScorecardProps {
   session: StudentSessionInfo;
@@ -38,8 +43,14 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
   const [studentAnswers, setStudentAnswers] = useState<Record<number, SubmitAnswerPayload>>(() => getLocalSessionAnswers(session.id));
   const [loading, setLoading] = useState<boolean>(() => currentSession.scoreReleased !== false);
 
-  // AI explanation state: questionId -> { text, loading }
-  const [aiExplanations, setAiExplanations] = useState<Record<number, { text: string; loading: boolean }>>({});
+  // AI explanation state: `${questionId}:${mode}` -> { text, loading }
+  const [aiExplanations, setAiExplanations] = useState<Record<string, { text: string; loading: boolean }>>({});
+  const [activeAiMode, setActiveAiMode] = useState<Record<number, AiTutorMode>>({});
+
+  // Breakthrough: Wrong-question filter, instant redo drill & weak topics
+  const [reviewFilter, setReviewFilter] = useState<'ALL' | 'WRONG' | 'DRILL'>('ALL');
+  const [drillSelections, setDrillSelections] = useState<Record<number, { optionId?: number; text?: string; checked?: boolean; correct?: boolean }>>({});
+  const [weakTopics, setWeakTopics] = useState<WeakTopicStat[]>([]);
 
   // Ticket modal state
   const [ticketModal, setTicketModal] = useState<{ isOpen: boolean; questionId: number | null; code?: string }>({
@@ -60,6 +71,17 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
 
   const isScoreReleased = currentSession.scoreReleased !== false;
   const isAnswersReleased = currentSession.answersReleased !== false && !answersLocked;
+
+  useEffect(() => {
+    if (!isScoreReleased) return;
+    let active = true;
+    fetchMyWeakTopics(4).then(items => {
+      if (active && Array.isArray(items)) {
+        setWeakTopics(items.filter(t => t && typeof t.topic_name === 'string'));
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [isScoreReleased, currentSession.id]);
 
   useEffect(() => {
     let isMounted = true;
@@ -149,22 +171,57 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
     }
   };
 
-  const handleRequestAi = async (questionId: number) => {
+  const buildStudentAnswerSummary = (q: StudentQuestionContent, userAns?: SubmitAnswerPayload): string | undefined => {
+    if (!userAns) return undefined;
+    if (q.questionType === 'TRUE_FALSE') {
+      const payload = userAns.answerPayload as Record<string, boolean> | undefined;
+      if (!payload) return undefined;
+      const entries = Object.entries(payload).map(([k, v]) => `${k}=${v ? 'Đúng' : 'Sai'}`);
+      return entries.length > 0 ? entries.join(', ') : undefined;
+    }
+    if (q.questionType === 'MATCHING') {
+      const payload = userAns.answerPayload as Record<string, string> | undefined;
+      if (!payload) return undefined;
+      const entries = Object.entries(payload).map(([k, v]) => `${k}->${v}`);
+      return entries.length > 0 ? entries.join(', ') : undefined;
+    }
+    if (q.questionType === 'SHORT_ANSWER') {
+      const val = userAns.answerPayload?.value;
+      return typeof val === 'string' && val.trim() ? val.trim() : undefined;
+    }
+    return undefined;
+  };
+
+  const handleRequestAi = async (q: StudentQuestionContent, mode: AiTutorMode = 'EXPLAIN') => {
+    const cacheKey = `${q.id}:${mode}`;
+    setActiveAiMode(prev => ({ ...prev, [q.id]: mode }));
+    if (aiExplanations[cacheKey]?.text && !aiExplanations[cacheKey]?.loading) {
+      return;
+    }
     setAiExplanations(prev => ({
       ...prev,
-      [questionId]: { text: '', loading: true }
+      [cacheKey]: { text: '', loading: true }
     }));
 
+    const userAns = studentAnswers[q.id];
+    const selectedOptionId = q.questionType === 'SINGLE_CHOICE' ? userAns?.selectedOptionId : undefined;
+    const studentAnswerSummary = buildStudentAnswerSummary(q, userAns);
+
     try {
-      const res = await requestAiExplanation({ questionId });
+      const res = await requestAiExplanation({
+        questionId: q.id,
+        selectedOptionId,
+        mode,
+        studentAnswerSummary
+      });
       setAiExplanations(prev => ({
         ...prev,
-        [questionId]: { text: res.explanation, loading: false }
+        [cacheKey]: { text: res.explanation, loading: false }
       }));
     } catch (err: unknown) {
       setAiExplanations(prev => ({
         ...prev,
-        [questionId]: {
+        [cacheKey]: {
           text: err instanceof Error ? err.message : 'Không thể tải giải thích AI vào thời điểm này.',
           loading: false
         }
@@ -172,12 +229,62 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
     }
   };
 
+  const isQuestionWrong = useCallback((q: StudentQuestionContent): boolean => {
+    if (!isAnswersReleased) return false;
+    const keyInfo = answerKeys.find(k => k.questionId === q.id);
+    if (!keyInfo) return false;
+    const userAns = studentAnswers[q.id];
+    if (q.questionType === 'SINGLE_CHOICE') {
+      if (!keyInfo.correctOptionIds || keyInfo.correctOptionIds.length === 0) return false;
+      return !userAns?.selectedOptionId || !keyInfo.correctOptionIds.includes(userAns.selectedOptionId);
+    }
+    if (q.questionType === 'TRUE_FALSE' && keyInfo.correctTrueFalse) {
+      const payload = (userAns?.answerPayload as Record<string, boolean> | undefined) || {};
+      return Object.entries(keyInfo.correctTrueFalse).some(([k, v]) => payload[k] !== v);
+    }
+    if (q.questionType === 'MATCHING' && keyInfo.correctMatching) {
+      const payload = (userAns?.answerPayload as Record<string, string> | undefined) || {};
+      return Object.entries(keyInfo.correctMatching).some(([k, v]) => payload[k] !== v);
+    }
+    if (q.questionType === 'SHORT_ANSWER' && keyInfo.correctShortAnswer) {
+      const val = typeof userAns?.answerPayload?.value === 'string' ? userAns.answerPayload.value.trim().toLowerCase() : '';
+      return val !== keyInfo.correctShortAnswer.trim().toLowerCase();
+    }
+    return false;
+  }, [isAnswersReleased, answerKeys, studentAnswers]);
+
+  const wrongQuestions = useMemo(
+    () => questions.filter(q => isQuestionWrong(q)),
+    [questions, isQuestionWrong]
+  );
+
+  const displayedQuestions = useMemo(
+    () => (isAnswersReleased && reviewFilter !== 'ALL' ? wrongQuestions : questions),
+    [isAnswersReleased, reviewFilter, wrongQuestions, questions]
+  );
+
+  const masteredDrillCount = useMemo(
+    () => wrongQuestions.filter(q => drillSelections[q.id]?.checked && drillSelections[q.id]?.correct).length,
+    [wrongQuestions, drillSelections]
+  );
+
   const handleOpenTicketModal = (questionId: number, code: string) => {
     setTicketModal({ isOpen: true, questionId, code });
     setTicketMessage('');
     setTicketSuccess(null);
     setTicketError(null);
   };
+
+  useEffect(() => {
+    if (!ticketModal.isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !ticketSending) {
+        setTicketModal({ isOpen: false, questionId: null });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [ticketModal.isOpen, ticketSending]);
 
   const handleSendTicket = async () => {
     if (!ticketMessage.trim() || !ticketModal.questionId) return;
@@ -266,7 +373,7 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                   Bài thi đã nộp — Điểm & đáp án đang tạm khóa theo chính sách ca thi
                 </h2>
                 <p className="text-xs text-amber-900">
-                  Chính sách áp dụng: <span className="font-mono font-bold">{currentSession.resultPolicy || 'RESTRICTED'}</span>.
+                  Chính sách áp dụng: <span className="font-semibold">{formatResultPolicyVi(currentSession.resultPolicy)}</span>.
                   {currentSession.resultAvailableAt
                     ? ` Dự kiến công bố sau: ${new Date(currentSession.resultAvailableAt).toLocaleString('vi-VN')}.`
                     : ' Kết quả sẽ hiển thị sau khi ca thi kết thúc hoặc quản trị viên công bố.'}
@@ -290,9 +397,9 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
           </div>
         ) : (
         /* 4 Score Metrics */
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
           {/* Metric 1: V-SAT Scaled Score */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-primary/10 to-primary-container/20 border border-primary/20 space-y-1">
+          <div className="p-4 rounded-2xl bg-primary-fixed/60 border border-primary/25 space-y-1">
             <span className="text-xs text-outline font-semibold">Điểm quy chuẩn V-SAT</span>
             <div className="flex items-baseline gap-1">
               <span className="font-headline-lg text-3xl font-black text-primary">{scoreDisplay}</span>
@@ -338,8 +445,52 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
       <AdmissionPredictorWidget
         initialScore={estimated3SubjectScore}
         title="Dự đoán Trúng tuyển Đại học từ Kết quả Bài thi"
-        subtitle={`Điểm V-SAT vừa hoàn thành quy đổi 3 môn (${estimated3SubjectScore.toFixed(1)}/450). Hệ thống tự động phân loại xác suất trúng tuyển vào các trường HUB, UEL, CTU, UFM, HCMUS, SGU theo 3 mức An toàn, Phù hợp và Rủi ro.`}
+        subtitle={`Ước lượng quy đổi 3 môn giả định đều nhau (${estimated3SubjectScore.toFixed(1)}/450 từ bài thi hiện tại) — bạn có thể chỉnh điểm thực tế 3 môn bên dưới để đối chiếu HUB, UEL, CTU, UFM, HCMUS, SGU.`}
       />
+      )}
+
+      {/* Breakthrough: Smart Weak-Spot Remediation Panel (Onluyen-style) */}
+      {isScoreReleased && weakTopics.length > 0 && (
+        <div className="p-5 rounded-2xl bg-surface-container-lowest border border-amber-300/60 shadow-sm space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-amber-600 text-[20px]">target</span>
+              <div>
+                <h3 className="font-headline-sm font-bold text-sm text-on-surface">
+                  Chuyên đề cần ôn bù ngay (Weak-Spot Remediation)
+                </h3>
+                <p className="text-[11px] text-outline">
+                  Tổng hợp tự động từ lịch sử làm bài của bạn để ưu tiên lấp lỗ hổng kiến thức.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onReturnToLobby}
+              className="self-start sm:self-center px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors"
+            >
+              Ôn bù tại Sảnh thi
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {weakTopics.map(topic => (
+              <div key={topic.topic_id} className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/20 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className="text-on-surface truncate pr-2">{topic.topic_name}</span>
+                  <span className={topic.percentage < 50 ? 'text-rose-600 font-bold' : 'text-amber-700 font-bold'}>
+                    {topic.percentage}% ({topic.correct}/{topic.total})
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-surface-container-high overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${topic.percentage < 50 ? 'bg-rose-500' : 'bg-amber-500'}`}
+                    style={{ width: `${Math.max(4, Math.min(100, topic.percentage))}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
 
       {/* Detailed Review Section */}
@@ -350,7 +501,7 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
             <div className="flex items-center gap-2">
               <span className="material-symbols-outlined text-amber-700 text-[20px]">visibility_off</span>
               <span>
-                Đáp án chi tiết và lời giải tạm thời bị ẩn theo chính sách ca thi ({currentSession.resultPolicy || 'RESTRICTED'}).
+                Đáp án chi tiết và lời giải tạm thời bị ẩn theo chính sách ca thi ({formatResultPolicyVi(currentSession.resultPolicy)}).
               </span>
             </div>
             <button
@@ -363,19 +514,61 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
             </button>
           </div>
         )}
-        <div className="flex items-center justify-between border-b border-outline-variant/30 pb-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-outline-variant/30 pb-3">
           <div>
             <h2 className="font-headline-sm font-bold text-lg text-on-surface flex items-center gap-2">
               <span className="material-symbols-outlined text-primary text-[22px]">fact_check</span>
               Rà Soát Câu Hỏi & Đáp Án Chi Tiết
             </h2>
             <p className="text-xs text-outline">
-              Đối chiếu đáp án chính thức, xem phân tích học thuật và tham vấn giải thích chi tiết từ AI.
+              Đối chiếu đáp án chính thức, xem phân tích học thuật và tham vấn gia sư AI 3 chế độ.
             </p>
           </div>
-          <span className="text-xs font-semibold text-outline">
-            {questions.length} câu hỏi
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {isAnswersReleased && !loading && questions.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setReviewFilter('ALL')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    reviewFilter === 'ALL'
+                      ? 'bg-primary text-on-primary'
+                      : 'bg-surface-container-high text-on-surface hover:bg-surface-container-highest'
+                  }`}
+                >
+                  Tất cả ({questions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReviewFilter('WRONG')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    reviewFilter === 'WRONG'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+                  }`}
+                >
+                  Chỉ câu sai ({wrongQuestions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReviewFilter('DRILL')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1 ${
+                    reviewFilter === 'DRILL'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[15px]">replay</span>
+                  <span>Làm lại câu sai ({masteredDrillCount}/{wrongQuestions.length})</span>
+                </button>
+              </>
+            )}
+            {(!isAnswersReleased || loading || questions.length === 0) && (
+              <span className="text-xs font-semibold text-outline">
+                {questions.length} câu hỏi
+              </span>
+            )}
+          </div>
         </div>
 
         {loading ? (
@@ -383,12 +576,21 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
             <span className="material-symbols-outlined text-3xl animate-spin text-primary">sync</span>
             <p className="text-sm">Đang tải đáp án và lời giải chi tiết...</p>
           </div>
+        ) : displayedQuestions.length === 0 ? (
+          <div className="p-8 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-center space-y-2">
+            <span className="material-symbols-outlined text-3xl text-emerald-600">verified</span>
+            <p className="text-sm font-bold">Tuyệt vời! Không có câu sai nào trong bộ lọc hiện tại.</p>
+          </div>
         ) : (
           <div className="space-y-6">
-            {questions.map((q, idx) => {
+            {displayedQuestions.map((q) => {
+              const idx = questions.findIndex(item => item.id === q.id);
               const keyInfo = answerKeys.find(k => k.questionId === q.id);
-              const aiState = aiExplanations[q.id];
+              const currentMode: AiTutorMode = activeAiMode[q.id] || 'EXPLAIN';
+              const aiState = aiExplanations[`${q.id}:${currentMode}`];
               const userAns = studentAnswers[q.id];
+              const drillState = drillSelections[q.id];
+              const isDrillHidden = isAnswersReleased && reviewFilter === 'DRILL' && !drillState?.checked;
               const isFirstAudioInGroup = q.questionGroup?.id
                 ? questions.findIndex(item => item.questionGroup?.id === q.questionGroup?.id) === idx
                 : false;
@@ -396,10 +598,10 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
               return (
                 <div
                   key={q.id}
-                  className="p-6 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 hover:border-outline-variant/60 transition-all space-y-4 shadow-xs"
+                  className="p-6 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 hover:border-outline-variant/60 transition-all space-y-4 shadow-sm"
                 >
                   {/* Question header */}
-                  <div className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/20 pb-3">
                     <div className="flex items-center gap-3">
                       <span className="px-3 py-1 rounded-lg bg-surface-container-high text-on-surface font-bold text-xs">
                         Câu {idx + 1}
@@ -416,15 +618,48 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleRequestAi(q.id)}
-                        disabled={aiState?.loading}
-                        className="px-3 py-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary text-xs font-bold transition-colors flex items-center gap-1.5 disabled:opacity-50"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">psychology</span>
-                        <span>{aiState?.loading ? 'Đang hỏi AI...' : 'Giải thích bằng AI'}</span>
-                      </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isAnswersReleased && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleRequestAi(q, 'EXPLAIN')}
+                            disabled={aiExplanations[`${q.id}:EXPLAIN`]?.loading}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 disabled:opacity-50 ${
+                              currentMode === 'EXPLAIN' && aiExplanations[`${q.id}:EXPLAIN`]
+                                ? 'bg-primary text-on-primary'
+                                : 'bg-primary/10 hover:bg-primary/20 text-primary'
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">auto_stories</span>
+                            <span>{aiExplanations[`${q.id}:EXPLAIN`]?.loading ? 'Đang giải thích...' : 'Giải thích bằng AI'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRequestAi(q, 'HINT')}
+                            disabled={aiExplanations[`${q.id}:HINT`]?.loading}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 ${
+                              currentMode === 'HINT' && aiExplanations[`${q.id}:HINT`]
+                                ? 'bg-amber-600 text-white'
+                                : 'bg-amber-50 hover:bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {aiExplanations[`${q.id}:HINT`]?.loading ? 'Đang gợi ý...' : 'Gợi ý Socratic'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRequestAi(q, 'TRAP_ANALYSIS')}
+                            disabled={aiExplanations[`${q.id}:TRAP_ANALYSIS`]?.loading}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 ${
+                              currentMode === 'TRAP_ANALYSIS' && aiExplanations[`${q.id}:TRAP_ANALYSIS`]
+                                ? 'bg-violet-600 text-white'
+                                : 'bg-violet-50 hover:bg-violet-100 text-violet-800'
+                            }`}
+                          >
+                            {aiExplanations[`${q.id}:TRAP_ANALYSIS`]?.loading ? 'Đang phân tích...' : 'Bẫy & Mẹo nhanh'}
+                          </button>
+                        </>
+                      )}
 
                       <button
                         onClick={() => handleOpenTicketModal(q.id, q.questionCode)}
@@ -448,7 +683,7 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                           <audio
                             controls
                             preload="none"
-                            src={q.questionGroup.audioUrl}
+                            src={resolveMediaUrl(q.questionGroup.audioUrl) || q.questionGroup.audioUrl}
                             className="w-full h-9"
                           />
                         </div>
@@ -458,9 +693,9 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                       </div>
                       {q.questionGroup.imageUrl && (
                         <img
-                          src={q.questionGroup.imageUrl}
+                          src={resolveMediaUrl(q.questionGroup.imageUrl) || q.questionGroup.imageUrl}
                           alt="Hình minh họa ngữ liệu"
-                          className="max-h-48 rounded-lg border border-outline-variant/30 object-contain bg-white"
+                          className="max-h-48 max-w-full rounded-lg border border-outline-variant/30 object-contain bg-white"
                         />
                       )}
                     </div>
@@ -471,7 +706,7 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                       <audio
                         controls
                         preload="none"
-                        src={q.audioUrl}
+                        src={resolveMediaUrl(q.audioUrl) || q.audioUrl}
                         className="w-full h-9"
                       />
                     </div>
@@ -482,19 +717,19 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                     <MathView content={q.content} />
                     {q.imageUrl && (
                       <img
-                        src={q.imageUrl}
+                        src={resolveMediaUrl(q.imageUrl) || q.imageUrl}
                         alt="Hình minh họa câu hỏi"
-                        className="max-h-64 rounded-lg border border-outline-variant/30 object-contain bg-white"
+                        className="max-h-64 max-w-full rounded-lg border border-outline-variant/30 object-contain bg-white"
                       />
                     )}
                   </div>
 
                   {/* 1. SINGLE_CHOICE */}
-                  {q.questionType === 'SINGLE_CHOICE' && q.options && (
+                  {q.questionType === 'SINGLE_CHOICE' && q.options && !isDrillHidden && (
                     <div className="space-y-2.5 pt-1">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {q.options.map(opt => {
-                          const isCorrectKey = keyInfo?.correctOptionIds?.includes(opt.id);
+                          const isCorrectKey = isAnswersReleased && Boolean(keyInfo?.correctOptionIds?.includes(opt.id));
                           const isSelectedByUser = userAns?.selectedOptionId === opt.id;
 
                           let boxClass = 'bg-surface-container-low border-outline-variant/30 text-on-surface';
@@ -502,6 +737,9 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                           if (isCorrectKey) {
                             boxClass = 'bg-emerald-50 border-emerald-400 text-emerald-950 font-medium';
                             badgeClass = 'bg-emerald-600 text-white';
+                          } else if (isSelectedByUser && !isAnswersReleased) {
+                            boxClass = 'bg-primary/5 border-primary/30 text-on-surface font-medium';
+                            badgeClass = 'bg-primary text-on-primary';
                           } else if (isSelectedByUser) {
                             boxClass = 'bg-rose-50 border-rose-400 text-rose-950 font-medium';
                             badgeClass = 'bg-rose-600 text-white';
@@ -522,9 +760,9 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                                   <MathView content={opt.optionText} />
                                   {opt.imageUrl && (
                                     <img
-                                      src={opt.imageUrl}
+                                      src={resolveMediaUrl(opt.imageUrl) || opt.imageUrl}
                                       alt={`Hình phương án ${opt.optionLabel}`}
-                                      className="max-h-32 rounded border border-outline-variant/30 object-contain bg-white"
+                                      className="max-h-32 max-w-full rounded border border-outline-variant/30 object-contain bg-white"
                                     />
                                   )}
                                 </div>
@@ -532,7 +770,11 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                               <div className="flex flex-col items-end gap-1 flex-shrink-0">
                                 {isSelectedByUser && (
                                   <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                    isCorrectKey ? 'bg-emerald-200 text-emerald-900' : 'bg-rose-200 text-rose-900'
+                                    !isAnswersReleased
+                                      ? 'bg-primary/15 text-primary'
+                                      : isCorrectKey
+                                      ? 'bg-emerald-200 text-emerald-900'
+                                      : 'bg-rose-200 text-rose-900'
                                   }`}>
                                     Bạn chọn
                                   </span>
@@ -557,11 +799,13 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                         <span>•</span>
                         <span>
                           Đáp án đúng:{' '}
-                          <strong className="text-emerald-700">
-                            {q.options
-                              .filter(o => keyInfo?.correctOptionIds?.includes(o.id))
-                              .map(o => o.optionLabel)
-                              .join(', ') || 'Chưa có key'}
+                          <strong className={isAnswersReleased ? 'text-emerald-700' : 'text-amber-700'}>
+                            {!isAnswersReleased
+                              ? 'Đáp án chưa được công bố'
+                              : q.options
+                                  .filter(o => keyInfo?.correctOptionIds?.includes(o.id))
+                                  .map(o => o.optionLabel)
+                                  .join(', ') || 'Chưa có key'}
                           </strong>
                         </span>
                       </div>
@@ -569,53 +813,77 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                   )}
 
                   {/* 2. TRUE_FALSE */}
-                  {q.questionType === 'TRUE_FALSE' && (
-                    <div className="divide-y divide-outline-variant/20 border border-outline-variant/30 rounded-xl overflow-hidden bg-surface-container-low text-xs">
-                      {(q.trueFalseItems || [
-                        { key: 'a', text: 'Mệnh đề a' },
-                        { key: 'b', text: 'Mệnh đề b' },
-                        { key: 'c', text: 'Mệnh đề c' },
-                        { key: 'd', text: 'Mệnh đề d' }
-                      ]).map(item => {
-                        const userVal = (userAns?.answerPayload as Record<string, boolean> | undefined)?.[item.key];
-                        const correctVal = keyInfo?.correctTrueFalse?.[item.key];
-                        const isMatch = userVal !== undefined && correctVal !== undefined && userVal === correctVal;
+                  {q.questionType === 'TRUE_FALSE' && (() => {
+                    const tfItems =
+                      Array.isArray(q.trueFalseItems) && q.trueFalseItems.length > 0
+                        ? q.trueFalseItems
+                        : Array.isArray(q.options) && q.options.length > 0
+                        ? q.options.map((opt, oIdx) => ({
+                            key: (opt.optionLabel || String.fromCharCode(97 + oIdx)).toLowerCase(),
+                            text: opt.optionText
+                          }))
+                        : [];
 
-                        return (
-                          <div key={item.key} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="flex items-start gap-2 flex-1">
-                              <span className="font-bold text-outline">({item.key})</span>
-                              <MathView content={item.text} />
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2 self-end sm:self-center flex-shrink-0">
-                              <span
-                                className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                                  userVal === undefined
-                                    ? 'bg-surface-container-high text-outline'
-                                    : isMatch
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-rose-100 text-rose-800'
-                                }`}
-                              >
-                                Bạn chọn: {userVal === true ? 'Đúng' : userVal === false ? 'Sai' : 'Chưa chọn'}
-                              </span>
-                              <span
-                                className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                                  correctVal === true
-                                    ? 'bg-emerald-600 text-white'
+                    if (tfItems.length === 0) {
+                      return (
+                        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                          Không có dữ liệu mệnh đề Đúng/Sai cho câu hỏi này từ máy chủ.
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="divide-y divide-outline-variant/20 border border-outline-variant/30 rounded-xl overflow-hidden bg-surface-container-low text-xs">
+                        {tfItems.map(item => {
+                          const userVal = (userAns?.answerPayload as Record<string, boolean> | undefined)?.[item.key];
+                          const correctVal = isAnswersReleased ? keyInfo?.correctTrueFalse?.[item.key] : undefined;
+                          const isMatch = userVal !== undefined && correctVal !== undefined && userVal === correctVal;
+
+                          return (
+                            <div key={item.key} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="flex items-start gap-2 flex-1">
+                                <span className="font-bold text-outline">({item.key})</span>
+                                <MathView content={item.text} />
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 self-end sm:self-center flex-shrink-0">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                    userVal === undefined || !isAnswersReleased
+                                      ? 'bg-surface-container-high text-outline'
+                                      : isMatch
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-rose-100 text-rose-800'
+                                  }`}
+                                >
+                                  Bạn chọn: {userVal === true ? 'Đúng' : userVal === false ? 'Sai' : 'Chưa chọn'}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                                    !isAnswersReleased
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : correctVal === true
+                                      ? 'bg-emerald-600 text-white'
+                                      : correctVal === false
+                                      ? 'bg-rose-600 text-white'
+                                      : 'bg-surface-container-high text-outline'
+                                  }`}
+                                >
+                                  Đáp án đúng:{' '}
+                                  {!isAnswersReleased
+                                    ? 'Đáp án chưa được công bố'
+                                    : correctVal === true
+                                    ? 'ĐÚNG'
                                     : correctVal === false
-                                    ? 'bg-rose-600 text-white'
-                                    : 'bg-surface-container-high text-outline'
-                                }`}
-                              >
-                                Đáp án đúng: {correctVal === true ? 'ĐÚNG' : correctVal === false ? 'SAI' : 'CHƯA CÓ KEY'}
-                              </span>
+                                    ? 'SAI'
+                                    : 'Chưa có key'}
+                                </span>
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
 
                   {/* 3. MATCHING */}
                   {q.questionType === 'MATCHING' && (
@@ -645,7 +913,7 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                           const premiseKey = opt.optionLabel || String(optIdx + 1);
                           const userMatching = (userAns?.answerPayload as Record<string, string> | undefined) || {};
                           const userChoice = userMatching[premiseKey];
-                          const correctChoice = keyInfo?.correctMatching?.[premiseKey];
+                          const correctChoice = isAnswersReleased ? keyInfo?.correctMatching?.[premiseKey] : undefined;
                           const isMatch = Boolean(userChoice && correctChoice && userChoice === correctChoice);
 
                           return (
@@ -662,6 +930,8 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                                   className={`px-2 py-0.5 rounded font-semibold ${
                                     !userChoice
                                       ? 'bg-surface-container-high text-outline'
+                                      : !isAnswersReleased
+                                      ? 'bg-primary/5 border border-primary/30 text-on-surface'
                                       : isMatch
                                       ? 'bg-emerald-100 text-emerald-800'
                                       : 'bg-rose-100 text-rose-800'
@@ -669,8 +939,8 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                                 >
                                   Bạn chọn: {userChoice || 'Chưa chọn'}
                                 </span>
-                                <span className="px-2 py-0.5 rounded font-bold bg-emerald-600 text-white">
-                                  Đáp án đúng: {correctChoice || 'Chưa có key'}
+                                <span className={`px-2 py-0.5 rounded font-bold ${isAnswersReleased ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
+                                  Đáp án đúng: {!isAnswersReleased ? 'Đáp án chưa được công bố' : (correctChoice || 'Chưa có key')}
                                 </span>
                               </div>
                             </div>
@@ -684,7 +954,7 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                   {q.questionType === 'SHORT_ANSWER' && (() => {
                     const rawVal = userAns?.answerPayload?.value;
                     const userShort = typeof rawVal === 'string' ? rawVal.trim() : '';
-                    const correctShort = keyInfo?.correctShortAnswer || '';
+                    const correctShort = isAnswersReleased ? (keyInfo?.correctShortAnswer || '') : '';
                     const isShortMatch = Boolean(
                       userShort && correctShort && userShort.toLowerCase() === correctShort.trim().toLowerCase()
                     );
@@ -697,6 +967,8 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                             className={`font-mono font-bold text-sm px-2.5 py-0.5 rounded ${
                               !userShort
                                 ? 'bg-surface-container-high text-outline'
+                                : !isAnswersReleased
+                                ? 'bg-primary/5 border border-primary/30 text-on-surface'
                                 : isShortMatch
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : 'bg-rose-100 text-rose-800'
@@ -707,16 +979,100 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-outline font-semibold">Đáp án đúng:</span>
-                          <span className="font-mono font-bold text-sm text-emerald-800 px-2.5 py-0.5 rounded bg-emerald-100">
-                            {correctShort || 'Chưa có key'}
+                          <span className={`font-mono font-bold text-sm px-2.5 py-0.5 rounded ${
+                            isAnswersReleased ? 'text-emerald-800 bg-emerald-100' : 'text-amber-800 bg-amber-100 font-sans text-xs'
+                          }`}>
+                            {!isAnswersReleased ? 'Đáp án chưa được công bố' : (correctShort || 'Chưa có key')}
                           </span>
                         </div>
                       </div>
                     );
                   })()}
 
+                  {/* Instant Redo Drill Box (when DRILL mode active & not yet checked) */}
+                  {isDrillHidden && (q.questionType === 'SINGLE_CHOICE' || q.questionType === 'SHORT_ANSWER') && (
+                    <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-300 space-y-3 text-xs">
+                      <div className="font-bold text-emerald-900 flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[17px]">replay</span>
+                        <span>Chế độ Làm lại câu sai — Tự thử sức trước khi xem đáp án</span>
+                      </div>
+                      {q.questionType === 'SINGLE_CHOICE' && q.options && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {q.options.map(opt => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setDrillSelections(prev => ({
+                                ...prev,
+                                [q.id]: { ...prev[q.id], optionId: opt.id }
+                              }))}
+                              className={`p-2.5 rounded-lg border text-left flex items-center gap-2 transition-colors ${
+                                drillState?.optionId === opt.id
+                                  ? 'bg-emerald-600 text-white border-emerald-700 font-bold'
+                                  : 'bg-white text-on-surface border-outline-variant/40 hover:border-emerald-500'
+                              }`}
+                            >
+                              <span className="font-bold">{opt.optionLabel}.</span>
+                              <MathView content={opt.optionText} />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {q.questionType === 'SHORT_ANSWER' && (
+                        <input
+                          type="text"
+                          value={drillState?.text || ''}
+                          onChange={(e) => setDrillSelections(prev => ({
+                            ...prev,
+                            [q.id]: { ...prev[q.id], text: e.target.value }
+                          }))}
+                          placeholder="Nhập lại đáp án của bạn..."
+                          className="w-full sm:w-64 px-3 py-2 rounded-lg border border-emerald-300 bg-white text-on-surface font-mono"
+                        />
+                      )}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const isRight = q.questionType === 'SINGLE_CHOICE'
+                              ? Boolean(drillState?.optionId && keyInfo?.correctOptionIds?.includes(drillState.optionId))
+                              : Boolean(drillState?.text && keyInfo?.correctShortAnswer && drillState.text.trim().toLowerCase() === keyInfo.correctShortAnswer.trim().toLowerCase());
+                            setDrillSelections(prev => ({
+                              ...prev,
+                              [q.id]: { ...prev[q.id], checked: true, correct: isRight }
+                            }));
+                          }}
+                          className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+                        >
+                          Kiểm tra lại
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {reviewFilter === 'DRILL' && drillState?.checked && (
+                    <div className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between ${
+                      drillState.correct
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                        : 'bg-rose-50 border-rose-300 text-rose-800'
+                    }`}>
+                      <span>
+                        {drillState.correct
+                          ? 'Chính xác! Bạn đã sửa đúng câu này.'
+                          : 'Chưa đúng — hãy xem đáp án và thử hỏi "Bẫy & Mẹo nhanh" từ AI bên trên.'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setDrillSelections(prev => ({ ...prev, [q.id]: { checked: false } }))}
+                        className="underline font-semibold ml-3"
+                      >
+                        Thử lại
+                      </button>
+                    </div>
+                  )}
+
                   {/* Detailed explanation */}
-                  {keyInfo?.explanation && (
+                  {isAnswersReleased && !isDrillHidden && keyInfo?.explanation && (
                     <div className="p-4 rounded-xl bg-surface-container-low border-l-4 border-primary space-y-1.5 text-xs text-on-surface leading-relaxed">
                       <div className="font-bold text-primary flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-[16px]">menu_book</span>
@@ -730,10 +1086,16 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
 
                   {/* AI Explanation Card (when requested) */}
                   {aiState && (
-                    <div className="p-4 rounded-xl bg-gradient-to-r from-primary/5 via-primary-container/10 to-transparent border border-primary/30 space-y-2 text-xs">
+                    <div className="p-4 rounded-xl bg-surface-container-low border border-primary/30 space-y-2 text-xs">
                       <div className="font-bold text-primary flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-[18px]">psychology</span>
-                        <span>Phân tích thông minh từ Trợ lý AI V-SAT:</span>
+                        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">auto_stories</span>
+                        <span>
+                          {currentMode === 'HINT'
+                            ? 'Gia sư AI — Gợi ý Socratic từng bước:'
+                            : currentMode === 'TRAP_ANALYSIS'
+                            ? 'Gia sư AI — Phân tích bẫy & Mẹo giải nhanh:'
+                            : 'Giải thích chi tiết & phân tích lời giải:'}
+                        </span>
                       </div>
                       {aiState.loading ? (
                         <div className="flex items-center gap-2 text-outline py-2">
@@ -757,17 +1119,31 @@ export const StudentScorecard: React.FC<StudentScorecardProps> = ({
 
       {/* Ticket Modal */}
       {ticketModal.isOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest rounded-2xl p-6 max-w-md w-full border border-outline-variant/40 shadow-xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !ticketSending) {
+              setTicketModal({ isOpen: false, questionId: null });
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="scorecard-ticket-modal-title"
+            className="bg-surface-container-lowest rounded-2xl p-6 max-w-md w-full border border-outline-variant/40 shadow-xl space-y-4"
+          >
             <div className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-rose-600 text-[20px]">report_problem</span>
-                <h3 className="font-headline-sm font-bold text-sm text-on-surface">
+                <h3 id="scorecard-ticket-modal-title" className="font-headline-sm font-bold text-sm text-on-surface">
                   Báo lỗi câu hỏi {ticketModal.code ? `(${ticketModal.code})` : ''}
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setTicketModal({ isOpen: false, questionId: null })}
+                aria-label="Đóng cửa sổ báo lỗi"
                 className="text-outline hover:text-on-surface"
               >
                 <span className="material-symbols-outlined text-[18px]">close</span>
