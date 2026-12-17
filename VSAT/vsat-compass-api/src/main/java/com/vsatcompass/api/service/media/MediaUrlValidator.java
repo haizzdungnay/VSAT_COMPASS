@@ -182,7 +182,7 @@ public class MediaUrlValidator {
                 if (host.endsWith(entry) || host.equals(entry.substring(1))) {
                     return true;
                 }
-            } else if (host.equals(entry) || host.endsWith("." + entry)) {
+            } else if (host.equals(entry)) {
                 return true;
             }
         }

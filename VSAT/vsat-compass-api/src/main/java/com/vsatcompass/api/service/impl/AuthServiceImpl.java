@@ -7,6 +7,7 @@ import com.vsatcompass.api.entity.EmailVerificationToken;
 import com.vsatcompass.api.entity.PasswordResetToken;
 import com.vsatcompass.api.entity.RefreshToken;
 import com.vsatcompass.api.entity.User;
+import com.vsatcompass.api.entity.enums.AuditAction;
 import com.vsatcompass.api.entity.enums.GenderType;
 import com.vsatcompass.api.entity.enums.UserRole;
 import com.vsatcompass.api.entity.enums.UserStatus;
@@ -17,6 +18,7 @@ import com.vsatcompass.api.repository.PasswordResetTokenRepository;
 import com.vsatcompass.api.repository.RefreshTokenRepository;
 import com.vsatcompass.api.repository.UserRepository;
 import com.vsatcompass.api.security.jwt.JwtUtils;
+import com.vsatcompass.api.service.AuditLogService;
 import com.vsatcompass.api.service.AuthService;
 import com.vsatcompass.api.service.EmailService;
 import com.vsatcompass.api.service.GoogleTokenVerifier;
@@ -48,6 +50,8 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
@@ -62,6 +66,8 @@ import java.util.function.Supplier;
 public class AuthServiceImpl implements AuthService {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final String DUMMY_BCRYPT_HASH =
+            "$2a$10$CMuCUmiHOoGa20tx96R20e8JZgaCThRwYJxWNCU3anO1QecLhCXcW";
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -97,13 +103,21 @@ public class AuthServiceImpl implements AuthService {
     @Autowired(required = false)
     private CacheManager cacheManager;
 
+    @Autowired(required = false)
+    private AuditLogService auditLogService;
+
     private Executor asyncEmailExecutor = new ThreadPoolExecutor(
             2,
             4,
             60L,
             TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(100),
-            new ThreadPoolExecutor.DiscardPolicy());
+            (task, executor) -> {
+                log.warn("Async email executor queue saturated; falling back to caller thread execution");
+                if (!executor.isShutdown()) {
+                    task.run();
+                }
+            });
 
     @PreDestroy
     void shutdownEmailExecutor() {
@@ -148,21 +162,35 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public AuthResponse.TokenPair login(AuthRequest.Login request) {
-        // Find user
-        User user = userRepository.findByEmail(request.getEmail().toLowerCase().trim())
-                .orElseThrow(() -> AppException.authInvalidCredentials());
+        String normalizedEmail = request.getEmail().toLowerCase().trim();
+        Optional<User> userOpt = userRepository.findByEmail(normalizedEmail);
 
-        // Check status
+        // Verify password FIRST (using constant dummy BCrypt hash when absent) to prevent timing/existence & status leaks
+        String hashToVerify = userOpt
+                .map(User::getPasswordHash)
+                .filter(h -> !isBlank(h))
+                .orElse(DUMMY_BCRYPT_HASH);
+        boolean passwordValid = passwordEncoder.matches(request.getPassword(), hashToVerify);
+
+        if (userOpt.isEmpty() || !passwordValid) {
+            Long failedUserId = userOpt.map(User::getId).orElse(null);
+            recordAudit(failedUserId, AuditAction.LOGIN_FAILED, "USER", failedUserId,
+                    null, Map.of("email", normalizedEmail), "Đăng nhập thất bại do sai thông tin xác thực");
+            throw AppException.authInvalidCredentials();
+        }
+
+        User user = userOpt.get();
+
+        // Check status only AFTER verifying credentials
         if (user.getStatus() == UserStatus.LOCKED) {
+            recordAudit(user.getId(), AuditAction.LOGIN_FAILED, "USER", user.getId(),
+                    null, Map.of("reason", "LOCKED"), "Đăng nhập bị từ chối: tài khoản bị khóa");
             throw AppException.forbidden("Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.");
         }
         if (user.getStatus() == UserStatus.DEACTIVATED || user.getStatus() == UserStatus.SUSPENDED) {
+            recordAudit(user.getId(), AuditAction.LOGIN_FAILED, "USER", user.getId(),
+                    null, Map.of("reason", user.getStatus().name()), "Đăng nhập bị từ chối: tài khoản vô hiệu hóa/tạm ngưng");
             throw AppException.forbidden("Tài khoản đã bị vô hiệu hóa hoặc tạm ngưng.");
-        }
-
-        // Verify password
-        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            throw AppException.authInvalidCredentials();
         }
 
         // Update last login and flush immediately so concurrent logins lock users before refresh_tokens FK
@@ -170,6 +198,8 @@ public class AuthServiceImpl implements AuthService {
         userRepository.saveAndFlush(user);
 
         log.info("User logged in: {} (id={})", user.getEmail(), user.getId());
+        recordAuditAfterCommit(user.getId(), AuditAction.LOGIN, "USER", user.getId(),
+                null, Map.of("method", "PASSWORD"), "Đăng nhập thành công");
         return generateTokenPair(user, request.getDeviceInfo());
     }
 
@@ -230,27 +260,49 @@ public class AuthServiceImpl implements AuthService {
     public AuthResponse.UserInfo updateProfile(Long userId, AuthRequest.UpdateProfile request) {
         User user = findUserById(userId);
 
+        boolean leaderboardProfileChanged = false;
         if (request.getEmail() != null) {
             String normalizedEmail = request.getEmail().toLowerCase().trim();
             if (normalizedEmail.isBlank()) {
                 throw AppException.badRequest("Email khong duoc de trong");
             }
             if (!normalizedEmail.equals(user.getEmail())) {
+                if (isBlank(request.getCurrentPassword())) {
+                    throw AppException.badRequest("Vui lòng nhập mật khẩu hiện tại để thay đổi email");
+                }
+                if (isBlank(user.getPasswordHash())
+                        || !passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
+                    throw AppException.forbidden("Mật khẩu hiện tại không chính xác hoặc tài khoản không hỗ trợ đổi email bằng mật khẩu");
+                }
                 if (userRepository.existsByEmail(normalizedEmail)) {
                     throw AppException.authEmailTaken();
                 }
                 user.setEmail(normalizedEmail);
                 user.setEmailVerified(false);
                 user.setGoogleSub(null);
+                OffsetDateTime now = OffsetDateTime.now();
                 if (emailVerificationTokenRepository != null) {
-                    emailVerificationTokenRepository.invalidateAllUnusedByUserId(userId, OffsetDateTime.now());
+                    emailVerificationTokenRepository.invalidateAllUnusedByUserId(userId, now);
+                }
+                if (passwordResetTokenRepository != null) {
+                    passwordResetTokenRepository.invalidateAllUnusedByUserId(userId, now);
                 }
             }
         }
-        if (request.getFullName() != null) user.setFullName(request.getFullName().trim());
+        if (request.getFullName() != null) {
+            String trimmedName = request.getFullName().trim();
+            if (!Objects.equals(trimmedName, user.getFullName())) {
+                leaderboardProfileChanged = true;
+            }
+            user.setFullName(trimmedName);
+        }
         if (request.getPhone() != null) user.setPhone(request.getPhone());
         if (request.getAvatarUrl() != null) {
-            user.setAvatarUrl(urlValidator().validateAndNormalizeAvatarUrl(request.getAvatarUrl()));
+            String normalizedAvatar = urlValidator().validateAndNormalizeAvatarUrl(request.getAvatarUrl());
+            if (!Objects.equals(normalizedAvatar, user.getAvatarUrl())) {
+                leaderboardProfileChanged = true;
+            }
+            user.setAvatarUrl(normalizedAvatar);
         }
         if (request.getGender() != null) {
             try {
@@ -268,6 +320,9 @@ public class AuthServiceImpl implements AuthService {
         }
 
         user = userRepository.save(user);
+        if (leaderboardProfileChanged) {
+            evictLeaderboardCacheAfterCommit();
+        }
         return userMapper.toUserInfo(user);
     }
 
@@ -286,6 +341,8 @@ public class AuthServiceImpl implements AuthService {
         // Revoke all refresh tokens (force re-login on other devices)
         refreshTokenRepository.revokeAllByUserId(userId);
         log.info("Password changed for user id={}, all tokens revoked", userId);
+        recordAuditAfterCommit(userId, AuditAction.PASSWORD_CHANGE, "USER", userId,
+                null, Map.of("tokensRevoked", true), "Người dùng đổi mật khẩu");
     }
 
     @Override
@@ -374,6 +431,8 @@ public class AuthServiceImpl implements AuthService {
         userRepository.save(user);
         refreshTokenRepository.revokeAllByUserId(user.getId());
         log.info("Password reset completed for userId={}, all refresh tokens revoked", user.getId());
+        recordAuditAfterCommit(user.getId(), AuditAction.PASSWORD_RESET, "USER", user.getId(),
+                null, Map.of("tokensRevoked", true), "Đặt lại mật khẩu qua token thành công");
     }
 
     @Override
@@ -518,7 +577,7 @@ public class AuthServiceImpl implements AuthService {
             GoogleTokenVerifier.GoogleUserClaims claims,
             String normalizedEmail,
             String deviceInfo) {
-        return executeInTransaction(() -> {
+        GoogleLoginResult result = executeInTransaction(() -> {
             OffsetDateTime now = OffsetDateTime.now();
             Optional<User> foundBySub = userRepository.findByGoogleSub(claims.sub());
             boolean matchedByEmailOnly = false;
@@ -589,8 +648,13 @@ public class AuthServiceImpl implements AuthService {
                 log.info("New user created via Google Sign-In: id={}", user.getId());
             }
 
-            return generateTokenPair(user, deviceInfo);
+            return new GoogleLoginResult(user.getId(), generateTokenPair(user, deviceInfo));
         });
+
+        // Audit strictly AFTER the user upsert transaction has committed so users.id FK is visible to REQUIRES_NEW
+        recordAudit(result.userId(), AuditAction.LOGIN, "USER", result.userId(),
+                null, Map.of("method", "GOOGLE"), "Đăng nhập bằng Google thành công");
+        return result.tokenPair();
     }
 
     private String sanitizeGoogleAvatarUrl(String rawUrl) {
@@ -664,14 +728,15 @@ public class AuthServiceImpl implements AuthService {
             if (emailVerificationTokenRepository != null) {
                 emailVerificationTokenRepository.deleteAllByUserId(userId);
             }
-            if (cacheManager != null) {
-                Cache leaderboardCache = cacheManager.getCache("leaderboard");
-                if (leaderboardCache != null) {
-                    leaderboardCache.clear();
-                }
-            }
             log.info("User self-deleted and anonymized PII: userId={}", userId);
         });
+
+        // Evict leaderboard cache and record audit strictly AFTER commit
+        evictLeaderboardCacheAfterCommit();
+        recordAudit(userId, AuditAction.DELETE_ACCOUNT, "USER", userId,
+                Map.of("status", UserStatus.ACTIVE.name()),
+                Map.of("status", UserStatus.DEACTIVATED.name()),
+                "Người dùng tự xóa và ẩn danh hóa tài khoản");
     }
 
     // ========== Private helpers ==========
@@ -809,6 +874,70 @@ public class AuthServiceImpl implements AuthService {
                 ? truncate(claims.fullName().trim(), 150)
                 : truncate(fallbackName, 150);
     }
+
+    private void recordAudit(
+            Long actorUserId,
+            AuditAction action,
+            String entityType,
+            Long entityId,
+            Map<String, Object> oldValue,
+            Map<String, Object> newValue,
+            String description
+    ) {
+        if (auditLogService != null) {
+            auditLogService.record(actorUserId, action, entityType, entityId, oldValue, newValue, description);
+        }
+    }
+
+    private void recordAuditAfterCommit(
+            Long actorUserId,
+            AuditAction action,
+            String entityType,
+            Long entityId,
+            Map<String, Object> oldValue,
+            Map<String, Object> newValue,
+            String description
+    ) {
+        if (auditLogService == null) {
+            return;
+        }
+        Runnable auditTask = () -> auditLogService.record(
+                actorUserId, action, entityType, entityId, oldValue, newValue, description);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    auditTask.run();
+                }
+            });
+        } else {
+            auditTask.run();
+        }
+    }
+
+    private void evictLeaderboardCacheAfterCommit() {
+        if (cacheManager == null) {
+            return;
+        }
+        Runnable evictTask = () -> {
+            Cache leaderboardCache = cacheManager.getCache("leaderboard");
+            if (leaderboardCache != null) {
+                leaderboardCache.clear();
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evictTask.run();
+                }
+            });
+        } else {
+            evictTask.run();
+        }
+    }
+
+    private record GoogleLoginResult(Long userId, AuthResponse.TokenPair tokenPair) {}
 
     private record PendingEmailDispatch(Long tokenId, String email, String fullName, String secret, int ttlMinutes) {}
 }

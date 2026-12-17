@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Slf4j
 @Service
@@ -62,9 +63,13 @@ public class AdmissionServiceImpl implements AdmissionService {
         String region = (request.getRegion() != null && !request.getRegion().isBlank())
                 ? request.getRegion().trim()
                 : null;
+        String universityCode = (request.getUniversityCode() != null && !request.getUniversityCode().isBlank())
+                ? request.getUniversityCode().trim().toUpperCase(Locale.ROOT)
+                : null;
         Integer year = request.getYear();
 
-        List<AdmissionBenchmark> benchmarks = admissionBenchmarkRepository.findBenchmarks(subjectCombo, year, region);
+        List<AdmissionBenchmark> benchmarks = admissionBenchmarkRepository.findBenchmarks(
+                subjectCombo, year, region, universityCode);
 
         List<AdmissionPredictionResponse.PredictionItem> predictions = new ArrayList<>();
         int safeCount = 0;

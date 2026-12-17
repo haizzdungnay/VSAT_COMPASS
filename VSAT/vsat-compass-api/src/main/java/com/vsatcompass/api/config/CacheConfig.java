@@ -35,6 +35,7 @@ public class CacheConfig implements CachingConfigurer {
                     .entryTtl(Duration.ofHours(1));
 
             builder
+                    .transactionAware()
                     .withCacheConfiguration(CACHE_LEADERBOARD, defaultTtl60s)
                     .withCacheConfiguration(CACHE_BLUEPRINTS, ttl1h)
                     .withCacheConfiguration(CACHE_BLUEPRINT_DETAIL, ttl1h)

@@ -1,7 +1,9 @@
 package com.vsatcompass.api.repository;
 
 import com.vsatcompass.api.entity.UserExamAccess;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -15,6 +17,20 @@ import java.util.Optional;
 public interface UserExamAccessRepository extends JpaRepository<UserExamAccess, Long> {
 
     Optional<UserExamAccess> findByUserIdAndExamId(Long userId, Long examId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT uea FROM UserExamAccess uea WHERE uea.userId = :userId AND uea.examId = :examId")
+    Optional<UserExamAccess> findByUserIdAndExamIdForUpdate(
+            @Param("userId") Long userId,
+            @Param("examId") Long examId);
+
+    @Query(value = """
+            SELECT CASE
+                WHEN pg_advisory_xact_lock(
+                    CAST(hashtext('vsat_entitlement_grant:' || CAST(:userId AS TEXT) || ':' || CAST(:examId AS TEXT)) AS BIGINT)
+                ) IS NULL THEN 1 ELSE 1 END
+            """, nativeQuery = true)
+    Integer acquireUserExamGrantLock(@Param("userId") Long userId, @Param("examId") Long examId);
 
     List<UserExamAccess> findByUserIdOrderByGrantedAtDesc(Long userId);
 
@@ -60,6 +76,18 @@ public interface UserExamAccessRepository extends JpaRepository<UserExamAccess, 
               AND (uea.maxAttempts IS NULL OR uea.usedAttempts < uea.maxAttempts)
             """)
     boolean hasAnyActiveEntitlement(@Param("userId") Long userId, @Param("now") OffsetDateTime now);
+
+    @Query("""
+            SELECT MAX(pkg.aiDailyQuota)
+            FROM UserExamAccess uea
+            JOIN ExamPackage pkg ON pkg.id = uea.packageId
+            WHERE uea.userId = :userId
+              AND uea.revokedAt IS NULL
+              AND (uea.expiresAt IS NULL OR uea.expiresAt > :now)
+              AND (uea.maxAttempts IS NULL OR uea.usedAttempts < uea.maxAttempts)
+              AND pkg.aiDailyQuota IS NOT NULL
+            """)
+    Integer findMaxActiveAiDailyQuota(@Param("userId") Long userId, @Param("now") OffsetDateTime now);
 
     @Modifying
     @Query("""

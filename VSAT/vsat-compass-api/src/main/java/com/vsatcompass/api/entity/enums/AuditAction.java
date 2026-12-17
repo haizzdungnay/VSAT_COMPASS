@@ -1,0 +1,31 @@
+package com.vsatcompass.api.entity.enums;
+
+public enum AuditAction {
+    CREATE,
+    UPDATE,
+    DELETE,
+    PUBLISH,
+    UNPUBLISH,
+    APPROVE,
+    REJECT,
+    LOCK,
+    UNLOCK,
+    ASSIGN_ROLE,
+    REVOKE_ROLE,
+    IMPORT,
+    ROLLBACK,
+    LOGIN,
+    LOGOUT,
+    GRANT_ACCESS,
+    REVOKE_ACCESS,
+    APPROVE_TX,
+    REJECT_TX,
+    RELEASE_RESULTS,
+    DELETE_ACCOUNT,
+    PASSWORD_RESET,
+    PASSWORD_CHANGE,
+    PACKAGE_CREATE,
+    PACKAGE_UPDATE,
+    LOGIN_FAILED,
+    MEDIA_UPLOAD
+}

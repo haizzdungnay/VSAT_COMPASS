@@ -180,7 +180,7 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("login: non-existent email throws AUTH_INVALID_CREDENTIALS (does not leak existence)")
+    @DisplayName("login: non-existent email runs dummy BCrypt check and throws AUTH_INVALID_CREDENTIALS")
     void login_nonExistentEmail_throwsUnauthorized() {
         when(userRepository.findByEmail("nobody@vsat.com")).thenReturn(Optional.empty());
 
@@ -189,23 +189,33 @@ class AuthServiceTest {
                     assertThat(ex.getCode()).isEqualTo("AUTH_INVALID_CREDENTIALS");
                     assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
                 });
+        verify(passwordEncoder).matches(eq("Passw0rd!"), anyString());
     }
 
     @Test
-    @DisplayName("login: non-ACTIVE account (LOCKED or DEACTIVATED) throws FORBIDDEN before password check")
+    @DisplayName("P0-3: login verifies password FIRST so wrong password on LOCKED/DEACTIVATED returns 401, and valid password returns 403")
     void login_nonActiveAccount_throwsForbidden() {
         for (UserStatus blocked : new UserStatus[]{UserStatus.LOCKED, UserStatus.DEACTIVATED}) {
             existingUser.setStatus(blocked);
             when(userRepository.findByEmail("student@vsat.com")).thenReturn(Optional.of(existingUser));
 
+            // Wrong password on non-ACTIVE account must return 401 (no account status leak)
+            when(passwordEncoder.matches("WrongPass!", existingUser.getPasswordHash())).thenReturn(false);
+            assertThatThrownBy(() -> authService.login(loginReq("student@vsat.com", "WrongPass!")))
+                    .as("status=%s with wrong password must throw 401", blocked)
+                    .isInstanceOfSatisfying(AppException.class, ex -> {
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
+                        assertThat(ex.getCode()).isEqualTo("AUTH_INVALID_CREDENTIALS");
+                    });
+
+            // Valid password on non-ACTIVE account returns 403 FORBIDDEN
+            when(passwordEncoder.matches("Passw0rd!", existingUser.getPasswordHash())).thenReturn(true);
             assertThatThrownBy(() -> authService.login(loginReq("student@vsat.com", "Passw0rd!")))
-                    .as("status=%s should throw FORBIDDEN", blocked)
+                    .as("status=%s with valid password should throw FORBIDDEN", blocked)
                     .isInstanceOfSatisfying(AppException.class, ex -> {
                         assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
                     });
         }
-
-        verify(passwordEncoder, never()).matches(anyString(), anyString());
     }
 
     // ===== refresh =====

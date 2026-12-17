@@ -95,8 +95,9 @@ class ExamServiceTest {
         when(examRepository.findByStatusAndPricingType(
                 ExamStatus.PUBLISHED, ExamPricingType.FREE, pageable))
                 .thenReturn(new PageImpl<>(List.of(algebraExam, geometryExam), pageable, 2));
-        when(examQuestionRepository.countByExamId(1L)).thenReturn(12L);
-        when(examQuestionRepository.countByExamId(2L)).thenReturn(20L);
+        when(examQuestionRepository.countByExamIds(List.of(1L, 2L))).thenReturn(List.of(
+                examCount(1L, 12L),
+                examCount(2L, 20L)));
 
         Page<ExamSummaryResponse> result = examService.listPublishedFreeExams(pageable);
 
@@ -222,17 +223,23 @@ class ExamServiceTest {
                         ExamQuestion.builder().examId(1L).questionId(502L).questionOrder(2).build(),
                         ExamQuestion.builder().examId(1L).questionId(503L).questionOrder(3).build(),
                         ExamQuestion.builder().examId(1L).questionId(504L).questionOrder(4).build()));
-        when(questionRepository.findById(501L)).thenReturn(Optional.of(mcq));
-        when(questionRepository.findById(502L)).thenReturn(Optional.of(tf));
-        when(questionRepository.findById(503L)).thenReturn(Optional.of(matching));
-        when(questionRepository.findById(504L)).thenReturn(Optional.of(shortAnswer));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(501L)).thenReturn(mcqOptions);
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(502L)).thenReturn(tfOptions);
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(503L)).thenReturn(matchOptions);
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(504L)).thenReturn(saOptions);
-        when(questionMatchingChoiceRepository.findByQuestionIdOrderByDisplayOrderAsc(503L)).thenReturn(matchChoices);
+        when(questionRepository.findAllById(List.of(501L, 502L, 503L, 504L)))
+                .thenReturn(List.of(mcq, tf, matching, shortAnswer));
+        List<QuestionOption> allOptions = new java.util.ArrayList<>();
+        allOptions.addAll(mcqOptions);
+        allOptions.addAll(tfOptions);
+        allOptions.addAll(matchOptions);
+        allOptions.addAll(saOptions);
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(
+                List.of(501L, 502L, 503L, 504L))).thenReturn(allOptions);
+        when(questionMatchingChoiceRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAsc(
+                List.of(503L))).thenReturn(matchChoices);
 
         ExamDownloadBundleResponse result = examService.getDownloadBundle(1L);
+
+        verify(questionRepository, never()).findById(anyLong());
+        verify(questionOptionRepository, never()).findByQuestionIdOrderByDisplayOrderAscIdAsc(anyLong());
+        verify(questionMatchingChoiceRepository, never()).findByQuestionIdOrderByDisplayOrderAsc(anyLong());
 
         assertThat(result.getId()).isEqualTo(1L);
         assertThat(result.getExamVersion()).isEqualTo(3);
@@ -281,12 +288,9 @@ class ExamServiceTest {
                         ExamQuestion.builder().examId(1L).questionId(501L).questionOrder(1).build(),
                         ExamQuestion.builder().examId(1L).questionId(502L).questionOrder(2).build()
                 ));
-        when(questionRepository.findById(501L)).thenReturn(Optional.of(q1));
-        when(questionRepository.findById(502L)).thenReturn(Optional.of(q2));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(501L))
-                .thenReturn(List.of(option(9001L, 501L, "A", true, 1)));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(502L))
-                .thenReturn(List.of(option(9002L, 502L, "B", true, 1)));
+        when(questionRepository.findAllById(List.of(501L, 502L))).thenReturn(List.of(q1, q2));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(List.of(501L, 502L)))
+                .thenReturn(List.of(option(9001L, 501L, "A", true, 1), option(9002L, 502L, "B", true, 1)));
 
         com.vsatcompass.api.entity.QuestionGroup group = com.vsatcompass.api.entity.QuestionGroup.builder()
                 .id(99L)
@@ -402,8 +406,9 @@ class ExamServiceTest {
         assertThat(json).doesNotContain("\"status\"", "\"publishDate\"",
                 "\"createdBy\"", "\"reviewedBy\"", "\"version\"", "\"totalAttempts\"",
                 "\"avgScore\"", "\"createdAt\"", "\"updatedAt\"");
-        assertThat(ExamSummaryResponse.class.getDeclaredFields())
-                .extracting(java.lang.reflect.Field::getName)
+        assertThat(java.util.Arrays.stream(ExamSummaryResponse.class.getDeclaredFields())
+                .filter(f -> !java.lang.reflect.Modifier.isStatic(f.getModifiers()))
+                .map(java.lang.reflect.Field::getName))
                 .containsExactlyInAnyOrder("id", "examCode", "title", "subjectId",
                         "description", "questionCount", "durationMinutes", "difficulty",
                         "pricingType", "price", "hasAccess", "tags");
@@ -433,8 +438,9 @@ class ExamServiceTest {
         assertThat(json).doesNotContain("\"questions\"", "\"status\"",
                 "\"createdBy\"", "\"reviewedBy\"", "\"version\"", "\"totalAttempts\"",
                 "\"avgScore\"", "\"createdAt\"", "\"updatedAt\"");
-        assertThat(ExamDetailResponse.class.getDeclaredFields())
-                .extracting(java.lang.reflect.Field::getName)
+        assertThat(java.util.Arrays.stream(ExamDetailResponse.class.getDeclaredFields())
+                .filter(f -> !java.lang.reflect.Modifier.isStatic(f.getModifiers()))
+                .map(java.lang.reflect.Field::getName))
                 .containsExactlyInAnyOrder("id", "examCode", "title", "subjectId",
                         "description", "questionCount", "durationMinutes", "difficulty",
                         "pricingType", "price", "hasAccess", "tags", "publishDate");
@@ -483,7 +489,7 @@ class ExamServiceTest {
         when(examRepository.findByStatusAndPricingType(
                 ExamStatus.PUBLISHED, ExamPricingType.FREE, pageable))
                 .thenReturn(new PageImpl<>(List.of(geometryExam), pageable, 1));
-        when(examQuestionRepository.countByExamId(2L)).thenReturn(20L);
+        when(examQuestionRepository.countByExamIds(List.of(2L))).thenReturn(List.of(examCount(2L, 20L)));
 
         Page<ExamSummaryResponse> result = examService.listPublishedFreeExams(pageable);
 
@@ -534,6 +540,7 @@ class ExamServiceTest {
         when(examRepository.findByStatusAndPricingType(
                 ExamStatus.PUBLISHED, ExamPricingType.FREE, pageable))
                 .thenReturn(new PageImpl<>(List.of(algebraExam), pageable, 1));
+        when(examQuestionRepository.countByExamIds(List.of(1L))).thenReturn(List.of(examCount(1L, 12L)));
         when(examQuestionRepository.countByExamId(1L)).thenReturn(12L);
         when(examRepository.findByIdAndStatusAndPricingType(
                 1L, ExamStatus.PUBLISHED, ExamPricingType.FREE))
@@ -658,7 +665,10 @@ class ExamServiceTest {
         when(entitlementService.getAccessibleExamIds(7L)).thenReturn(java.util.Set.of(3L));
         when(examRepository.findByStatus(ExamStatus.PUBLISHED, pageable))
                 .thenReturn(new PageImpl<>(List.of(algebraExam, paidOwned, paidLocked), pageable, 3));
-        when(examQuestionRepository.countByExamId(anyLong())).thenReturn(25L);
+        when(examQuestionRepository.countByExamIds(List.of(1L, 3L, 4L))).thenReturn(List.of(
+                examCount(1L, 25L),
+                examCount(3L, 25L),
+                examCount(4L, 25L)));
 
         Page<ExamSummaryResponse> result = examService.listPublishedExamsForUser(pageable, 7L);
 
@@ -691,6 +701,31 @@ class ExamServiceTest {
         ExamDownloadBundleResponse bundle = examService.getDownloadBundleForUser(5L, 8L);
         assertThat(bundle.getId()).isEqualTo(5L);
         assertThat(bundle.getPricingType()).isEqualTo(ExamPricingType.PAID);
+    }
+
+    @Test
+    @DisplayName("P1-5: getDownloadBundleForUser delegates to selfProxy.getCachedDownloadBundleBase after entitlement & window checks")
+    void getDownloadBundleForUser_usesSelfProxyCacheAfterAuth() {
+        EntitlementService entitlementService = org.mockito.Mockito.mock(EntitlementService.class);
+        ExamService proxy = org.mockito.Mockito.mock(ExamService.class);
+        ReflectionTestUtils.setField(examService, "entitlementService", entitlementService);
+        ReflectionTestUtils.setField(examService, "selfProxy", proxy);
+
+        Exam paidExam = exam(6L, "PAID_CACHED", "Cached Exam", Difficulty.MEDIUM,
+                ExamStatus.PUBLISHED, ExamPricingType.PAID, "paid", OffsetDateTime.now());
+        paidExam.setPrice(new BigDecimal("50000.00"));
+        ExamDownloadBundleResponse cached = ExamDownloadBundleResponse.builder()
+                .id(6L).examCode("PAID_CACHED").questions(Collections.emptyList()).build();
+
+        when(examRepository.findByIdAndStatus(6L, ExamStatus.PUBLISHED)).thenReturn(Optional.of(paidExam));
+        when(entitlementService.hasExamAccess(8L, paidExam)).thenReturn(true);
+        when(examWindowRepository.findByExamIdOrderByCreatedAtDesc(6L)).thenReturn(Collections.emptyList());
+        when(proxy.getCachedDownloadBundleBase(6L)).thenReturn(cached);
+
+        ExamDownloadBundleResponse actual = examService.getDownloadBundleForUser(6L, 8L);
+        assertThat(actual).isSameAs(cached);
+        verify(proxy).getCachedDownloadBundleBase(6L);
+        verify(examQuestionRepository, never()).findByExamIdOrderByQuestionOrderAscIdAsc(anyLong());
     }
 
     private Exam exam(
@@ -746,6 +781,13 @@ class ExamServiceTest {
                 .createdAt(now.minusDays(1))
                 .updatedAt(now)
                 .build();
+    }
+
+    private com.vsatcompass.api.repository.ExamQuestionRepository.ExamQuestionCount examCount(Long examId, long count) {
+        return new com.vsatcompass.api.repository.ExamQuestionRepository.ExamQuestionCount() {
+            @Override public Long getExamId() { return examId; }
+            @Override public Long getCount() { return count; }
+        };
     }
 
     private QuestionOption option(Long id, Long questionId, String label, boolean correct, int order) {

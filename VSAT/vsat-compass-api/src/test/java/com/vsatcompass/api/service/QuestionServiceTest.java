@@ -118,9 +118,15 @@ class QuestionServiceTest {
         List<CreateQuestionRequest.OptionInput> opts = IntStream.range(0, correctFlags.size())
                 .mapToObj(idx -> {
                     boolean isCorrect = correctFlags.get(idx);
+                    String label = type == QuestionType.MATCHING
+                            ? String.valueOf(idx + 1)
+                            : String.valueOf((char) ('A' + idx));
+                    String text = type == QuestionType.MATCHING
+                            ? "Item " + (idx + 1) + " ⇄ " + (char) ('A' + idx)
+                            : "Option " + idx;
                     return CreateQuestionRequest.OptionInput.builder()
-                            .optionLabel(String.valueOf((char) ('A' + idx)))
-                            .optionText("Option " + idx)
+                            .optionLabel(label)
+                            .optionText(text)
                             .isCorrect(isCorrect)
                             .displayOrder(idx + 1)
                             .build();
@@ -481,6 +487,23 @@ class QuestionServiceTest {
 
             assertThat(result.getStatus()).isEqualTo(QuestionStatus.DRAFT);
             verify(questionOptionRepository, times(4)).save(any(QuestionOption.class));
+        }
+
+        @Test
+        @DisplayName("P1-4: create rejects MATCHING option missing explicit ⇄ or -> delimiter")
+        void create_matching_missingDelimiter_throws400() {
+            mockSubjectTopicValid();
+            CreateQuestionRequest req = validCreateReq(QuestionType.MATCHING, List.of(true, true, true, true));
+            req.setOptions(List.of(
+                    CreateQuestionRequest.OptionInput.builder().optionLabel("1").optionText("No delimiter").isCorrect(true).displayOrder(1).build(),
+                    CreateQuestionRequest.OptionInput.builder().optionLabel("2").optionText("Item 2 ⇄ B").isCorrect(true).displayOrder(2).build(),
+                    CreateQuestionRequest.OptionInput.builder().optionLabel("3").optionText("Item 3 ⇄ C").isCorrect(true).displayOrder(3).build(),
+                    CreateQuestionRequest.OptionInput.builder().optionLabel("4").optionText("Item 4 ⇄ D").isCorrect(true).displayOrder(4).build()
+            ));
+
+            assertThatThrownBy(() -> questionService.create(OWNER_ID, req))
+                    .isInstanceOfSatisfying(AppException.class,
+                            ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
         }
 
         @Test

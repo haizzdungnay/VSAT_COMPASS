@@ -29,9 +29,13 @@ spring:
     type: ${CACHE_TYPE:simple}
     cache-names: leaderboard,blueprints,blueprintDetail,publicExams,publicExamDetail,publicExamBundle
   data:
+    web:
+      pageable:
+        max-page-size: 100
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
 
   # JPA / Hibernate
   jpa:
@@ -105,6 +109,7 @@ app:
     allowed-url-hosts: ${MEDIA_ALLOWED_URL_HOSTS:}
     avatar-allowed-url-hosts: ${MEDIA_AVATAR_ALLOWED_URL_HOSTS:lh3.googleusercontent.com}
     require-url-host-allowlist: ${MEDIA_REQUIRE_URL_HOST_ALLOWLIST:false}
+    signing-secret: ${MEDIA_SIGNING_SECRET:}
     storage:
       provider: ${MEDIA_STORAGE_PROVIDER:local}
       local-dir: ${MEDIA_LOCAL_DIR:./uploads}

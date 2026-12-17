@@ -52,4 +52,8 @@ public interface SessionService {
     Map<String, Integer> getAudioPlayCounts(Long sessionId, Long userId);
 
     AudioPlayResponse recordAudioPlay(Long sessionId, Long userId, SessionRequest.RecordAudioPlay request);
+
+    default boolean finalizeTimedOutSession(Long sessionId) {
+        return false;
+    }
 }

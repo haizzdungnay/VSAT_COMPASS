@@ -18,6 +18,8 @@ import java.math.BigDecimal;
 @Builder
 public class ExamSummaryResponse implements Serializable {
 
+    private static final long serialVersionUID = 1L;
+
     private Long id;
     private String examCode;
     private String title;

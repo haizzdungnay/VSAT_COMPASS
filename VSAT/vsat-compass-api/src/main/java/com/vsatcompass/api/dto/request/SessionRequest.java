@@ -25,6 +25,9 @@ public class SessionRequest {
         private Integer totalQuestions;
 
         private Long examWindowId;
+
+        @Size(max = 20, message = "deviceType tối đa 20 ký tự")
+        private String deviceType;
     }
 
     @Data

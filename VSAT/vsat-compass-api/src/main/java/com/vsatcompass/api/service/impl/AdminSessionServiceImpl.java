@@ -166,7 +166,7 @@ public class AdminSessionServiceImpl implements AdminSessionService {
                     if (val instanceof Number n) {
                         cell.setCellValue(n.doubleValue());
                     } else {
-                        cell.setCellValue(val != null ? String.valueOf(val) : "");
+                        cell.setCellValue(sanitizeSpreadsheetCell(val != null ? String.valueOf(val) : ""));
                     }
                 }
             }
@@ -245,14 +245,27 @@ public class AdminSessionServiceImpl implements AdminSessionService {
         return line.toString();
     }
 
-    private static String escapeCsvCell(String raw) {
-        String s = raw == null ? "" : raw;
-        if (!s.isEmpty()) {
-            char first = s.charAt(0);
-            if (first == '=' || first == '+' || first == '-' || first == '@') {
-                s = "'" + s;
-            }
+    private static String sanitizeSpreadsheetCell(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
         }
+        char first = raw.charAt(0);
+        if (isSpreadsheetFormulaTrigger(first)) {
+            return "'" + raw;
+        }
+        String trimmed = raw.stripLeading();
+        if (!trimmed.isEmpty() && isSpreadsheetFormulaTrigger(trimmed.charAt(0))) {
+            return "'" + raw;
+        }
+        return raw;
+    }
+
+    private static boolean isSpreadsheetFormulaTrigger(char c) {
+        return c == '=' || c == '+' || c == '-' || c == '@' || c == '\t' || c == '\r' || c == '\n';
+    }
+
+    private static String escapeCsvCell(String raw) {
+        String s = sanitizeSpreadsheetCell(raw);
         boolean needsQuotes = s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r");
         if (!needsQuotes) {
             return s;
@@ -266,27 +279,27 @@ public class AdminSessionServiceImpl implements AdminSessionService {
         if (keyword == null || keyword.isBlank()) {
             return new KeywordFilter(null, null, false);
         }
-        String q = keyword.trim().toLowerCase(Locale.ROOT);
-        Specification<User> userSpec = (root, query, cb) -> cb.or(
-                cb.like(cb.lower(root.get("fullName")), "%" + q + "%"),
-                cb.like(cb.lower(root.get("email")), "%" + q + "%")
-        );
-        Set<Long> matchedUserIds = userRepository.findAll(userSpec).stream()
-                .map(User::getId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        String kw = escapeLike(keyword.trim().toLowerCase(Locale.ROOT));
+        List<Long> rawUserIds = userRepository.findIdsByKeyword(kw);
+        Set<Long> matchedUserIds = rawUserIds != null
+                ? rawUserIds.stream().filter(Objects::nonNull).collect(Collectors.toSet())
+                : Set.of();
 
-        Set<Long> matchedExamIds = examRepository.findAll().stream()
-                .filter(e -> (e.getExamCode() != null && e.getExamCode().toLowerCase(Locale.ROOT).contains(q))
-                        || (e.getTitle() != null && e.getTitle().toLowerCase(Locale.ROOT).contains(q)))
-                .map(Exam::getId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        List<Long> rawExamIds = examRepository.findIdsByKeyword(kw);
+        Set<Long> matchedExamIds = rawExamIds != null
+                ? rawExamIds.stream().filter(Objects::nonNull).collect(Collectors.toSet())
+                : Set.of();
 
         if (matchedUserIds.isEmpty() && matchedExamIds.isEmpty()) {
             return new KeywordFilter(Set.of(), Set.of(), true);
         }
         return new KeywordFilter(matchedUserIds, matchedExamIds, false);
+    }
+
+    private static String escapeLike(String raw) {
+        return raw.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 
     private Specification<ExamSession> buildSpecification(

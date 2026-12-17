@@ -3,93 +3,78 @@ package com.vsatcompass.api.service.impl;
 import com.vsatcompass.api.dto.response.LeaderboardEntryResponse;
 import com.vsatcompass.api.dto.response.LeaderboardMeResponse;
 import com.vsatcompass.api.entity.User;
+import com.vsatcompass.api.entity.enums.UserStatus;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamSessionRepository;
+import com.vsatcompass.api.repository.UserLeaderboardRank;
 import com.vsatcompass.api.repository.UserRepository;
 import com.vsatcompass.api.repository.UserScoreAggregate;
 import com.vsatcompass.api.service.LeaderboardService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.util.Comparator;
+import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.function.Function;
-import java.util.stream.Collectors;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class LeaderboardServiceImpl implements LeaderboardService {
 
+    private static final int MIN_LIMIT = 1;
+    private static final int MAX_LIMIT = 100;
+
     private final ExamSessionRepository examSessionRepository;
     private final UserRepository userRepository;
 
     @Override
-    @Cacheable(value = "leaderboard", key = "#limit")
+    @Cacheable(value = "leaderboard", key = "'top:' + T(java.lang.Math).max(1, T(java.lang.Math).min(#limit, 100))")
     public List<LeaderboardEntryResponse> getTop(int limit) {
-        return buildRankedLeaderboard(examSessionRepository.aggregateScoresByUser(), limit);
+        int boundedLimit = clampLimit(limit);
+        return buildRankedLeaderboard(examSessionRepository.aggregateScoresByUser(boundedLimit), boundedLimit);
     }
 
     @Override
-    @Cacheable(value = "leaderboard", key = "'subject:' + #subjectId + ':' + #limit")
+    @Cacheable(value = "leaderboard", key = "'subject:' + (#subjectId != null ? #subjectId : 'all') + ':' + T(java.lang.Math).max(1, T(java.lang.Math).min(#limit, 100))")
     public List<LeaderboardEntryResponse> getSubjectLeaderboard(Long subjectId, int limit) {
+        int boundedLimit = clampLimit(limit);
         if (subjectId == null) {
-            return getTop(limit);
+            return buildRankedLeaderboard(examSessionRepository.aggregateScoresByUser(boundedLimit), boundedLimit);
         }
         return buildRankedLeaderboard(
-                examSessionRepository.aggregateScoresByUserAndSubject(subjectId, Pageable.unpaged()),
-                limit
+                examSessionRepository.aggregateScoresByUserAndSubject(subjectId, boundedLimit),
+                boundedLimit
         );
     }
 
     private List<LeaderboardEntryResponse> buildRankedLeaderboard(
             List<UserScoreAggregate> aggregates,
-            int limit
+            int boundedLimit
     ) {
-        int boundedLimit = Math.max(1, Math.min(limit, 100));
-
         if (aggregates == null || aggregates.isEmpty()) {
             return List.of();
         }
 
-        Map<Long, UserScoreAggregate> aggregatesByUser = aggregates
-                .stream()
-                .collect(Collectors.toMap(
-                        UserScoreAggregate::getUserId,
-                        Function.identity(),
-                        (a, b) -> a
-                ));
-
-        List<User> optInUsers = userRepository.findAllById(aggregatesByUser.keySet())
-                .stream()
-                .filter(u -> Boolean.TRUE.equals(u.getLeaderboardOptIn()))
-                .toList();
-
-        List<LeaderboardEntryResponse> ranked = optInUsers.stream()
-                .map(user -> toEntry(user, aggregatesByUser.get(user.getId())))
-                .filter(Objects::nonNull)
-                .sorted(buildRankComparator())
-                .limit(boundedLimit)
-                .toList();
-
-        // Stamp the 1-based rank on the limited list.
-        List<LeaderboardEntryResponse> withRank = new java.util.ArrayList<>(ranked.size());
-        for (int i = 0; i < ranked.size(); i++) {
-            LeaderboardEntryResponse e = ranked.get(i);
+        int size = Math.min(aggregates.size(), boundedLimit);
+        List<LeaderboardEntryResponse> withRank = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
+            UserScoreAggregate agg = aggregates.get(i);
+            if (agg == null) {
+                continue;
+            }
             withRank.add(LeaderboardEntryResponse.builder()
-                    .rank(i + 1)
-                    .userId(e.getUserId())
-                    .displayName(e.getDisplayName())
-                    .avatarUrl(e.getAvatarUrl())
-                    .totalScore(e.getTotalScore())
-                    .examCount(e.getExamCount())
+                    .rank(withRank.size() + 1)
+                    .userId(agg.getUserId())
+                    .displayName(agg.getFullName())
+                    .avatarUrl(agg.getAvatarUrl())
+                    .totalScore(roundScore(agg.getTotalScore()))
+                    .examCount(agg.getExamCount() != null ? agg.getExamCount() : 0L)
                     .build());
         }
         return withRank;
@@ -100,12 +85,20 @@ public class LeaderboardServiceImpl implements LeaderboardService {
         User user = requireUser(userId);
         boolean optedIn = Boolean.TRUE.equals(user.getLeaderboardOptIn());
         LeaderboardEntryResponse ownEntry = null;
-        if (optedIn) {
-            ownEntry = examSessionRepository.aggregateScoresByUser().stream()
-                    .filter(agg -> userId.equals(agg.getUserId()))
-                    .findFirst()
-                    .map(agg -> toEntry(user, agg))
-                    .orElse(null);
+        if (optedIn && user.getStatus() == UserStatus.ACTIVE) {
+            Optional<UserLeaderboardRank> rankOpt = examSessionRepository.findUserLeaderboardRank(userId);
+            if (rankOpt != null && rankOpt.isPresent()) {
+                UserLeaderboardRank r = rankOpt.get();
+                int resolvedRank = (r.getRank() != null && r.getRank() > 0) ? r.getRank() : 1;
+                ownEntry = LeaderboardEntryResponse.builder()
+                        .rank(resolvedRank)
+                        .userId(user.getId())
+                        .displayName(r.getFullName() != null ? r.getFullName() : user.getFullName())
+                        .avatarUrl(r.getAvatarUrl() != null ? r.getAvatarUrl() : user.getAvatarUrl())
+                        .totalScore(roundScore(r.getTotalScore()))
+                        .examCount(r.getExamCount() != null ? r.getExamCount() : 0L)
+                        .build();
+            }
         }
         return LeaderboardMeResponse.builder()
                 .optIn(optedIn)
@@ -119,7 +112,7 @@ public class LeaderboardServiceImpl implements LeaderboardService {
     public LeaderboardMeResponse setOptIn(Long userId, boolean optIn) {
         User user = requireUser(userId);
         user.setLeaderboardOptIn(optIn);
-        userRepository.save(user);
+        userRepository.saveAndFlush(user);
         return getMe(userId);
     }
 
@@ -131,29 +124,14 @@ public class LeaderboardServiceImpl implements LeaderboardService {
                 .orElseThrow(() -> AppException.notFound("User", userId));
     }
 
-    private LeaderboardEntryResponse toEntry(User user, UserScoreAggregate aggregate) {
-        if (user == null || aggregate == null) return null;
-        BigDecimal total = aggregate.getTotalScore();
-        long totalScore = total != null ? total.longValue() : 0L;
-        long examCount = aggregate.getExamCount() != null ? aggregate.getExamCount() : 0L;
-        return LeaderboardEntryResponse.builder()
-                .userId(user.getId())
-                .displayName(user.getFullName())
-                .avatarUrl(user.getAvatarUrl())
-                .totalScore(totalScore)
-                .examCount(examCount)
-                .build();
+    static int clampLimit(int limit) {
+        return Math.max(MIN_LIMIT, Math.min(limit, MAX_LIMIT));
     }
 
-    private Comparator<LeaderboardEntryResponse> buildRankComparator() {
-        return (a, b) -> {
-            int byScore = Long.compare(b.getTotalScore(), a.getTotalScore());     // desc
-            if (byScore != 0) return byScore;
-            int byCount = Long.compare(b.getExamCount(), a.getExamCount());       // desc
-            if (byCount != 0) return byCount;
-            String an = a.getDisplayName() == null ? "" : a.getDisplayName();
-            String bn = b.getDisplayName() == null ? "" : b.getDisplayName();
-            return an.compareToIgnoreCase(bn);                                    // asc
-        };
+    static long roundScore(BigDecimal total) {
+        if (total == null) {
+            return 0L;
+        }
+        return total.setScale(0, RoundingMode.HALF_UP).longValue();
     }
 }

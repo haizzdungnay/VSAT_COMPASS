@@ -51,6 +51,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -280,15 +281,11 @@ class SessionServiceTest {
 
         Question mcq = Question.builder().id(QUESTION_ID).questionCode("MCQ-1").questionType(QuestionType.SINGLE_CHOICE).build();
         Question tf = Question.builder().id(SECOND_QUESTION_ID).questionCode("TF-1").questionType(QuestionType.TRUE_FALSE).build();
-        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(mcq));
-        when(questionRepository.findById(SECOND_QUESTION_ID)).thenReturn(Optional.of(tf));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+        when(questionRepository.findAllById(anyCollection())).thenReturn(List.of(mcq, tf));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(anyCollection()))
                 .thenReturn(List.of(
                         option(301L, QUESTION_ID, true, 1),
-                        option(302L, QUESTION_ID, false, 2)
-                ));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(SECOND_QUESTION_ID))
-                .thenReturn(List.of(
+                        option(302L, QUESTION_ID, false, 2),
                         QuestionOption.builder().id(401L).questionId(SECOND_QUESTION_ID).optionLabel("a").isCorrect(true).displayOrder(1).build(),
                         QuestionOption.builder().id(402L).questionId(SECOND_QUESTION_ID).optionLabel("b").isCorrect(false).displayOrder(2).build(),
                         QuestionOption.builder().id(403L).questionId(SECOND_QUESTION_ID).optionLabel("c").isCorrect(true).displayOrder(3).build(),
@@ -312,6 +309,7 @@ class SessionServiceTest {
         assertThat(info.getScore()).isEqualByComparingTo(new BigDecimal("25.00"));
         assertThat(info.getCorrectCount()).isEqualTo(0);
         assertThat(info.getTotalQuestions()).isEqualTo(2);
+        assertThat(info.getOrderedQuestionIds()).containsExactly(QUESTION_ID, SECOND_QUESTION_ID);
         assertThat(info.getTimeSpentSeconds()).isBetween(1800, 1805);
 
         ArgumentCaptor<ExamSession> cap = ArgumentCaptor.forClass(ExamSession.class);
@@ -337,17 +335,15 @@ class SessionServiceTest {
                         examQuestion(QUESTION_ID, 1),
                         examQuestion(SECOND_QUESTION_ID, 2)
                 ));
-        when(questionRepository.findById(QUESTION_ID))
-                .thenReturn(Optional.of(Question.builder().id(QUESTION_ID).questionType(QuestionType.MATCHING).build()));
-        when(questionRepository.findById(SECOND_QUESTION_ID))
-                .thenReturn(Optional.of(Question.builder().id(SECOND_QUESTION_ID).questionType(QuestionType.SHORT_ANSWER).build()));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+        when(questionRepository.findAllById(anyCollection()))
+                .thenReturn(List.of(
+                        Question.builder().id(QUESTION_ID).questionType(QuestionType.MATCHING).build(),
+                        Question.builder().id(SECOND_QUESTION_ID).questionType(QuestionType.SHORT_ANSWER).build()
+                ));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(anyCollection()))
                 .thenReturn(List.of(
                         QuestionOption.builder().id(301L).questionId(QUESTION_ID).optionLabel("1").optionText("P1 ⇄ A").isCorrect(true).displayOrder(1).build(),
-                        QuestionOption.builder().id(302L).questionId(QUESTION_ID).optionLabel("2").optionText("P2 ⇄ B").isCorrect(true).displayOrder(2).build()
-                ));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(SECOND_QUESTION_ID))
-                .thenReturn(List.of(
+                        QuestionOption.builder().id(302L).questionId(QUESTION_ID).optionLabel("2").optionText("P2 ⇄ B").isCorrect(true).displayOrder(2).build(),
                         QuestionOption.builder().id(401L).questionId(SECOND_QUESTION_ID).optionLabel("Đáp án").optionText("12.5").isCorrect(true).displayOrder(1).build()
                 ));
 
@@ -382,9 +378,9 @@ class SessionServiceTest {
         when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
         when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
                 .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
-        when(questionRepository.findById(QUESTION_ID))
-                .thenReturn(Optional.of(Question.builder().id(QUESTION_ID).questionType(QuestionType.SINGLE_CHOICE).build()));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+        when(questionRepository.findAllById(anyCollection()))
+                .thenReturn(List.of(Question.builder().id(QUESTION_ID).questionType(QuestionType.SINGLE_CHOICE).build()));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(anyCollection()))
                 .thenReturn(List.of(option(301L, QUESTION_ID, true, 1)));
 
         SessionRequest.ClientSubmit request = submitReq(10.0, 0, 1, 1800);
@@ -517,8 +513,8 @@ class SessionServiceTest {
     @DisplayName("getQuestionForSession: happy path returns content and options without answer keys")
     void getQuestionForSession_happyPath_returnsQuestionContent() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 3)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 3)));
         when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(question(QUESTION_ID, "Hidden explanation")));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
                 .thenReturn(List.of(
@@ -574,9 +570,10 @@ class SessionServiceTest {
     void getQuestionForSession_submittedSession_allowed() {
         inProgressSession.setStatus(SessionStatus.SUBMITTED);
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
-        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(question(QUESTION_ID, "Exp")));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
+        when(questionRepository.findById(QUESTION_ID))
+                .thenReturn(Optional.of(question(QUESTION_ID, "Exp")));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
                 .thenReturn(List.of(option(301L, QUESTION_ID, true, 1)));
 
@@ -590,8 +587,8 @@ class SessionServiceTest {
     void getQuestionForSession_timedOutSession_returnsContent() {
         inProgressSession.setStatus(SessionStatus.TIMED_OUT);
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
         when(questionRepository.findById(QUESTION_ID))
                 .thenReturn(Optional.of(question(QUESTION_ID, "Explanation")));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
@@ -612,8 +609,8 @@ class SessionServiceTest {
     @DisplayName("getQuestionForSession: question outside session exam throws RESOURCE_NOT_FOUND")
     void getQuestionForSession_questionNotInExam_throwsNotFound() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(SECOND_QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> sessionService.getQuestionForSession(SESSION_ID, QUESTION_ID, USER_ID))
                 .isInstanceOfSatisfying(AppException.class, ex -> {
@@ -648,17 +645,16 @@ class SessionServiceTest {
                         examQuestion(QUESTION_ID, 1),
                         examQuestion(SECOND_QUESTION_ID, 2)
                 ));
-        when(questionRepository.findById(QUESTION_ID))
-                .thenReturn(Optional.of(question(QUESTION_ID, "Because A")));
-        when(questionRepository.findById(SECOND_QUESTION_ID))
-                .thenReturn(Optional.of(question(SECOND_QUESTION_ID, "Because B and C")));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+        when(questionRepository.findAllById(List.of(QUESTION_ID, SECOND_QUESTION_ID)))
+                .thenReturn(List.of(
+                        question(QUESTION_ID, "Because A"),
+                        question(SECOND_QUESTION_ID, "Because B and C")
+                ));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(
+                List.of(QUESTION_ID, SECOND_QUESTION_ID)))
                 .thenReturn(List.of(
                         option(301L, QUESTION_ID, true, 1),
-                        option(302L, QUESTION_ID, false, 2)
-                ));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(SECOND_QUESTION_ID))
-                .thenReturn(List.of(
+                        option(302L, QUESTION_ID, false, 2),
                         option(401L, SECOND_QUESTION_ID, true, 1),
                         option(402L, SECOND_QUESTION_ID, true, 2),
                         option(403L, SECOND_QUESTION_ID, false, 3)
@@ -737,8 +733,9 @@ class SessionServiceTest {
         window.setResultsReleased(true);
         when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
                 .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
-        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(question(QUESTION_ID, "Exp")));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+        when(questionRepository.findAllById(List.of(QUESTION_ID)))
+                .thenReturn(List.of(question(QUESTION_ID, "Exp")));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(List.of(QUESTION_ID)))
                 .thenReturn(List.of(option(301L, QUESTION_ID, true, 1)));
 
         SessionAnswerKeysResponse res = sessionService.getAnswerKeysForSession(SESSION_ID, USER_ID);
@@ -767,8 +764,8 @@ class SessionServiceTest {
     @DisplayName("submitAnswer: happy path persists a single answer row and updates answeredCount")
     void submitAnswer_happyPath_persistsRow() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
                 .thenReturn(List.of(option(301L, QUESTION_ID, true, 1)));
         when(sessionAnswerRepository.findBySessionIdAndQuestionId(SESSION_ID, QUESTION_ID))
@@ -801,8 +798,8 @@ class SessionServiceTest {
     @DisplayName("submitAnswer: second submission for the same question replaces the previous row (idempotent)")
     void submitAnswer_idempotent_replacesExistingRow() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
                 .thenReturn(List.of(
                         option(301L, QUESTION_ID, true, 1),
@@ -839,8 +836,8 @@ class SessionServiceTest {
     @DisplayName("submitAnswer: option not belonging to the question throws BAD_REQUEST")
     void submitAnswer_optionOutOfScope_throwsBadRequest() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
                 .thenReturn(List.of(option(301L, QUESTION_ID, true, 1)));
 
@@ -902,6 +899,7 @@ class SessionServiceTest {
         assertThat(info.getCorrectCount()).isEqualTo(1);
         assertThat(info.getTotalQuestions()).isEqualTo(2);
         assertThat(info.getScorePercentage()).isEqualByComparingTo(BigDecimal.valueOf(50.00));
+        assertThat(info.getOrderedQuestionIds()).containsExactly(QUESTION_ID, SECOND_QUESTION_ID);
         assertThat(info.getSubmittedAt()).isNotNull();
 
         ArgumentCaptor<ExamSession> cap = ArgumentCaptor.forClass(ExamSession.class);
@@ -989,8 +987,8 @@ class SessionServiceTest {
     @DisplayName("submitAnswer: TRUE_FALSE payload evaluates propositions and awards V-SAT tiered points")
     void submitAnswer_trueFalsePayload_scoresTieredPoints() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
 
         Question tfQuestion = Question.builder()
                 .id(QUESTION_ID)
@@ -1030,8 +1028,8 @@ class SessionServiceTest {
     @DisplayName("submitAnswer: MATCHING payload evaluates paired items")
     void submitAnswer_matchingPayload_scoresPairs() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
 
         Question matchQuestion = Question.builder()
                 .id(QUESTION_ID)
@@ -1069,8 +1067,8 @@ class SessionServiceTest {
     @DisplayName("submitAnswer: SHORT_ANSWER payload evaluates numeric string value")
     void submitAnswer_shortAnswerPayload_evaluatesValue() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
 
         Question saQuestion = Question.builder()
                 .id(QUESTION_ID)
@@ -1106,8 +1104,8 @@ class SessionServiceTest {
     @DisplayName("getQuestionForSession: MATCHING question hides answer key after arrow and populates matchingChoices")
     void getQuestionForSession_matchingQuestion_hidesAnswerKeyAndPopulatesChoices() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
 
         Question matchQuestion = Question.builder()
                 .id(QUESTION_ID)
@@ -1148,8 +1146,8 @@ class SessionServiceTest {
     @DisplayName("submitAnswer: MATCHING does not falsely match C in CỘT")
     void submitAnswer_matchingPayload_doesNotFalselyMatchCInCot() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
 
         Question matchQuestion = Question.builder()
                 .id(QUESTION_ID)
@@ -1186,8 +1184,8 @@ class SessionServiceTest {
     @DisplayName("submitAnswer: MATCHING with empty options awards 0 points")
     void submitAnswer_matchingEmptyOptions_awardsZeroPoints() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
 
         Question matchQuestion = Question.builder()
                 .id(QUESTION_ID)
@@ -1237,21 +1235,15 @@ class SessionServiceTest {
         Question saQ = Question.builder().id(saQuestionId).questionCode("SA-1").questionType(QuestionType.SHORT_ANSWER).explanation("SA exp").build();
         Question matchQ = Question.builder().id(matchQuestionId).questionCode("MATCH-1").questionType(QuestionType.MATCHING).explanation("Match exp").build();
 
-        when(questionRepository.findById(tfQuestionId)).thenReturn(Optional.of(tfQ));
-        when(questionRepository.findById(saQuestionId)).thenReturn(Optional.of(saQ));
-        when(questionRepository.findById(matchQuestionId)).thenReturn(Optional.of(matchQ));
+        when(questionRepository.findAllById(List.of(tfQuestionId, saQuestionId, matchQuestionId)))
+                .thenReturn(List.of(tfQ, saQ, matchQ));
 
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(tfQuestionId))
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(
+                List.of(tfQuestionId, saQuestionId, matchQuestionId)))
                 .thenReturn(List.of(
                         QuestionOption.builder().id(1L).questionId(tfQuestionId).optionLabel("a").isCorrect(true).displayOrder(1).build(),
-                        QuestionOption.builder().id(2L).questionId(tfQuestionId).optionLabel("b").isCorrect(false).displayOrder(2).build()
-                ));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(saQuestionId))
-                .thenReturn(List.of(
-                        QuestionOption.builder().id(3L).questionId(saQuestionId).optionLabel("Đáp án").optionText("42").isCorrect(true).displayOrder(1).build()
-                ));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(matchQuestionId))
-                .thenReturn(List.of(
+                        QuestionOption.builder().id(2L).questionId(tfQuestionId).optionLabel("b").isCorrect(false).displayOrder(2).build(),
+                        QuestionOption.builder().id(3L).questionId(saQuestionId).optionLabel("Đáp án").optionText("42").isCorrect(true).displayOrder(1).build(),
                         QuestionOption.builder().id(4L).questionId(matchQuestionId).optionLabel("1").optionText("Ý 1 ⇄ Cột 2: B").isCorrect(true).displayOrder(1).build(),
                         QuestionOption.builder().id(5L).questionId(matchQuestionId).optionLabel("2").optionText("Ý 2 ⇄ D").isCorrect(true).displayOrder(2).build()
                 ));
@@ -1280,8 +1272,8 @@ class SessionServiceTest {
     @DisplayName("submitAnswer: empty payload and null selectedOptionId deletes existing answer and updates answeredCount")
     void submitAnswer_emptyPayload_deletesExistingAnswerAndUpdatesCount() {
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
 
         SessionAnswer existing = SessionAnswer.builder()
                 .id(999L)
@@ -1362,8 +1354,7 @@ class SessionServiceTest {
     @DisplayName("recordAudioPlay: increments playCount and throws 409 when exceeding maxPlays")
     void recordAudioPlay_incrementsAndEnforcesMaxPlays() {
         when(examSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.existsByExamIdAndQuestionId(EXAM_ID, QUESTION_ID)).thenReturn(true);
         when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(question(QUESTION_ID, "Exp")));
         when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -1395,8 +1386,7 @@ class SessionServiceTest {
     @DisplayName("recordAudioPlay: rejects audioKey not belonging to exam with 404")
     void recordAudioPlay_audioKeyNotInExam_throwsNotFound() {
         when(examSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
-                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examQuestionRepository.existsByExamIdAndQuestionId(EXAM_ID, SECOND_QUESTION_ID)).thenReturn(false);
 
         // Question key not in exam
         SessionRequest.RecordAudioPlay reqQ = SessionRequest.RecordAudioPlay.builder()
@@ -1413,7 +1403,7 @@ class SessionServiceTest {
                 .audioKey("g:999")
                 .build();
 
-        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(question(QUESTION_ID, "Exp")));
+        when(examQuestionRepository.existsByExamIdAndQuestionGroupId(EXAM_ID, 999L)).thenReturn(false);
 
         assertThatThrownBy(() -> sessionService.recordAudioPlay(SESSION_ID, USER_ID, reqG))
                 .isInstanceOfSatisfying(AppException.class, ex -> {
@@ -1447,12 +1437,12 @@ class SessionServiceTest {
                 .questionCode("SA-201")
                 .questionType(QuestionType.SHORT_ANSWER)
                 .build();
-        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(mcq));
-        when(questionRepository.findById(SECOND_QUESTION_ID)).thenReturn(Optional.of(sa));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
-                .thenReturn(List.of(QuestionOption.builder().id(1001L).questionId(QUESTION_ID).optionLabel("A").isCorrect(true).build()));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(SECOND_QUESTION_ID))
-                .thenReturn(List.of(QuestionOption.builder().id(2001L).questionId(SECOND_QUESTION_ID).optionLabel("A").optionText("42").isCorrect(true).build()));
+        when(questionRepository.findAllById(anyCollection())).thenReturn(List.of(mcq, sa));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(anyCollection()))
+                .thenReturn(List.of(
+                        QuestionOption.builder().id(1001L).questionId(QUESTION_ID).optionLabel("A").isCorrect(true).build(),
+                        QuestionOption.builder().id(2001L).questionId(SECOND_QUESTION_ID).optionLabel("A").optionText("42").isCorrect(true).build()
+                ));
         when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
 
         SessionRequest.ClientSubmit.ClientSubmitAnswer badMcq = new SessionRequest.ClientSubmit.ClientSubmitAnswer();
@@ -1548,10 +1538,10 @@ class SessionServiceTest {
                 .thenReturn(List.of(examQuestion(SECOND_QUESTION_ID, 1)));
         when(examRepo.findById(EXAM_ID)).thenReturn(Optional.of(exam));
         when(spRepo.findById(88L)).thenReturn(Optional.of(customProfile));
-        when(questionRepository.findById(SECOND_QUESTION_ID)).thenReturn(Optional.of(saQ));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(SECOND_QUESTION_ID))
+        when(questionRepository.findAllById(anyCollection())).thenReturn(List.of(saQ));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(anyCollection()))
                 .thenReturn(List.of());
-        when(saRepo.findById(SECOND_QUESTION_ID)).thenReturn(Optional.of(saKey));
+        when(saRepo.findAllById(anyCollection())).thenReturn(List.of(saKey));
         when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
 
         SessionRequest.ClientSubmit req = new SessionRequest.ClientSubmit();
@@ -1659,8 +1649,9 @@ class SessionServiceTest {
         when(examWindowRepository.findById(79L)).thenReturn(Optional.of(window));
         when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
                 .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
-        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(question(QUESTION_ID, "Exp")));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+        when(questionRepository.findAllById(List.of(QUESTION_ID)))
+                .thenReturn(List.of(question(QUESTION_ID, "Exp")));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(List.of(QUESTION_ID)))
                 .thenReturn(List.of(option(1L, QUESTION_ID, true, 1)));
 
         SessionResponse.SessionInfo locked = sessionService.getSessionResult(SESSION_ID, USER_ID);
@@ -1730,8 +1721,15 @@ class SessionServiceTest {
         ExamQuestion eq2 = examQuestion(SECOND_QUESTION_ID, 2); // id 1201
 
         when(variantRepo.findByExamIdOrderByVariantCodeAsc(EXAM_ID)).thenReturn(List.of(v101, v102));
-        when(vqRepo.countByVariantId(301L)).thenReturn(2L);
-        when(vqRepo.countByVariantId(302L)).thenReturn(2L);
+        com.vsatcompass.api.repository.ExamVariantQuestionRepository.VariantQuestionCount vc301 =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantQuestionRepository.VariantQuestionCount.class);
+        when(vc301.getVariantId()).thenReturn(301L);
+        when(vc301.getCount()).thenReturn(2L);
+        com.vsatcompass.api.repository.ExamVariantQuestionRepository.VariantQuestionCount vc302 =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantQuestionRepository.VariantQuestionCount.class);
+        when(vc302.getVariantId()).thenReturn(302L);
+        when(vc302.getCount()).thenReturn(2L);
+        when(vqRepo.countByVariantIds(List.of(301L, 302L))).thenReturn(List.of(vc301, vc302));
         when(examSessionRepository.countByExamId(EXAM_ID)).thenReturn(1L); // userId=7 + 1 = 8 % 2 = 0 -> v101
         when(variantRepo.findById(301L)).thenReturn(Optional.of(v101));
         when(vqRepo.findByVariantIdOrderByQuestionOrderAsc(301L)).thenReturn(List.of(
@@ -1748,6 +1746,8 @@ class SessionServiceTest {
         assertThat(info.getVariantId()).isEqualTo(301L);
         assertThat(info.getVariantCode()).isEqualTo("101");
         assertThat(info.getOrderedQuestionIds()).containsExactly(SECOND_QUESTION_ID, QUESTION_ID);
+        verify(vqRepo).countByVariantIds(List.of(301L, 302L));
+        verify(vqRepo, never()).countByVariantId(any());
     }
 
     @Test
@@ -1768,7 +1768,7 @@ class SessionServiceTest {
         );
 
         when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID)).thenReturn(List.of(eqMcq));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID)).thenReturn(Optional.of(eqMcq));
         when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(qMcq));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID)).thenReturn(opts);
         when(vqRepo.findByVariantIdAndExamQuestionId(301L, eqMcq.getId())).thenReturn(Optional.of(
@@ -2004,6 +2004,310 @@ class SessionServiceTest {
         SessionResponse.SessionInfo started = sessionService.startSession(USER_ID, req);
         assertThat(started.getId()).isEqualTo(888L);
         verify(entitlementService).consumeExamAccessIfPaid(USER_ID, paidExam);
+    }
+
+    @Test
+    @DisplayName("P1-1: getAnswerKeysForSession reads QuestionShortAnswerKey when options are empty")
+    void getAnswerKeysForSession_readsShortAnswerKeyTable() {
+        var saKeyRepo = org.mockito.Mockito.mock(com.vsatcompass.api.repository.QuestionShortAnswerKeyRepository.class);
+        ReflectionTestUtils.setField(sessionService, "questionShortAnswerKeyRepository", saKeyRepo);
+
+        inProgressSession.setStatus(SessionStatus.SUBMITTED);
+        Question saQ = Question.builder()
+                .id(QUESTION_ID).questionCode("SA-KEY").questionType(QuestionType.SHORT_ANSWER)
+                .explanation("From key table").build();
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(questionRepository.findAllById(List.of(QUESTION_ID))).thenReturn(List.of(saQ));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(List.of(QUESTION_ID)))
+                .thenReturn(List.of());
+        when(saKeyRepo.findAllById(List.of(QUESTION_ID)))
+                .thenReturn(List.of(com.vsatcompass.api.entity.QuestionShortAnswerKey.builder()
+                        .questionId(QUESTION_ID).acceptedAnswers(List.of("3.14")).build()));
+
+        SessionAnswerKeysResponse res = sessionService.getAnswerKeysForSession(SESSION_ID, USER_ID);
+        assertThat(res.getQuestions()).hasSize(1);
+        assertThat(res.getQuestions().get(0).getCorrectShortAnswer()).isEqualTo("3.14");
+    }
+
+    @Test
+    @DisplayName("P1-1: TRUE_FALSE strict boolean parsing does not award credit for blank or garbage tokens")
+    void submitAnswer_trueFalseRejectsBlankAndGarbageTokens() {
+        Question tfQ = Question.builder()
+                .id(QUESTION_ID).questionCode("TF-STRICT").questionType(QuestionType.TRUE_FALSE).build();
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
+        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(tfQ));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+                .thenReturn(List.of(
+                        QuestionOption.builder().id(1L).questionId(QUESTION_ID).optionLabel("a").isCorrect(false).displayOrder(1).build(),
+                        QuestionOption.builder().id(2L).questionId(QUESTION_ID).optionLabel("b").isCorrect(false).displayOrder(2).build()
+                ));
+        when(sessionAnswerRepository.findBySessionIdAndQuestionId(SESSION_ID, QUESTION_ID)).thenReturn(Optional.empty());
+        when(sessionAnswerRepository.save(any(SessionAnswer.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(sessionAnswerRepository.countBySessionId(SESSION_ID)).thenReturn(1L);
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SessionRequest.SubmitAnswer req = new SessionRequest.SubmitAnswer();
+        req.setQuestionId(QUESTION_ID);
+        req.setAnswerPayload(Map.of("a", "", "b", "garbage_value"));
+
+        sessionService.submitAnswer(USER_ID, SESSION_ID, req);
+
+        ArgumentCaptor<SessionAnswer> ansCap = ArgumentCaptor.forClass(SessionAnswer.class);
+        verify(sessionAnswerRepository).save(ansCap.capture());
+        assertThat(ansCap.getValue().getCorrectSubitems()).isZero();
+        assertThat(ansCap.getValue().getRawPointsAwarded()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("P1-1: serverSubmit rejects submission past deadline+grace and clientSubmit rejects empty exam")
+    void submit_enforcesServerDeadlineAndNonEmptyExam() {
+        inProgressSession.setDeadlineAt(OffsetDateTime.now().minusMinutes(5));
+        when(examSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+
+        assertThatThrownBy(() -> sessionService.serverSubmit(USER_ID, SESSION_ID))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getCode()).isEqualTo("INVALID_STATE"));
+
+        inProgressSession.setDeadlineAt(OffsetDateTime.now().plusMinutes(30));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID)).thenReturn(List.of());
+        SessionRequest.ClientSubmit emptySubmit = new SessionRequest.ClientSubmit();
+        emptySubmit.setAnswers(List.of());
+
+        assertThatThrownBy(() -> sessionService.clientSubmit(USER_ID, SESSION_ID, emptySubmit))
+                .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    @DisplayName("P1-1 & P2-4: recordViolation evicts leaderboard cache ONLY on auto-submit (violation 3)")
+    void recordViolation_evictsLeaderboardOnlyOnAutoSubmit() {
+        org.springframework.cache.CacheManager cacheManager = org.mockito.Mockito.mock(org.springframework.cache.CacheManager.class);
+        org.springframework.cache.Cache lbCache = org.mockito.Mockito.mock(org.springframework.cache.Cache.class);
+        when(cacheManager.getCache("leaderboard")).thenReturn(lbCache);
+        ReflectionTestUtils.setField(sessionService, "cacheManager", cacheManager);
+
+        inProgressSession.setViolationCount(0);
+        when(examSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SessionRequest.RecordViolation req = new SessionRequest.RecordViolation();
+        req.setViolationType("TAB_SWITCH");
+
+        // Violation 1 & 2: no cache eviction
+        sessionService.recordViolation(USER_ID, SESSION_ID, req);
+        sessionService.recordViolation(USER_ID, SESSION_ID, req);
+        verify(lbCache, never()).clear();
+
+        // Violation 3: auto-submit triggers leaderboard eviction
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(sessionAnswerRepository.findBySessionId(SESSION_ID)).thenReturn(List.of());
+
+        SessionResponse.ViolationResult v3 = sessionService.recordViolation(USER_ID, SESSION_ID, req);
+        assertThat(v3.getAutoSubmitted()).isTrue();
+        verify(lbCache).clear();
+    }
+
+    @Test
+    @DisplayName("P1-1: reorderMcqOptions preserves imageUrl on shuffled variant options")
+    void getQuestionForSession_variantReorderPreservesOptionImageUrl() {
+        com.vsatcompass.api.repository.ExamVariantQuestionRepository variantQuestionRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantQuestionRepository.class);
+        ReflectionTestUtils.setField(sessionService, "examVariantQuestionRepository", variantQuestionRepo);
+
+        inProgressSession.setVariantId(77L);
+        ExamQuestion eq = examQuestion(QUESTION_ID, 1);
+        com.vsatcompass.api.entity.ExamVariantQuestion vq = com.vsatcompass.api.entity.ExamVariantQuestion.builder()
+                .id(1L).variantId(77L).examQuestionId(eq.getId()).questionOrder(1)
+                .optionOrder(List.of(302L, 301L))
+                .build();
+        QuestionOption opt1 = QuestionOption.builder()
+                .id(301L).questionId(QUESTION_ID).optionLabel("A").optionText("First")
+                .imageUrl("https://cdn.vsatcompass.vn/opt1.png").isCorrect(true).displayOrder(1).build();
+        QuestionOption opt2 = QuestionOption.builder()
+                .id(302L).questionId(QUESTION_ID).optionLabel("B").optionText("Second")
+                .imageUrl("https://cdn.vsatcompass.vn/opt2.png").isCorrect(false).displayOrder(2).build();
+
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(eq));
+        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(question(QUESTION_ID, "Exp")));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+                .thenReturn(List.of(opt1, opt2));
+        when(variantQuestionRepo.findByVariantIdAndExamQuestionId(77L, eq.getId())).thenReturn(Optional.of(vq));
+
+        SessionQuestionContentResponse res = sessionService.getQuestionForSession(SESSION_ID, QUESTION_ID, USER_ID);
+        assertThat(res.getOptions()).hasSize(2);
+        assertThat(res.getOptions().get(0).getId()).isEqualTo(302L);
+        assertThat(res.getOptions().get(0).getOptionLabel()).isEqualTo("A");
+        assertThat(res.getOptions().get(0).getImageUrl()).isEqualTo("https://cdn.vsatcompass.vn/opt2.png");
+        assertThat(res.getOptions().get(1).getId()).isEqualTo(301L);
+        assertThat(res.getOptions().get(1).getOptionLabel()).isEqualTo("B");
+        assertThat(res.getOptions().get(1).getImageUrl()).isEqualTo("https://cdn.vsatcompass.vn/opt1.png");
+    }
+
+    @Test
+    @DisplayName("P2-4: startSession accepts and sanitizes deviceType")
+    void startSession_sanitizesDeviceType() {
+        SessionRequest.StartSession req = startReq(EXAM_ID, "PRACTICE", 10);
+        req.setDeviceType("  web ");
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> {
+            ExamSession s = inv.getArgument(0);
+            s.setId(901L);
+            return s;
+        });
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID)).thenReturn(List.of());
+
+        sessionService.startSession(USER_ID, req);
+        ArgumentCaptor<ExamSession> cap = ArgumentCaptor.forClass(ExamSession.class);
+        verify(examSessionRepository).save(cap.capture());
+        assertThat(cap.getValue().getDeviceType()).isEqualTo("WEB");
+    }
+
+    @Test
+    @DisplayName("P2-7: TRUE_FALSE numeric boolean parsing accepts exact 0/1 and rejects fractional numbers like 0.5 or 1.9")
+    void submitAnswer_trueFalseRejectsFractionalNumbers() {
+        Question tfQ = Question.builder()
+                .id(QUESTION_ID).questionCode("TF-FRAC").questionType(QuestionType.TRUE_FALSE).build();
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdAndQuestionId(EXAM_ID, QUESTION_ID))
+                .thenReturn(Optional.of(examQuestion(QUESTION_ID, 1)));
+        when(questionRepository.findById(QUESTION_ID)).thenReturn(Optional.of(tfQ));
+        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(QUESTION_ID))
+                .thenReturn(List.of(
+                        QuestionOption.builder().id(1L).questionId(QUESTION_ID).optionLabel("a").isCorrect(false).displayOrder(1).build(),
+                        QuestionOption.builder().id(2L).questionId(QUESTION_ID).optionLabel("b").isCorrect(true).displayOrder(2).build(),
+                        QuestionOption.builder().id(3L).questionId(QUESTION_ID).optionLabel("c").isCorrect(false).displayOrder(3).build(),
+                        QuestionOption.builder().id(4L).questionId(QUESTION_ID).optionLabel("d").isCorrect(true).displayOrder(4).build()
+                ));
+        when(sessionAnswerRepository.findBySessionIdAndQuestionId(SESSION_ID, QUESTION_ID)).thenReturn(Optional.empty());
+        when(sessionAnswerRepository.save(any(SessionAnswer.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(sessionAnswerRepository.countBySessionId(SESSION_ID)).thenReturn(1L);
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SessionRequest.SubmitAnswer req = new SessionRequest.SubmitAnswer();
+        req.setQuestionId(QUESTION_ID);
+        // a=0.5 (invalid -> ignored), b=1.9 (invalid -> ignored), c=0.0 (exact 0 -> false -> matches), d=1 (exact 1 -> true -> matches)
+        req.setAnswerPayload(Map.of("a", 0.5, "b", 1.9, "c", 0.0, "d", 1));
+
+        sessionService.submitAnswer(USER_ID, SESSION_ID, req);
+
+        ArgumentCaptor<SessionAnswer> ansCap = ArgumentCaptor.forClass(SessionAnswer.class);
+        verify(sessionAnswerRepository).save(ansCap.capture());
+        assertThat(ansCap.getValue().getCorrectSubitems()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("P1-1: finalizeTimedOutSession preserves allowOffline=true session within 24h sync grace and times out after 24h")
+    void finalizeTimedOutSession_respectsAllowOffline24hGrace() {
+        com.vsatcompass.api.entity.ExamWindow offlineWindow = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(88L)
+                .examId(EXAM_ID)
+                .allowOffline(true)
+                .endAt(OffsetDateTime.now().minusMinutes(5))
+                .build();
+        inProgressSession.setExamWindowId(88L);
+        inProgressSession.setDeadlineAt(OffsetDateTime.now().minusMinutes(5));
+
+        when(examSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examWindowRepository.findById(88L)).thenReturn(Optional.of(offlineWindow));
+
+        // 5 minutes past deadline/endAt: MUST NOT be killed because allowOffline=true grants 24h sync grace
+        boolean killedAt5Min = sessionService.finalizeTimedOutSession(SESSION_ID);
+        assertThat(killedAt5Min).isFalse();
+        assertThat(inProgressSession.getStatus()).isEqualTo(SessionStatus.IN_PROGRESS);
+        verify(examSessionRepository, never()).save(any());
+
+        // 25 hours past endAt: MUST be finalized as TIMED_OUT
+        offlineWindow.setEndAt(OffsetDateTime.now().minusHours(25));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(sessionAnswerRepository.findBySessionId(SESSION_ID)).thenReturn(List.of());
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        boolean killedAt25Hours = sessionService.finalizeTimedOutSession(SESSION_ID);
+        assertThat(killedAt25Hours).isTrue();
+        assertThat(inProgressSession.getStatus()).isEqualTo(SessionStatus.TIMED_OUT);
+    }
+
+    @Test
+    @DisplayName("P2-3: clientSubmit with allowOffline=true and null endAt falls back to deadlineAt + 24h")
+    void clientSubmit_allowOfflineNullEndAt_fallsBackToDeadlinePlus24h() {
+        com.vsatcompass.api.entity.ExamWindow openEndedOfflineWindow = com.vsatcompass.api.entity.ExamWindow.builder()
+                .id(89L)
+                .examId(EXAM_ID)
+                .allowOffline(true)
+                .endAt(null)
+                .build();
+
+        inProgressSession.setExamWindowId(89L);
+        inProgressSession.setDeadlineAt(OffsetDateTime.now().minusHours(25));
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examWindowRepository.findById(89L)).thenReturn(Optional.of(openEndedOfflineWindow));
+
+        SessionRequest.ClientSubmit req = new SessionRequest.ClientSubmit();
+        req.setAnswers(List.of());
+
+        assertThatThrownBy(() -> sessionService.clientSubmit(USER_ID, SESSION_ID, req))
+                .isInstanceOfSatisfying(AppException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(ex.getMessage()).contains("offline");
+                });
+
+        // Within 24h of deadlineAt (e.g. 2h past deadline), offline sync succeeds
+        inProgressSession.setDeadlineAt(OffsetDateTime.now().minusHours(2));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(QUESTION_ID, 1)));
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SessionResponse.SessionInfo synced = sessionService.clientSubmit(USER_ID, SESSION_ID, req);
+        assertThat(synced.getStatus()).isEqualTo("SUBMITTED");
+    }
+
+    @Test
+    @DisplayName("P2-6: clientSubmit does not trigger fallback findById per legacy SHORT_ANSWER question missing short_answer_keys row")
+    void clientSubmit_legacyShortAnswerWithoutKeyRow_avoidsFallbackFindById() {
+        com.vsatcompass.api.repository.QuestionShortAnswerKeyRepository saRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.QuestionShortAnswerKeyRepository.class);
+        ReflectionTestUtils.setField(sessionService, "questionShortAnswerKeyRepository", saRepo);
+
+        Question legacySa = Question.builder()
+                .id(SECOND_QUESTION_ID)
+                .questionType(QuestionType.SHORT_ANSWER)
+                .build();
+        QuestionOption legacyOpt = QuestionOption.builder()
+                .id(401L)
+                .questionId(SECOND_QUESTION_ID)
+                .optionLabel("Đáp án")
+                .optionText("42")
+                .isCorrect(true)
+                .displayOrder(1)
+                .build();
+
+        when(examSessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(inProgressSession));
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(EXAM_ID))
+                .thenReturn(List.of(examQuestion(SECOND_QUESTION_ID, 1)));
+        when(questionRepository.findAllById(anyCollection())).thenReturn(List.of(legacySa));
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(anyCollection()))
+                .thenReturn(List.of(legacyOpt));
+        when(saRepo.findAllById(anyCollection())).thenReturn(List.of());
+        when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SessionRequest.ClientSubmit req = new SessionRequest.ClientSubmit();
+        SessionRequest.ClientSubmit.ClientSubmitAnswer ans = new SessionRequest.ClientSubmit.ClientSubmitAnswer();
+        ans.setQuestionId(SECOND_QUESTION_ID);
+        ans.setAnswerPayload(Map.of("value", "42"));
+        req.setAnswers(List.of(ans));
+        req.setTimeSpentSeconds(30);
+
+        SessionResponse.SessionInfo info = sessionService.clientSubmit(USER_ID, SESSION_ID, req);
+
+        assertThat(info.getCorrectCount()).isEqualTo(1);
+        assertThat(info.getRawScore()).isEqualByComparingTo("6.0");
+        verify(saRepo).findAllById(List.of(SECOND_QUESTION_ID));
+        verify(saRepo, never()).findById(any());
     }
 
     private void assertQuestionContentStatusRejected(SessionStatus status) {

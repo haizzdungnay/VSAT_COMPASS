@@ -288,4 +288,144 @@ class RateLimitFilterTest {
         filter.doFilter(cpBlocked, cpRes, new MockFilterChain());
         assertThat(cpRes.getStatus()).isEqualTo(429);
     }
+
+    @Test
+    @DisplayName("P0-1 & P1-6: rate limits /leaderboard, /auth/me/leaderboard, and POST /media/avatar")
+    void leaderboardAndAvatarEndpoints_rateLimited() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+
+        for (int i = 0; i < 60; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", "/leaderboard");
+            req.setServletPath("/leaderboard");
+            req.setRemoteAddr("203.0.113.101");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest lbBlocked = new MockHttpServletRequest("GET", "/leaderboard");
+        lbBlocked.setServletPath("/leaderboard");
+        lbBlocked.setRemoteAddr("203.0.113.101");
+        MockHttpServletResponse lbRes = new MockHttpServletResponse();
+        filter.doFilter(lbBlocked, lbRes, new MockFilterChain());
+        assertThat(lbRes.getStatus()).isEqualTo(429);
+
+        for (int i = 0; i < 20; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("PATCH", "/auth/me/leaderboard");
+            req.setServletPath("/auth/me/leaderboard");
+            req.setRemoteAddr("203.0.113.102");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest mePatchBlocked = new MockHttpServletRequest("PATCH", "/auth/me/leaderboard");
+        mePatchBlocked.setServletPath("/auth/me/leaderboard");
+        mePatchBlocked.setRemoteAddr("203.0.113.102");
+        MockHttpServletResponse mePatchRes = new MockHttpServletResponse();
+        filter.doFilter(mePatchBlocked, mePatchRes, new MockFilterChain());
+        assertThat(mePatchRes.getStatus()).isEqualTo(429);
+
+        for (int i = 0; i < 15; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/media/avatar");
+            req.setServletPath("/media/avatar");
+            req.setRemoteAddr("203.0.113.103");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        MockHttpServletRequest avatarBlocked = new MockHttpServletRequest("POST", "/media/avatar");
+        avatarBlocked.setServletPath("/media/avatar");
+        avatarBlocked.setRemoteAddr("203.0.113.103");
+        MockHttpServletResponse avatarRes = new MockHttpServletResponse();
+        filter.doFilter(avatarBlocked, avatarRes, new MockFilterChain());
+        assertThat(avatarRes.getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    @DisplayName("P1-9: Redis mode executes atomic Lua script instead of non-atomic increment + expire")
+    @SuppressWarnings("unchecked")
+    void redisMode_executesAtomicLuaScript() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+        org.springframework.data.redis.core.StringRedisTemplate redisTemplate =
+                org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        ReflectionTestUtils.setField(filter, "cacheType", "redis");
+        ReflectionTestUtils.setField(filter, "redisTemplate", redisTemplate);
+
+        org.mockito.Mockito.when(redisTemplate.execute(
+                        org.mockito.ArgumentMatchers.any(org.springframework.data.redis.core.script.RedisScript.class),
+                        org.mockito.ArgumentMatchers.anyList(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenReturn(1L)
+                .thenReturn(11L);
+
+        MockHttpServletRequest req1 = new MockHttpServletRequest("POST", "/auth/login");
+        req1.setServletPath("/auth/login");
+        req1.setRemoteAddr("198.51.100.1");
+        MockHttpServletResponse res1 = new MockHttpServletResponse();
+        filter.doFilter(req1, res1, new MockFilterChain());
+        assertThat(res1.getStatus()).isEqualTo(200);
+
+        MockHttpServletRequest req2 = new MockHttpServletRequest("POST", "/auth/login");
+        req2.setServletPath("/auth/login");
+        req2.setRemoteAddr("198.51.100.1");
+        MockHttpServletResponse res2 = new MockHttpServletResponse();
+        filter.doFilter(req2, res2, new MockFilterChain());
+        assertThat(res2.getStatus()).isEqualTo(429);
+
+        org.mockito.Mockito.verify(redisTemplate, org.mockito.Mockito.times(2)).execute(
+                org.mockito.ArgumentMatchers.any(org.springframework.data.redis.core.script.RedisScript.class),
+                org.mockito.ArgumentMatchers.eq(java.util.Collections.singletonList("vsat:rl:login:198.51.100.1")),
+                org.mockito.ArgumentMatchers.eq("60000"));
+        org.mockito.Mockito.verify(redisTemplate, org.mockito.Mockito.never()).opsForValue();
+    }
+
+    @Test
+    @DisplayName("P1-4: rate limits PUT /auth/me at 15 requests per 15 minutes to protect BCrypt currentPassword check")
+    void updateProfile_rateLimited() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+
+        for (int i = 0; i < 15; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("PUT", "/auth/me");
+            req.setServletPath("/auth/me");
+            req.setRemoteAddr("203.0.113.109");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+
+        MockHttpServletRequest blocked = new MockHttpServletRequest("PUT", "/auth/me");
+        blocked.setServletPath("/auth/me");
+        blocked.setRemoteAddr("203.0.113.109");
+        MockHttpServletResponse blockedRes = new MockHttpServletResponse();
+        filter.doFilter(blocked, blockedRes, new MockFilterChain());
+        assertThat(blockedRes.getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    @DisplayName("SEC-09: rate limits POST /sessions/*/submit at 20 requests/min without limiting GET answers")
+    void sessionSubmit_rateLimited_getAnswersAllowed() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter();
+
+        for (int i = 0; i < 20; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/sessions/1/submit");
+            req.setServletPath("/sessions/1/submit");
+            req.setRemoteAddr("203.0.113.210");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, new MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+
+        MockHttpServletRequest blocked = new MockHttpServletRequest("POST", "/sessions/1/submit");
+        blocked.setServletPath("/sessions/1/submit");
+        blocked.setRemoteAddr("203.0.113.210");
+        MockHttpServletResponse blockedRes = new MockHttpServletResponse();
+        filter.doFilter(blocked, blockedRes, new MockFilterChain());
+        assertThat(blockedRes.getStatus()).isEqualTo(429);
+
+        MockHttpServletRequest getReq = new MockHttpServletRequest("GET", "/sessions/1/answers");
+        getReq.setServletPath("/sessions/1/answers");
+        getReq.setRemoteAddr("203.0.113.210");
+        MockHttpServletResponse getRes = new MockHttpServletResponse();
+        filter.doFilter(getReq, getRes, new MockFilterChain());
+        assertThat(getRes.getStatus()).isEqualTo(200);
+    }
 }

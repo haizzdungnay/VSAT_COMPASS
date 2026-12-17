@@ -68,7 +68,7 @@ class AdminUserServiceTest {
     }
 
     @Test
-    @DisplayName("updateRole prevents demoting last super admin")
+    @DisplayName("updateRole prevents demoting last ACTIVE super admin (ignoring LOCKED super admins)")
     void updateRole_lastSuperAdmin_throwsInvalidState() {
         User admin = User.builder()
                 .id(1L)
@@ -79,7 +79,7 @@ class AdminUserServiceTest {
                 .passwordHash("hash")
                 .build();
         when(userRepository.findById(1L)).thenReturn(Optional.of(admin));
-        when(userRepository.countByRole(UserRole.SUPER_ADMIN)).thenReturn(1L);
+        when(userRepository.countByRoleAndStatus(UserRole.SUPER_ADMIN, UserStatus.ACTIVE)).thenReturn(1L);
 
         UpdateUserRoleRequest request = new UpdateUserRoleRequest();
         request.setRole(UserRole.STUDENT);

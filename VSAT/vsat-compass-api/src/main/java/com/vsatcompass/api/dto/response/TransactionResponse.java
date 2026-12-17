@@ -23,6 +23,7 @@ public class TransactionResponse {
     private Long userId;
     private TransactionType transactionType;
     private BigDecimal amount;
+    private Long receivedAmount;
     private TransactionStatus status;
     private Long examId;
     private Long packageId;

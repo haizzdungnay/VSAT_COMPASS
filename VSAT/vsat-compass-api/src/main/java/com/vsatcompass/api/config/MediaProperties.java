@@ -17,6 +17,7 @@ public class MediaProperties {
     private String allowedUrlHosts = "";
     private String avatarAllowedUrlHosts = "lh3.googleusercontent.com";
     private boolean requireUrlHostAllowlist = false;
+    private String signingSecret = "";
     private Storage storage = new Storage();
 
     @Getter

@@ -119,6 +119,8 @@ public class SecurityConfig {
                     .requestMatchers("/payments/orders/**").hasRole("STUDENT")
                     .requestMatchers("/entitlements/me/**").hasRole("STUDENT")
                     .requestMatchers("/practice/**").hasRole("STUDENT")
+                    .requestMatchers("/sessions/**").hasRole("STUDENT")
+                    .requestMatchers("/my-stats/**").hasRole("STUDENT")
                     .requestMatchers("/ai/**").hasAnyRole("STUDENT", "CONTENT_ADMIN", "SUPER_ADMIN")
                     .requestMatchers(HttpMethod.POST, "/tickets").hasRole("STUDENT")
                     .requestMatchers("/leaderboard/**").hasRole("STUDENT")
@@ -139,9 +141,6 @@ public class SecurityConfig {
 
                     // Collaborator endpoints
                     .requestMatchers("/collaborator/**").hasAnyRole("COLLABORATOR", "CONTENT_ADMIN", "SUPER_ADMIN")
-
-                    // Import endpoints
-                    .requestMatchers("/import/**").hasAnyRole("COLLABORATOR", "CONTENT_ADMIN", "SUPER_ADMIN")
 
                     // Everything else requires authentication
                     .anyRequest().authenticated();

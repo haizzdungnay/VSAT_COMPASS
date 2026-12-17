@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -32,6 +34,20 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final int MAX_BUCKET_ENTRIES = 10_000;
     private static final long BUCKET_IDLE_TTL_MS = Duration.ofHours(2).toMillis();
+    private static final DefaultRedisScript<Long> RATE_LIMIT_LUA_SCRIPT = createRateLimitLuaScript();
+
+    private static DefaultRedisScript<Long> createRateLimitLuaScript() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setScriptText("""
+                local current = redis.call('INCR', KEYS[1])
+                if current == 1 or redis.call('PTTL', KEYS[1]) < 0 then
+                    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+                end
+                return current
+                """);
+        script.setResultType(Long.class);
+        return script;
+    }
 
     private final Map<String, BucketEntry> buckets = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper;
@@ -105,9 +121,23 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 || path.startsWith("/payments/webhook/")
                 || path.equals("/admin/media/upload")
                 || path.equals("/collaborator/media/upload")
+                || path.equals("/media/avatar")
                 || path.equals("/media/stream")
-                || (path.startsWith("/sessions/") && path.endsWith("/audio-plays"))
+                || path.equals("/leaderboard")
+                || path.startsWith("/leaderboard/")
+                || isRateLimitedSessionPath(path)
                 || path.equals("/tickets"));
+    }
+
+    private boolean isRateLimitedSessionPath(String path) {
+        if (!path.startsWith("/sessions/")) {
+            return false;
+        }
+        return path.endsWith("/audio-plays")
+                || path.endsWith("/answers")
+                || path.endsWith("/submit")
+                || path.endsWith("/client-submit")
+                || path.endsWith("/violations");
     }
 
     private RatePolicy resolvePolicy(String method, String path) {
@@ -133,8 +163,20 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if ("/admin/media/upload".equals(path) || "/collaborator/media/upload".equals(path)) {
                 return new RatePolicy("media_upload", 30, Duration.ofMinutes(1));
             }
+            if ("/media/avatar".equals(path)) {
+                return new RatePolicy("media_avatar_upload", 15, Duration.ofMinutes(1));
+            }
             if (path.startsWith("/sessions/") && path.endsWith("/audio-plays")) {
                 return new RatePolicy("session_audio_play", 30, Duration.ofMinutes(1));
+            }
+            if (path.startsWith("/sessions/") && path.endsWith("/answers")) {
+                return new RatePolicy("session_answer_save", 120, Duration.ofMinutes(1));
+            }
+            if (path.startsWith("/sessions/") && (path.endsWith("/submit") || path.endsWith("/client-submit"))) {
+                return new RatePolicy("session_submit", 20, Duration.ofMinutes(1));
+            }
+            if (path.startsWith("/sessions/") && path.endsWith("/violations")) {
+                return new RatePolicy("session_violations", 60, Duration.ofMinutes(1));
             }
             if ("/tickets".equals(path)) return new RatePolicy("tickets_post", 15, Duration.ofMinutes(1));
             return null;
@@ -163,10 +205,24 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if ("/media/stream".equals(path)) {
                 return new RatePolicy("media_stream", 120, Duration.ofMinutes(1));
             }
+            if ("/leaderboard".equals(path) || path.startsWith("/leaderboard/")) {
+                return new RatePolicy("leaderboard_get", 60, Duration.ofMinutes(1));
+            }
+            if ("/auth/me/leaderboard".equals(path)) {
+                return new RatePolicy("leaderboard_me_get", 60, Duration.ofMinutes(1));
+            }
+        }
+        if ("PATCH".equalsIgnoreCase(method)) {
+            if ("/auth/me/leaderboard".equals(path)) {
+                return new RatePolicy("leaderboard_me_patch", 20, Duration.ofMinutes(1));
+            }
         }
         if ("PUT".equalsIgnoreCase(method)) {
             if ("/auth/me/password".equals(path)) {
                 return new RatePolicy("change_password", 10, Duration.ofMinutes(15));
+            }
+            if ("/auth/me".equals(path)) {
+                return new RatePolicy("update_profile", 15, Duration.ofMinutes(15));
             }
         }
         return null;
@@ -176,10 +232,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (redisTemplate != null && "redis".equalsIgnoreCase(cacheType)) {
             try {
                 String redisKey = "vsat:rl:" + policy.key() + ":" + clientIp;
-                Long count = redisTemplate.opsForValue().increment(redisKey);
-                if (count != null && count == 1L) {
-                    redisTemplate.expire(redisKey, policy.window());
-                }
+                Long count = redisTemplate.execute(
+                        RATE_LIMIT_LUA_SCRIPT,
+                        Collections.singletonList(redisKey),
+                        String.valueOf(policy.window().toMillis())
+                );
                 return count == null || count <= policy.capacity();
             } catch (Exception ex) {
                 log.warn("Redis rate limit fallback to in-memory: {}", ex.getMessage());

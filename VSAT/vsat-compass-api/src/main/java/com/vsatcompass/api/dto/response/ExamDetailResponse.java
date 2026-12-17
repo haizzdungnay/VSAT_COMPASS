@@ -19,6 +19,8 @@ import java.time.OffsetDateTime;
 @Builder
 public class ExamDetailResponse implements Serializable {
 
+    private static final long serialVersionUID = 1L;
+
     private Long id;
     private String examCode;
     private String title;

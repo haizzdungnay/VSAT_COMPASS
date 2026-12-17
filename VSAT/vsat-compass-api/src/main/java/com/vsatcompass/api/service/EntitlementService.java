@@ -19,6 +19,10 @@ public interface EntitlementService {
 
     boolean isVipUser(Long userId);
 
+    default Integer getActiveAiDailyQuota(Long userId) {
+        return null;
+    }
+
     void consumeExamAccessIfPaid(Long userId, Exam exam);
 
     UserExamAccessResponse grantExamAccess(

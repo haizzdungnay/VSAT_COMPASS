@@ -1,5 +1,6 @@
 package com.vsatcompass.api.entity;
 
+import com.vsatcompass.api.entity.enums.CognitiveLevel;
 import com.vsatcompass.api.entity.enums.Difficulty;
 import com.vsatcompass.api.entity.enums.QuestionStatus;
 import com.vsatcompass.api.entity.enums.QuestionType;
@@ -45,6 +46,12 @@ public class Question {
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Column(name = "difficulty", nullable = false, columnDefinition = "difficulty_level")
     private Difficulty difficulty;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
+    @Column(name = "cognitive_level", columnDefinition = "cognitive_level")
+    private CognitiveLevel cognitiveLevel = CognitiveLevel.APPLICATION;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)
@@ -103,4 +110,11 @@ public class Question {
     @UpdateTimestamp
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
+
+    @PrePersist
+    void ensureDefaults() {
+        if (cognitiveLevel == null) {
+            cognitiveLevel = CognitiveLevel.APPLICATION;
+        }
+    }
 }

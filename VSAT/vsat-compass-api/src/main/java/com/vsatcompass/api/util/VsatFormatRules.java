@@ -151,6 +151,8 @@ public final class VsatFormatRules {
             s = s.substring(s.indexOf("⇄") + 1).trim();
         } else if (s.contains("->")) {
             s = s.substring(s.indexOf("->") + 2).trim();
+        } else {
+            return "";
         }
         if (s.contains(":")) {
             s = s.substring(s.lastIndexOf(":") + 1).trim();

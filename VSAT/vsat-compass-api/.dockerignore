@@ -1,8 +1,8 @@
 .gradle/
-build/*
-!build/libs/*.jar
+build/
 bootrun-live.log
 bootrun-live.err
 *.log
 .env
+.env.*
 docs/

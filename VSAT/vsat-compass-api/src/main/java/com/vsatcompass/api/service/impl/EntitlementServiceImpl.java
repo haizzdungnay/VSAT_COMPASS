@@ -8,6 +8,7 @@ import com.vsatcompass.api.entity.ExamPackage;
 import com.vsatcompass.api.entity.PackageExam;
 import com.vsatcompass.api.entity.Transaction;
 import com.vsatcompass.api.entity.UserExamAccess;
+import com.vsatcompass.api.entity.enums.AuditAction;
 import com.vsatcompass.api.entity.enums.ExamPricingType;
 import com.vsatcompass.api.entity.enums.TransactionStatus;
 import com.vsatcompass.api.entity.enums.TransactionType;
@@ -18,9 +19,12 @@ import com.vsatcompass.api.repository.PackageExamRepository;
 import com.vsatcompass.api.repository.TransactionRepository;
 import com.vsatcompass.api.repository.UserExamAccessRepository;
 import com.vsatcompass.api.repository.UserRepository;
+import com.vsatcompass.api.service.AuditLogService;
 import com.vsatcompass.api.service.EntitlementService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -30,10 +34,13 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -51,6 +58,9 @@ public class EntitlementServiceImpl implements EntitlementService {
     private final ExamPackageRepository examPackageRepository;
     private final PackageExamRepository packageExamRepository;
     private final UserRepository userRepository;
+
+    @Autowired(required = false)
+    private AuditLogService auditLogService;
 
     @Override
     public boolean hasExamAccess(Long userId, Exam exam) {
@@ -83,6 +93,14 @@ public class EntitlementServiceImpl implements EntitlementService {
     }
 
     @Override
+    public Integer getActiveAiDailyQuota(Long userId) {
+        if (userId == null) {
+            return null;
+        }
+        return userExamAccessRepository.findMaxActiveAiDailyQuota(userId, OffsetDateTime.now());
+    }
+
+    @Override
     @Transactional
     public void consumeExamAccessIfPaid(Long userId, Exam exam) {
         if (exam == null || exam.getPricingType() == null || exam.getPricingType() == ExamPricingType.FREE) {
@@ -112,7 +130,11 @@ public class EntitlementServiceImpl implements EntitlementService {
                 .orElseThrow(() -> AppException.notFound("Exam", examId));
 
         OffsetDateTime now = OffsetDateTime.now();
-        UserExamAccess access = userExamAccessRepository.findByUserIdAndExamId(userId, examId)
+        // Serialize concurrent first-time or update grants for the same (userId, examId)
+        userExamAccessRepository.acquireUserExamGrantLock(userId, examId);
+
+        Optional<UserExamAccess> existingOpt = findAccessForUpdate(userId, examId);
+        UserExamAccess access = existingOpt
                 .map(existing -> updateExistingAccess(existing, transactionId, packageId, grantedBy, durationDays, maxAttempts, now))
                 .orElseGet(() -> UserExamAccess.builder()
                         .userId(userId)
@@ -127,8 +149,29 @@ public class EntitlementServiceImpl implements EntitlementService {
                         .revokedAt(null)
                         .build());
 
-        UserExamAccess saved = userExamAccessRepository.save(access);
-        return toAccessResponse(saved, exam, now);
+        try {
+            UserExamAccess saved = userExamAccessRepository.save(access);
+            userExamAccessRepository.flush();
+            return toAccessResponse(saved, exam, now);
+        } catch (DataIntegrityViolationException ex) {
+            log.warn("Concurrent user_exam_access upsert for userId={} examId={}, retrying update: {}",
+                    userId, examId, ex.getMessage());
+            UserExamAccess concurrentExisting = findAccessForUpdate(userId, examId)
+                    .orElseThrow(() -> ex);
+            updateExistingAccess(concurrentExisting, transactionId, packageId, grantedBy, durationDays, maxAttempts, now);
+            UserExamAccess saved = userExamAccessRepository.save(concurrentExisting);
+            userExamAccessRepository.flush();
+            return toAccessResponse(saved, exam, now);
+        }
+    }
+
+    private Optional<UserExamAccess> findAccessForUpdate(Long userId, Long examId) {
+        Optional<UserExamAccess> locked = userExamAccessRepository.findByUserIdAndExamIdForUpdate(userId, examId);
+        if (locked != null && locked.isPresent()) {
+            return locked;
+        }
+        Optional<UserExamAccess> plain = userExamAccessRepository.findByUserIdAndExamId(userId, examId);
+        return plain != null ? plain : Optional.empty();
     }
 
     @Override
@@ -148,12 +191,17 @@ public class EntitlementServiceImpl implements EntitlementService {
             throw AppException.validationFailed("Package " + packageId + " has no exams assigned");
         }
 
+        // Deterministic lock ordering (examId ASC) prevents cross-package advisory lock deadlocks
+        List<PackageExam> orderedMappings = mappings.stream()
+                .sorted(Comparator.comparing(PackageExam::getExamId, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+
         Integer effectiveDuration = overrideDurationDays != null
                 ? overrideDurationDays
                 : examPackage.getDurationDays();
 
-        List<UserExamAccessResponse> granted = new ArrayList<>(mappings.size());
-        for (PackageExam mapping : mappings) {
+        List<UserExamAccessResponse> granted = new ArrayList<>(orderedMappings.size());
+        for (PackageExam mapping : orderedMappings) {
             granted.add(grantExamAccess(
                     userId,
                     mapping.getExamId(),
@@ -232,6 +280,23 @@ public class EntitlementServiceImpl implements EntitlementService {
         log.info("Admin {} granted access txCode={} userId={} examId={} packageId={} count={}",
                 adminUserId, savedTx.getTransactionCode(), req.getUserId(),
                 req.getExamId(), req.getPackageId(), result.size());
+        if (auditLogService != null) {
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("targetUserId", req.getUserId());
+            if (req.getExamId() != null) detail.put("examId", req.getExamId());
+            if (req.getPackageId() != null) detail.put("packageId", req.getPackageId());
+            detail.put("transactionCode", savedTx.getTransactionCode());
+            detail.put("grantedCount", result.size());
+            auditLogService.record(
+                    adminUserId,
+                    AuditAction.GRANT_ACCESS,
+                    hasPackage ? "EXAM_PACKAGE" : "EXAM",
+                    hasPackage ? req.getPackageId() : req.getExamId(),
+                    null,
+                    detail,
+                    note
+            );
+        }
         return result;
     }
 
@@ -240,9 +305,20 @@ public class EntitlementServiceImpl implements EntitlementService {
     public void revokeExamAccess(Long userId, Long examId) {
         UserExamAccess access = userExamAccessRepository.findByUserIdAndExamId(userId, examId)
                 .orElseThrow(() -> AppException.notFound("UserExamAccess", userId + ":" + examId));
-        access.setRevokedAt(OffsetDateTime.now());
+        OffsetDateTime now = OffsetDateTime.now();
+        access.setRevokedAt(now);
         userExamAccessRepository.save(access);
         log.info("Revoked exam access userId={} examId={}", userId, examId);
+        if (auditLogService != null) {
+            auditLogService.record(
+                    AuditAction.REVOKE_ACCESS,
+                    "USER_EXAM_ACCESS",
+                    access.getId(),
+                    Map.of("userId", userId, "examId", examId, "active", true),
+                    Map.of("userId", userId, "examId", examId, "revokedAt", now.toString()),
+                    "Thu hồi quyền truy cập đề thi"
+            );
+        }
     }
 
     @Override
@@ -370,6 +446,7 @@ public class EntitlementServiceImpl implements EntitlementService {
                 .userId(tx.getUserId())
                 .transactionType(tx.getTransactionType())
                 .amount(tx.getAmount())
+                .receivedAmount(tx.getReceivedAmount())
                 .status(tx.getStatus())
                 .examId(tx.getExamId())
                 .packageId(tx.getPackageId())

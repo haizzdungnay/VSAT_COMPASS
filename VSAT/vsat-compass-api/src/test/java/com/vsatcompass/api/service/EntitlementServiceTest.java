@@ -198,4 +198,30 @@ class EntitlementServiceTest {
         assertThat(resp.getExpiresAt()).isNull();
         assertThat(resp.getUsedAttempts()).isEqualTo(5);
     }
+
+    @Test
+    @DisplayName("P2-2: grantPackageAccess sorts mappings by examId ASC before acquiring pg_advisory_xact_lock")
+    void grantPackageAccess_acquiresAdvisoryLocksInAscendingExamIdOrder() {
+        ExamPackage pkg = ExamPackage.builder()
+                .id(4L).code("COMBO_LOCK").name("Combo").packageType(PackageType.COMBO_PACK)
+                .price(new BigDecimal("99000")).durationDays(30).build();
+        when(examPackageRepository.findById(4L)).thenReturn(Optional.of(pkg));
+        when(packageExamRepository.findByPackageId(4L)).thenReturn(List.of(
+                PackageExam.builder().id(1L).packageId(4L).examId(300L).build(),
+                PackageExam.builder().id(2L).packageId(4L).examId(100L).build(),
+                PackageExam.builder().id(3L).packageId(4L).examId(200L).build()
+        ));
+        when(examRepository.findById(100L)).thenReturn(Optional.of(Exam.builder().id(100L).examCode("E100").title("100").build()));
+        when(examRepository.findById(200L)).thenReturn(Optional.of(Exam.builder().id(200L).examCode("E200").title("200").build()));
+        when(examRepository.findById(300L)).thenReturn(Optional.of(Exam.builder().id(300L).examCode("E300").title("300").build()));
+        when(userExamAccessRepository.findByUserIdAndExamId(eq(10L), any())).thenReturn(Optional.empty());
+        when(userExamAccessRepository.save(any(UserExamAccess.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        entitlementService.grantPackageAccess(10L, 4L, 500L, 1L, null, null);
+
+        var inOrder = org.mockito.Mockito.inOrder(userExamAccessRepository);
+        inOrder.verify(userExamAccessRepository).acquireUserExamGrantLock(10L, 100L);
+        inOrder.verify(userExamAccessRepository).acquireUserExamGrantLock(10L, 200L);
+        inOrder.verify(userExamAccessRepository).acquireUserExamGrantLock(10L, 300L);
+    }
 }

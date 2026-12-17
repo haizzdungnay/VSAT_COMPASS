@@ -76,6 +76,27 @@ class MediaUrlValidatorTest {
     }
 
     @Test
+    @DisplayName("P1-6: allowlist requires exact host match unless entry starts with leading dot (.domain)")
+    void validateMediaUrl_exactVsDotSubdomainMatch() {
+        MediaProperties props = new MediaProperties();
+        props.setAllowedUrlHosts("cdn.vsatcompass.vn,.assets.vsatcompass.vn");
+        MediaUrlValidator validator = new MediaUrlValidator(props);
+
+        // Exact host allowed, unauthorized subdomain of exact entry rejected
+        assertThat(validator.validateAndNormalizeMediaUrl("https://cdn.vsatcompass.vn/a.png", "imageUrl"))
+                .isEqualTo("https://cdn.vsatcompass.vn/a.png");
+        assertThatThrownBy(() -> validator.validateAndNormalizeMediaUrl("https://evil.cdn.vsatcompass.vn/a.png", "imageUrl"))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getCode()).isEqualTo("MEDIA_URL_NOT_ALLOWED"));
+
+        // Leading dot entry allows subdomains and apex
+        assertThat(validator.validateAndNormalizeMediaUrl("https://img.assets.vsatcompass.vn/b.png", "imageUrl"))
+                .isEqualTo("https://img.assets.vsatcompass.vn/b.png");
+        assertThat(validator.validateAndNormalizeMediaUrl("https://assets.vsatcompass.vn/c.png", "imageUrl"))
+                .isEqualTo("https://assets.vsatcompass.vn/c.png");
+    }
+
+    @Test
     @DisplayName("Allows local relative /api/v1/media/public/ URL only when provider=local")
     void validateMediaUrl_localRelativePathAllowedOnlyInLocalProvider() {
         MediaProperties localProps = new MediaProperties();

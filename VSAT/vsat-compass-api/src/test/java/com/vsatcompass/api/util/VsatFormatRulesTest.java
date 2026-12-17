@@ -284,4 +284,14 @@ class VsatFormatRulesTest {
         assertThat(VsatFormatRules.matchesVsatCounts(24, VsatFormatRules.PART_COUNTS)).isFalse();
         assertThat(VsatFormatRules.findMismatchedPart(VsatFormatRules.PART_COUNTS)).isEmpty();
     }
+
+    @Test
+    @DisplayName("P1-4: matchTarget requires explicit ⇄ or -> delimiter and returns empty string otherwise")
+    void matchTarget_requiresExplicitDelimiter() {
+        assertThat(VsatFormatRules.matchTarget("Ha Noi ⇄ C")).isEqualTo("C");
+        assertThat(VsatFormatRules.matchTarget("Hue -> Cột 2: B")).isEqualTo("B");
+        assertThat(VsatFormatRules.matchTarget("No delimiter at all")).isEmpty();
+        assertThat(VsatFormatRules.matchTarget("Only left ⇄ ")).isEmpty();
+        assertThat(VsatFormatRules.matchTarget(null)).isEmpty();
+    }
 }

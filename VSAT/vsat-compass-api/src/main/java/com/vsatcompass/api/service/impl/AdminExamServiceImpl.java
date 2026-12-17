@@ -6,6 +6,7 @@ import com.vsatcompass.api.dto.request.GenerateByMatrixRequest;
 import com.vsatcompass.api.dto.request.GenerateVariantsRequest;
 import com.vsatcompass.api.dto.response.AdminExamResponse;
 import com.vsatcompass.api.dto.response.AdminExamSummaryResponse;
+import com.vsatcompass.api.dto.response.BlueprintResponse;
 import com.vsatcompass.api.dto.response.ExamQuestionDetailResponse;
 import com.vsatcompass.api.dto.response.ExamVariantResponse;
 import com.vsatcompass.api.dto.response.MatrixGenerateResponse;
@@ -20,6 +21,7 @@ import com.vsatcompass.api.entity.QuestionMatchingChoice;
 import com.vsatcompass.api.entity.QuestionOption;
 import com.vsatcompass.api.entity.ScoringProfile;
 import com.vsatcompass.api.entity.Subject;
+import com.vsatcompass.api.entity.enums.AuditAction;
 import com.vsatcompass.api.entity.enums.Difficulty;
 import com.vsatcompass.api.entity.enums.ExamPricingType;
 import com.vsatcompass.api.entity.enums.ExamStatus;
@@ -39,6 +41,7 @@ import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.repository.ScoringProfileRepository;
 import com.vsatcompass.api.repository.SubjectRepository;
 import com.vsatcompass.api.service.AdminExamService;
+import com.vsatcompass.api.service.AuditLogService;
 import com.vsatcompass.api.util.SecurityUtils;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
@@ -62,6 +65,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -107,6 +111,9 @@ public class AdminExamServiceImpl implements AdminExamService {
     @Autowired(required = false)
     private ExamSessionRepository examSessionRepository;
 
+    @Autowired(required = false)
+    private AuditLogService auditLogService;
+
     // ---------- LIST ----------
     @Override
     public Page<AdminExamSummaryResponse> listAdminExams(
@@ -121,7 +128,8 @@ public class AdminExamServiceImpl implements AdminExamService {
         } else {
             exams = examRepository.findAll(pageable);
         }
-        return exams.map(this::toSummaryResponse);
+        Map<Long, Integer> counts = batchQuestionCounts(exams.getContent());
+        return exams.map(exam -> toSummaryResponse(exam, counts.getOrDefault(exam.getId(), 0)));
     }
 
     // ---------- GET ----------
@@ -387,11 +395,23 @@ public class AdminExamServiceImpl implements AdminExamService {
         validatePublishReadiness(exam);
         syncExamSections(exam);
 
+        ExamStatus previousStatus = exam.getStatus();
         exam.setStatus(ExamStatus.PUBLISHED);
         exam.setReviewedBy(currentUserId);
         exam.setPublishDate(OffsetDateTime.now(ZoneOffset.UTC));
         Exam saved = examRepository.save(exam);
         log.info("Admin exam published examId={} reviewer={}", examId, currentUserId);
+        if (auditLogService != null) {
+            auditLogService.record(
+                    currentUserId,
+                    AuditAction.PUBLISH,
+                    "EXAM",
+                    saved.getId(),
+                    Map.of("status", previousStatus.name()),
+                    Map.of("status", ExamStatus.PUBLISHED.name(), "examCode", saved.getExamCode()),
+                    "Phát hành đề thi"
+            );
+        }
         return toAdminResponse(saved);
     }
 
@@ -405,6 +425,16 @@ public class AdminExamServiceImpl implements AdminExamService {
         exam.setStatus(ExamStatus.HIDDEN);
         Exam saved = examRepository.save(exam);
         log.info("Admin exam hidden examId={}", examId);
+        if (auditLogService != null) {
+            auditLogService.record(
+                    AuditAction.UNPUBLISH,
+                    "EXAM",
+                    saved.getId(),
+                    Map.of("status", ExamStatus.PUBLISHED.name()),
+                    Map.of("status", ExamStatus.HIDDEN.name(), "examCode", saved.getExamCode()),
+                    "Ẩn đề thi khỏi danh mục công khai"
+            );
+        }
         return toAdminResponse(saved);
     }
 
@@ -418,9 +448,20 @@ public class AdminExamServiceImpl implements AdminExamService {
                     + ". Only PUBLISHED or HIDDEN exams can be archived.");
         }
 
+        ExamStatus previousStatus = exam.getStatus();
         exam.setStatus(ExamStatus.ARCHIVED);
         Exam saved = examRepository.save(exam);
         log.info("Admin exam archived examId={}", examId);
+        if (auditLogService != null) {
+            auditLogService.record(
+                    AuditAction.UPDATE,
+                    "EXAM",
+                    saved.getId(),
+                    Map.of("status", previousStatus.name()),
+                    Map.of("status", ExamStatus.ARCHIVED.name(), "examCode", saved.getExamCode()),
+                    "Lưu trữ đề thi"
+            );
+        }
         return toAdminResponse(saved);
     }
 
@@ -455,12 +496,29 @@ public class AdminExamServiceImpl implements AdminExamService {
     public List<ExamQuestionDetailResponse> getExamQuestions(Long examId) {
         List<ExamQuestion> mappings =
                 examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(examId);
-        List<ExamQuestionDetailResponse> result = new ArrayList<>();
+        if (mappings == null || mappings.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Long> questionIds = mappings.stream()
+                .map(ExamQuestion::getQuestionId)
+                .distinct()
+                .toList();
+        Map<Long, Question> questionMap = new HashMap<>();
+        Iterable<Question> fetchedQuestions = questionRepository.findAllById(questionIds);
+        if (fetchedQuestions != null) {
+            for (Question q : fetchedQuestions) {
+                if (q != null && q.getId() != null) {
+                    questionMap.put(q.getId(), q);
+                }
+            }
+        }
+        Map<Long, List<QuestionOption>> optionsByQuestionId = batchOptionsByQuestionIds(questionIds);
+
+        List<ExamQuestionDetailResponse> result = new ArrayList<>(mappings.size());
         for (ExamQuestion eq : mappings) {
-            Question q = questionRepository.findById(eq.getQuestionId()).orElse(null);
+            Question q = questionMap.get(eq.getQuestionId());
             if (q == null) continue;
-            List<QuestionOption> options =
-                    questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(q.getId());
+            List<QuestionOption> options = optionsByQuestionId.getOrDefault(q.getId(), Collections.emptyList());
             List<ExamQuestionDetailResponse.OptionItem> optionItems = options.stream()
                     .map(opt -> ExamQuestionDetailResponse.OptionItem.builder()
                             .id(opt.getId())
@@ -497,10 +555,29 @@ public class AdminExamServiceImpl implements AdminExamService {
             return List.of();
         }
         int fallbackCount = exam.getQuestionCount() != null ? exam.getQuestionCount() : 0;
+        Map<Long, Long> countsByVariantId = null;
+        if (examVariantQuestionRepository != null) {
+            countsByVariantId = new HashMap<>();
+            List<Long> variantIds = variants.stream()
+                    .map(ExamVariant::getId)
+                    .filter(Objects::nonNull)
+                    .toList();
+            if (!variantIds.isEmpty()) {
+                List<ExamVariantQuestionRepository.VariantQuestionCount> rows =
+                        examVariantQuestionRepository.countByVariantIds(variantIds);
+                if (rows != null) {
+                    for (ExamVariantQuestionRepository.VariantQuestionCount row : rows) {
+                        if (row != null && row.getVariantId() != null && row.getCount() != null) {
+                            countsByVariantId.put(row.getVariantId(), row.getCount());
+                        }
+                    }
+                }
+            }
+        }
         List<ExamVariantResponse> list = new ArrayList<>(variants.size());
         for (ExamVariant v : variants) {
-            int qCount = examVariantQuestionRepository != null
-                    ? (int) examVariantQuestionRepository.countByVariantId(v.getId())
+            int qCount = countsByVariantId != null
+                    ? countsByVariantId.getOrDefault(v.getId(), 0L).intValue()
                     : fallbackCount;
             list.add(ExamVariantResponse.builder()
                     .id(v.getId())
@@ -524,10 +601,8 @@ public class AdminExamServiceImpl implements AdminExamService {
         if (count < 1 || count > 20) {
             throw AppException.badRequest("Số lượng mã đề hoán vị phải từ 1 đến 20");
         }
-        if (exam.getStatus() == ExamStatus.PUBLISHED
-                && examSessionRepository != null
-                && examSessionRepository.existsByExamId(examId)) {
-            throw AppException.conflict("Không thể sinh lại mã đề khi đề thi đang phát hành và đã có thí sinh làm bài");
+        if (examSessionRepository != null && examSessionRepository.existsByExamId(examId)) {
+            throw AppException.conflict("Không thể sinh lại mã đề khi đề thi đã có thí sinh làm bài");
         }
 
         boolean shuffleQuestions = req == null || !Boolean.FALSE.equals(req.getShuffleQuestions());
@@ -550,21 +625,38 @@ public class AdminExamServiceImpl implements AdminExamService {
             for (Question q : questionRepository.findAllById(qIds)) {
                 questionMap.put(q.getId(), q);
             }
-            for (Long qId : qIds) {
-                Question q = questionMap.get(qId);
-                if (q != null && q.getQuestionType() == QuestionType.SINGLE_CHOICE) {
-                    List<Long> optIds = questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(qId)
-                            .stream()
+            List<Long> mcqIds = qIds.stream()
+                    .filter(qId -> {
+                        Question q = questionMap.get(qId);
+                        return q != null && q.getQuestionType() == QuestionType.SINGLE_CHOICE;
+                    })
+                    .toList();
+            if (!mcqIds.isEmpty()) {
+                Map<Long, List<QuestionOption>> mcqOpts = batchOptionsByQuestionIds(mcqIds);
+                for (Long qId : mcqIds) {
+                    List<Long> optIds = mcqOpts.getOrDefault(qId, Collections.emptyList()).stream()
                             .map(QuestionOption::getId)
                             .toList();
                     optionIdsByQuestion.put(qId, optIds);
-                } else if (q != null && q.getQuestionType() == QuestionType.MATCHING
-                        && questionMatchingChoiceRepository != null) {
-                    List<String> choiceKeys = questionMatchingChoiceRepository.findByQuestionIdOrderByDisplayOrderAsc(qId)
-                            .stream()
-                            .map(QuestionMatchingChoice::getChoiceKey)
-                            .toList();
-                    matchingKeysByQuestion.put(qId, choiceKeys);
+                }
+            }
+            List<Long> matchingIds = qIds.stream()
+                    .filter(qId -> {
+                        Question q = questionMap.get(qId);
+                        return q != null && q.getQuestionType() == QuestionType.MATCHING;
+                    })
+                    .toList();
+            if (!matchingIds.isEmpty() && questionMatchingChoiceRepository != null) {
+                List<QuestionMatchingChoice> fetchedChoices = questionMatchingChoiceRepository
+                        .findByQuestionIdInOrderByQuestionIdAscDisplayOrderAsc(matchingIds);
+                if (fetchedChoices != null) {
+                    for (QuestionMatchingChoice choice : fetchedChoices) {
+                        if (choice != null && choice.getQuestionId() != null) {
+                            matchingKeysByQuestion
+                                    .computeIfAbsent(choice.getQuestionId(), k -> new ArrayList<>())
+                                    .add(choice.getChoiceKey());
+                        }
+                    }
                 }
             }
         }
@@ -771,6 +863,7 @@ public class AdminExamServiceImpl implements AdminExamService {
         }
 
         Map<QuestionType, Integer> targetCounts = new LinkedHashMap<>();
+        List<BlueprintResponse.BlueprintCellResponse> blueprintCells = null;
         if (req != null && req.getBlueprintId() != null) {
             ExamBlueprint blueprint = examBlueprintRepository.findById(req.getBlueprintId())
                     .orElseThrow(() -> AppException.notFound("ExamBlueprint", req.getBlueprintId()));
@@ -789,6 +882,7 @@ public class AdminExamServiceImpl implements AdminExamService {
                         bpCounts.put(qt, bpCounts.getOrDefault(qt, 0) + cell.getQuestionCount());
                     }
                 }
+                blueprintCells = cells;
             } else if (blueprint.getTotalQuestions() != null && blueprint.getTotalQuestions() == VsatFormatRules.TOTAL_QUESTIONS) {
                 bpCounts.putAll(VsatFormatRules.PART_COUNTS);
             }
@@ -806,6 +900,7 @@ public class AdminExamServiceImpl implements AdminExamService {
 
         List<Question> selectedQuestions = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        Set<Long> usedQuestionIds = new HashSet<>();
 
         for (QuestionType type : VsatFormatRules.PARTS) {
             int needed = targetCounts.getOrDefault(type, 0);
@@ -813,23 +908,88 @@ public class AdminExamServiceImpl implements AdminExamService {
                     .findBySubjectIdAndQuestionTypeAndStatusInOrderByIdAsc(
                             exam.getSubjectId(), type, VsatFormatRules.COMPOSABLE_STATUSES);
 
-            List<Question> validCandidates = new ArrayList<>();
+            List<Long> candidateIds = candidates.stream().map(Question::getId).filter(Objects::nonNull).toList();
+            Map<Long, List<QuestionOption>> candidateOptions = batchOptionsByQuestionIds(candidateIds);
+
+            List<Question> allValidForType = new ArrayList<>();
             for (Question cand : candidates) {
-                List<QuestionOption> options = questionOptionRepository
-                        .findByQuestionIdOrderByDisplayOrderAscIdAsc(cand.getId());
+                List<QuestionOption> options = candidateOptions.getOrDefault(cand.getId(), Collections.emptyList());
                 if (VsatFormatRules.validateQuestionStructure(cand, options).isEmpty()) {
-                    validCandidates.add(cand);
-                    if (validCandidates.size() == needed) {
-                        break;
+                    allValidForType.add(cand);
+                }
+            }
+
+            List<BlueprintResponse.BlueprintCellResponse> cellsForType = blueprintCells == null
+                    ? List.of()
+                    : blueprintCells.stream()
+                            .filter(c -> c != null && c.getQuestionType() == type
+                                    && c.getQuestionCount() != null && c.getQuestionCount() > 0)
+                            .toList();
+
+            List<Question> pickedForType = new ArrayList<>();
+            if (!cellsForType.isEmpty()) {
+                for (BlueprintResponse.BlueprintCellResponse cell : cellsForType) {
+                    int cellNeed = cell.getQuestionCount();
+                    int cellPicked = 0;
+
+                    // Pass 1: exact match on topicId, cognitiveLevel, and difficulty (when present)
+                    for (Question cand : allValidForType) {
+                        if (cellPicked >= cellNeed) break;
+                        if (usedQuestionIds.contains(cand.getId())) continue;
+                        if (matchesBlueprintCell(cand, cell, true, true)) {
+                            pickedForType.add(cand);
+                            usedQuestionIds.add(cand.getId());
+                            cellPicked++;
+                        }
+                    }
+
+                    // Pass 2: relax cognitiveLevel & difficulty while honoring topicId
+                    if (cellPicked < cellNeed && cell.getTopicId() != null) {
+                        for (Question cand : allValidForType) {
+                            if (cellPicked >= cellNeed) break;
+                            if (usedQuestionIds.contains(cand.getId())) continue;
+                            if (matchesBlueprintCell(cand, cell, true, false)) {
+                                pickedForType.add(cand);
+                                usedQuestionIds.add(cand.getId());
+                                cellPicked++;
+                            }
+                        }
+                    }
+
+                    // Pass 3: fill remaining from same questionType pool
+                    if (cellPicked < cellNeed) {
+                        int beforeFallback = cellPicked;
+                        for (Question cand : allValidForType) {
+                            if (cellPicked >= cellNeed) break;
+                            if (usedQuestionIds.contains(cand.getId())) continue;
+                            pickedForType.add(cand);
+                            usedQuestionIds.add(cand.getId());
+                            cellPicked++;
+                        }
+                        if (cellPicked > beforeFallback) {
+                            warnings.add("Ô ma trận " + type
+                                    + (cell.getTopicId() != null ? " (topicId=" + cell.getTopicId() + ")" : "")
+                                    + " thiếu câu khớp chính xác mức độ/chủ đề, đã bổ sung từ cùng dạng câu hỏi.");
+                        }
+                    }
+                }
+            } else {
+                for (Question cand : allValidForType) {
+                    if (pickedForType.size() >= needed) break;
+                    if (usedQuestionIds.add(cand.getId())) {
+                        pickedForType.add(cand);
                     }
                 }
             }
 
-            selectedQuestions.addAll(validCandidates);
-            if (validCandidates.size() < needed) {
-                warnings.add("Phần " + type + " chỉ có " + validCandidates.size() + "/" + needed + " câu đạt chuẩn.");
+            selectedQuestions.addAll(pickedForType);
+            if (pickedForType.size() < needed) {
+                warnings.add("Phần " + type + " chỉ có " + pickedForType.size() + "/" + needed + " câu đạt chuẩn.");
             }
         }
+
+        // Clear persisted variants before deleting exam_questions so exam_variant_questions FK does not fail
+        clearPersistedVariants(examId);
 
         List<ExamQuestion> existing =
                 examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(examId);
@@ -853,7 +1013,8 @@ public class AdminExamServiceImpl implements AdminExamService {
         syncQuestionCount(exam);
         examRepository.save(exam);
 
-        List<String> variants = List.of("101", "102", "103", "104");
+        // Variants were explicitly cleared above because exam composition changed; do not fabricate codes.
+        List<String> variants = Collections.emptyList();
 
         return MatrixGenerateResponse.builder()
                 .examId(examId)
@@ -866,6 +1027,26 @@ public class AdminExamServiceImpl implements AdminExamService {
     }
 
     // ---------- HELPERS ----------
+    private boolean matchesBlueprintCell(
+            Question candidate,
+            BlueprintResponse.BlueprintCellResponse cell,
+            boolean checkTopic,
+            boolean checkCognitiveAndDifficulty
+    ) {
+        if (checkTopic && cell.getTopicId() != null && !cell.getTopicId().equals(candidate.getTopicId())) {
+            return false;
+        }
+        if (checkCognitiveAndDifficulty) {
+            if (cell.getCognitiveLevel() != null && cell.getCognitiveLevel() != candidate.getCognitiveLevel()) {
+                return false;
+            }
+            if (cell.getDifficulty() != null && cell.getDifficulty() != candidate.getDifficulty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private Long resolveRequestedScoringProfileId(Long requestedId, String requestedCode, Long subjectId) {
         if (requestedId != null) {
             if (!examRepository.existsScoringProfileById(requestedId)) {
@@ -1071,13 +1252,13 @@ public class AdminExamServiceImpl implements AdminExamService {
 
         Map<Long, Question> questionMap = questions.stream()
                 .collect(Collectors.toMap(Question::getId, q -> q));
+        Map<Long, List<QuestionOption>> optionsByQuestionId = batchOptionsByQuestionIds(questionIds);
 
         List<VsatFormatRules.ExamQuestionView> questionViews = new ArrayList<>();
         for (ExamQuestion eq : mappings) {
             Question q = questionMap.get(eq.getQuestionId());
             if (q != null) {
-                List<QuestionOption> options =
-                        questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(q.getId());
+                List<QuestionOption> options = optionsByQuestionId.getOrDefault(q.getId(), Collections.emptyList());
                 BigDecimal score = eq.getMaxRawScore() != null
                         ? eq.getMaxRawScore()
                         : VsatFormatRules.pointsFor(q.getQuestionType());
@@ -1150,9 +1331,43 @@ public class AdminExamServiceImpl implements AdminExamService {
         return new AppException(HttpStatus.CONFLICT, "INVALID_STATE", message);
     }
 
-    private AdminExamSummaryResponse toSummaryResponse(Exam exam) {
-        Integer composedCount = Math.toIntExact(
-                examQuestionRepository.countByExamId(exam.getId()));
+    private Map<Long, Integer> batchQuestionCounts(List<Exam> exams) {
+        if (exams == null || exams.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> examIds = exams.stream().map(Exam::getId).filter(Objects::nonNull).toList();
+        if (examIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<ExamQuestionRepository.ExamQuestionCount> rows = examQuestionRepository.countByExamIds(examIds);
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return rows.stream().collect(Collectors.toMap(
+                ExamQuestionRepository.ExamQuestionCount::getExamId,
+                row -> row.getCount() != null ? Math.toIntExact(row.getCount()) : 0,
+                (a, b) -> a
+        ));
+    }
+
+    private Map<Long, List<QuestionOption>> batchOptionsByQuestionIds(List<Long> questionIds) {
+        if (questionIds == null || questionIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, List<QuestionOption>> map = new HashMap<>();
+        List<QuestionOption> fetched = questionOptionRepository
+                .findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(questionIds);
+        if (fetched != null) {
+            for (QuestionOption opt : fetched) {
+                if (opt != null && opt.getQuestionId() != null) {
+                    map.computeIfAbsent(opt.getQuestionId(), k -> new ArrayList<>()).add(opt);
+                }
+            }
+        }
+        return map;
+    }
+
+    private AdminExamSummaryResponse toSummaryResponse(Exam exam, Integer composedCount) {
         return AdminExamSummaryResponse.builder()
                 .id(exam.getId())
                 .examCode(exam.getExamCode())

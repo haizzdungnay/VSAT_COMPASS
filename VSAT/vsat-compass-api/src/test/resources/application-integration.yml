@@ -1,0 +1,46 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://127.0.0.1:5432/vsat_compass_ci}
+    username: ${SPRING_DATASOURCE_USERNAME:vsat_ci}
+    password: ${SPRING_DATASOURCE_PASSWORD:ci_postgres_password_32chars_minimum}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+
+  cache:
+    type: redis
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:Y2lfZHVtbXlfand0X3NlY3JldF9rZXlfMzJfYnl0ZXNfbWluaW11bQ==}
+  email:
+    provider: log
+  payment:
+    vietqr:
+      bank-code: MB
+      account-number: "0901234567"
+      account-name: "VSAT COMPASS CI"
+    sepay:
+      api-key: ci-sepay-webhook-secret
+  security:
+    rate-limit:
+      enabled: true
+
+logging:
+  level:
+    com.vsatcompass.api: INFO
+    org.flywaydb: INFO

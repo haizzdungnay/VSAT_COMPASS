@@ -15,6 +15,7 @@ import com.vsatcompass.api.service.media.MediaUrlValidator;
 import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.openxml4j.util.ZipSecureFile;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
@@ -271,7 +272,18 @@ public class QuestionImportServiceImpl implements QuestionImportService {
                 .build();
     }
 
+    private static final long MAX_ZIP_ENTRY_SIZE_BYTES = 10L * 1024 * 1024;
+    private static final long MAX_ZIP_TEXT_SIZE_BYTES = 5L * 1024 * 1024;
+    private static final double MIN_ZIP_INFLATE_RATIO = 0.01d;
+
+    static void configureZipSecurityLimits() {
+        ZipSecureFile.setMinInflateRatio(MIN_ZIP_INFLATE_RATIO);
+        ZipSecureFile.setMaxEntrySize(MAX_ZIP_ENTRY_SIZE_BYTES);
+        ZipSecureFile.setMaxTextSize(MAX_ZIP_TEXT_SIZE_BYTES);
+    }
+
     private void parseExcel(MultipartFile file, List<QuestionImportItemDto> items, List<String> errors) {
+        configureZipSecurityLimits();
         try (InputStream is = file.getInputStream(); Workbook workbook = WorkbookFactory.create(is)) {
             // Parse Sheet 1: Single Questions (if present)
             Sheet sheet1 = workbook.getSheet("Single Questions");
@@ -425,6 +437,7 @@ public class QuestionImportServiceImpl implements QuestionImportService {
     }
 
     private void parseDocx(MultipartFile file, List<QuestionImportItemDto> items, List<String> errors) {
+        configureZipSecurityLimits();
         String fullText;
         try (InputStream is = file.getInputStream();
              XWPFDocument doc = new XWPFDocument(is)) {

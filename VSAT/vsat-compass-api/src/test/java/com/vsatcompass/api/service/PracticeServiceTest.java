@@ -51,7 +51,7 @@ class PracticeServiceTest {
         Question question = question(1L, QuestionStatus.APPROVED, Difficulty.MEDIUM);
         when(questionRepository.findPracticeQuestions(eq(30L), eq(null), eq(Difficulty.MEDIUM), any(), eq(PageRequest.of(0, 5))))
                 .thenReturn(List.of(question));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(1L))
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(List.of(1L)))
                 .thenReturn(List.of(option(10L, false), option(11L, true)));
 
         List<SessionQuestionContentResponse> result = practiceService.getQuestions(30L, null, Difficulty.MEDIUM, 5);
@@ -116,15 +116,12 @@ class PracticeServiceTest {
 
         when(questionRepository.findPracticeQuestions(eq(30L), eq(null), eq(Difficulty.MEDIUM), any(), eq(PageRequest.of(0, 5))))
                 .thenReturn(List.of(matchingQ, shortQ));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(10L))
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(List.of(10L, 11L)))
                 .thenReturn(List.of(
                         QuestionOption.builder().id(101L).questionId(10L).optionLabel("1")
                                 .optionText("Mục 1 ⇄ C").displayOrder(1).build(),
                         QuestionOption.builder().id(102L).questionId(10L).optionLabel("2")
-                                .optionText("Mục 2 -> A").displayOrder(2).build()
-                ));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(11L))
-                .thenReturn(List.of(
+                                .optionText("Mục 2 -> A").displayOrder(2).build(),
                         QuestionOption.builder().id(111L).questionId(11L).optionLabel("A")
                                 .optionText("12.5").isCorrect(true).displayOrder(1).build()
                 ));
@@ -158,7 +155,7 @@ class PracticeServiceTest {
         when(questionRepository.findAccessiblePracticeQuestionsForUser(
                 eq(55L), eq(30L), eq(null), eq("MEDIUM"), any(), eq(10)))
                 .thenReturn(List.of(freeQuestion));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(1L))
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(List.of(1L)))
                 .thenReturn(List.of(option(10L, false), option(11L, true)));
 
         List<SessionQuestionContentResponse> result =
@@ -166,7 +163,17 @@ class PracticeServiceTest {
 
         assertThat(result).hasSize(1);
         verify(questionRepository).findAccessiblePracticeQuestionsForUser(
-                eq(55L), eq(30L), eq(null), eq("MEDIUM"), any(), eq(10));
+                eq(55L), eq(30L), eq(null), eq("MEDIUM"), eq(List.of("PUBLISHED")), eq(10));
+    }
+
+    @Test
+    @DisplayName("P0-4: grade rejects APPROVED (unpublished) question so unpublished bank items never leak")
+    void grade_approvedUnpublishedQuestion_rejected() {
+        when(questionRepository.findById(2L)).thenReturn(Optional.of(question(2L, QuestionStatus.APPROVED, Difficulty.EASY)));
+
+        assertThatThrownBy(() -> practiceService.grade(new PracticeGradeRequest(2L, 10L)))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
     }
 
     private Question question(Long id, QuestionStatus status, Difficulty difficulty) {

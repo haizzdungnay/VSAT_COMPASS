@@ -1169,6 +1169,8 @@ class AdminExamServiceTest {
                 .doesNotContain("questions", "publishDate", "createdBy",
                         "reviewedBy", "totalAttempts", "avgScore");
         verify(examRepository).findAll(pageable);
+        verify(examQuestionRepository).countByExamIds(List.of(1L, 2L));
+        verify(examQuestionRepository, never()).countByExamId(any());
     }
 
     @Test
@@ -1400,6 +1402,7 @@ class AdminExamServiceTest {
         List<ExamQuestion> mappings = new java.util.ArrayList<>();
         List<Question> questions = new java.util.ArrayList<>();
         List<Long> questionIds = new java.util.ArrayList<>();
+        List<com.vsatcompass.api.entity.QuestionOption> allOptions = new java.util.ArrayList<>();
 
         long idCounter = 1000L;
         int order = 1;
@@ -1410,11 +1413,11 @@ class AdminExamServiceTest {
             questionIds.add(qId);
             mappings.add(mapping(examId, qId, order++));
             questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID).questionType(com.vsatcompass.api.entity.enums.QuestionType.TRUE_FALSE).status(QuestionStatus.APPROVED).build());
-            when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(qId)).thenReturn(List.of(
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("a").optionText("t").isCorrect(true).build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("b").optionText("f").isCorrect(false).build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("c").optionText("t").isCorrect(true).build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("d").optionText("f").isCorrect(false).build()
+            allOptions.addAll(List.of(
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("a").optionText("t").isCorrect(true).build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("b").optionText("f").isCorrect(false).build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("c").optionText("t").isCorrect(true).build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("d").optionText("f").isCorrect(false).build()
             ));
         }
         // 6 MCQ
@@ -1423,11 +1426,11 @@ class AdminExamServiceTest {
             questionIds.add(qId);
             mappings.add(mapping(examId, qId, order++));
             questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID).questionType(com.vsatcompass.api.entity.enums.QuestionType.SINGLE_CHOICE).status(QuestionStatus.APPROVED).build());
-            when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(qId)).thenReturn(List.of(
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("A").optionText("A").isCorrect(true).build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("B").optionText("B").isCorrect(false).build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("C").optionText("C").isCorrect(false).build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("D").optionText("D").isCorrect(false).build()
+            allOptions.addAll(List.of(
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("A").optionText("A").isCorrect(true).build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("B").optionText("B").isCorrect(false).build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("C").optionText("C").isCorrect(false).build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("D").optionText("D").isCorrect(false).build()
             ));
         }
         // 5 MATCHING
@@ -1436,11 +1439,11 @@ class AdminExamServiceTest {
             questionIds.add(qId);
             mappings.add(mapping(examId, qId, order++));
             questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID).questionType(com.vsatcompass.api.entity.enums.QuestionType.MATCHING).status(QuestionStatus.APPROVED).build());
-            when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(qId)).thenReturn(List.of(
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("1").optionText("1 ⇄ A").isCorrect(true).build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("2").optionText("2 ⇄ B").isCorrect(true).build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("3").optionText("3 ⇄ C").isCorrect(true).build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("4").optionText("4 ⇄ D").isCorrect(true).build()
+            allOptions.addAll(List.of(
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("1").optionText("1 ⇄ A").isCorrect(true).build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("2").optionText("2 ⇄ B").isCorrect(true).build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("3").optionText("3 ⇄ C").isCorrect(true).build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("4").optionText("4 ⇄ D").isCorrect(true).build()
             ));
         }
         // 5 SHORT_ANSWER
@@ -1449,13 +1452,15 @@ class AdminExamServiceTest {
             questionIds.add(qId);
             mappings.add(mapping(examId, qId, order++));
             questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID).questionType(com.vsatcompass.api.entity.enums.QuestionType.SHORT_ANSWER).explanation("ans").status(QuestionStatus.APPROVED).build());
-            when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(qId)).thenReturn(List.of(
-                    com.vsatcompass.api.entity.QuestionOption.builder().optionLabel("1").optionText("42").isCorrect(true).build()
-            ));
+            allOptions.add(
+                    com.vsatcompass.api.entity.QuestionOption.builder().questionId(qId).optionLabel("1").optionText("42").isCorrect(true).build()
+            );
         }
 
         when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(examId)).thenReturn(mappings);
         when(questionRepository.findAllById(questionIds)).thenReturn(questions);
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(questionIds))
+                .thenReturn(allOptions);
     }
 
     private AdminExamCreateRequest baseCreateRequest() {
@@ -1514,14 +1519,25 @@ class AdminExamServiceTest {
                 com.vsatcompass.api.entity.ExamVariant.builder()
                         .id(12L).examId(1L).variantCode("102").randomSeed("seed_102").contentHash("efgh5678").build()
         ));
-        when(vqRepo.countByVariantId(11L)).thenReturn(25L);
-        when(vqRepo.countByVariantId(12L)).thenReturn(25L);
+        com.vsatcompass.api.repository.ExamVariantQuestionRepository.VariantQuestionCount c11 =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantQuestionRepository.VariantQuestionCount.class);
+        when(c11.getVariantId()).thenReturn(11L);
+        when(c11.getCount()).thenReturn(25L);
+        com.vsatcompass.api.repository.ExamVariantQuestionRepository.VariantQuestionCount c12 =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantQuestionRepository.VariantQuestionCount.class);
+        when(c12.getVariantId()).thenReturn(12L);
+        when(c12.getCount()).thenReturn(25L);
+        when(vqRepo.countByVariantIds(List.of(11L, 12L))).thenReturn(List.of(c11, c12));
 
         var variants = adminExamService.getExamVariants(1L);
 
         assertThat(variants).hasSize(2);
         assertThat(variants.get(0).getVariantCode()).isEqualTo("101");
         assertThat(variants.get(0).getQuestionCount()).isEqualTo(25);
+        assertThat(variants.get(1).getVariantCode()).isEqualTo("102");
+        assertThat(variants.get(1).getQuestionCount()).isEqualTo(25);
+        verify(vqRepo).countByVariantIds(List.of(11L, 12L));
+        verify(vqRepo, never()).countByVariantId(any());
     }
 
     @Test
@@ -1554,34 +1570,44 @@ class AdminExamServiceTest {
             questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID)
                     .questionType(com.vsatcompass.api.entity.enums.QuestionType.TRUE_FALSE).build());
         }
+        List<Long> mcqIds = new java.util.ArrayList<>();
+        List<com.vsatcompass.api.entity.QuestionOption> allMcqOpts = new java.util.ArrayList<>();
         // Group 2 MCQ questions under questionGroupId=999L
         for (int i = 0; i < 6; i++) {
             long qId = qIdSeq++;
             qIds.add(qId);
+            mcqIds.add(qId);
             mappings.add(ExamQuestion.builder().id(100L + order).examId(55L).questionId(qId).questionOrder(order++).build());
             questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID)
                     .questionGroupId(i < 2 ? 999L : null)
                     .questionType(com.vsatcompass.api.entity.enums.QuestionType.SINGLE_CHOICE).build());
-            when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(qId)).thenReturn(List.of(
-                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).optionLabel("A").build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).optionLabel("B").build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).optionLabel("C").build(),
-                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).optionLabel("D").build()
+            allMcqOpts.addAll(List.of(
+                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).questionId(qId).optionLabel("A").build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).questionId(qId).optionLabel("B").build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).questionId(qId).optionLabel("C").build(),
+                    com.vsatcompass.api.entity.QuestionOption.builder().id(optIdSeq++).questionId(qId).optionLabel("D").build()
             ));
         }
+        List<Long> matchIds = new java.util.ArrayList<>();
+        List<com.vsatcompass.api.entity.QuestionMatchingChoice> allMatchChoices = new java.util.ArrayList<>();
         for (int i = 0; i < 5; i++) {
             long qId = qIdSeq++;
             qIds.add(qId);
+            matchIds.add(qId);
             mappings.add(ExamQuestion.builder().id(100L + order).examId(55L).questionId(qId).questionOrder(order++).build());
             questions.add(Question.builder().id(qId).subjectId(SUBJECT_ACTIVE_ID)
                     .questionType(com.vsatcompass.api.entity.enums.QuestionType.MATCHING).build());
-            when(mcRepo.findByQuestionIdOrderByDisplayOrderAsc(qId)).thenReturn(List.of(
-                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().choiceKey("A").choiceText("A").build(),
-                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().choiceKey("B").choiceText("B").build(),
-                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().choiceKey("C").choiceText("C").build(),
-                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().choiceKey("D").choiceText("D").build()
+            allMatchChoices.addAll(List.of(
+                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().questionId(qId).choiceKey("A").choiceText("A").build(),
+                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().questionId(qId).choiceKey("B").choiceText("B").build(),
+                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().questionId(qId).choiceKey("C").choiceText("C").build(),
+                    com.vsatcompass.api.entity.QuestionMatchingChoice.builder().questionId(qId).choiceKey("D").choiceText("D").build()
             ));
         }
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(mcqIds))
+                .thenReturn(allMcqOpts);
+        when(mcRepo.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAsc(matchIds))
+                .thenReturn(allMatchChoices);
         for (int i = 0; i < 5; i++) {
             long qId = qIdSeq++;
             qIds.add(qId);
@@ -1756,5 +1782,121 @@ class AdminExamServiceTest {
                 HttpStatus.BAD_REQUEST,
                 "VALIDATION_FAILED");
         verify(examRepository, never()).save(any(Exam.class));
+    }
+
+    @Test
+    @DisplayName("P1-4: generateVariants blocks even HIDDEN exam when sessions already exist")
+    void generateVariants_hiddenWithSessions_throwsConflict() {
+        com.vsatcompass.api.repository.ExamSessionRepository sessionRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamSessionRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminExamService, "examSessionRepository", sessionRepo);
+
+        Exam hiddenExam = baseExam(89L, ExamStatus.HIDDEN);
+        when(examRepository.findById(89L)).thenReturn(Optional.of(hiddenExam));
+        when(sessionRepo.existsByExamId(89L)).thenReturn(true);
+
+        var req = com.vsatcompass.api.dto.request.GenerateVariantsRequest.builder().variantCount(2).build();
+        assertThatThrownBy(() -> adminExamService.generateVariants(89L, req))
+                .isInstanceOfSatisfying(AppException.class, ex ->
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    @DisplayName("P1-4: generateByMatrixForExam clears persisted variants and honors blueprint cellsJson filters")
+    void generateByMatrixForExam_clearsVariantsAndHonorsCellsJson() {
+        com.vsatcompass.api.repository.ExamBlueprintRepository bpRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamBlueprintRepository.class);
+        com.vsatcompass.api.repository.ExamVariantRepository variantRepo =
+                org.mockito.Mockito.mock(com.vsatcompass.api.repository.ExamVariantRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminExamService, "examBlueprintRepository", bpRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminExamService, "examVariantRepository", variantRepo);
+
+        Exam exam = baseExam(91L, ExamStatus.DRAFT);
+        com.vsatcompass.api.entity.ExamBlueprint bp = com.vsatcompass.api.entity.ExamBlueprint.builder()
+                .id(500L)
+                .code("BP_FILTERED")
+                .subjectId(SUBJECT_ACTIVE_ID)
+                .totalQuestions(25)
+                .cellsJson(List.of(
+                        com.vsatcompass.api.dto.response.BlueprintResponse.BlueprintCellResponse.builder()
+                                .questionType(com.vsatcompass.api.entity.enums.QuestionType.TRUE_FALSE).questionCount(9).build(),
+                        com.vsatcompass.api.dto.response.BlueprintResponse.BlueprintCellResponse.builder()
+                                .topicId(10L)
+                                .questionType(com.vsatcompass.api.entity.enums.QuestionType.SINGLE_CHOICE)
+                                .cognitiveLevel(com.vsatcompass.api.entity.enums.CognitiveLevel.APPLICATION)
+                                .difficulty(Difficulty.HARD)
+                                .questionCount(1)
+                                .build(),
+                        com.vsatcompass.api.dto.response.BlueprintResponse.BlueprintCellResponse.builder()
+                                .questionType(com.vsatcompass.api.entity.enums.QuestionType.SINGLE_CHOICE)
+                                .questionCount(5)
+                                .build(),
+                        com.vsatcompass.api.dto.response.BlueprintResponse.BlueprintCellResponse.builder()
+                                .questionType(com.vsatcompass.api.entity.enums.QuestionType.MATCHING).questionCount(5).build(),
+                        com.vsatcompass.api.dto.response.BlueprintResponse.BlueprintCellResponse.builder()
+                                .questionType(com.vsatcompass.api.entity.enums.QuestionType.SHORT_ANSWER).questionCount(5).build()
+                ))
+                .build();
+
+        Question nonMatchingQ = Question.builder()
+                .id(700L).questionCode("Q-OTHER").subjectId(SUBJECT_ACTIVE_ID).topicId(20L)
+                .questionType(com.vsatcompass.api.entity.enums.QuestionType.SINGLE_CHOICE)
+                .cognitiveLevel(com.vsatcompass.api.entity.enums.CognitiveLevel.RECOGNITION)
+                .difficulty(Difficulty.EASY).status(QuestionStatus.PUBLISHED).build();
+        Question matchingQ = Question.builder()
+                .id(701L).questionCode("Q-MATCH").subjectId(SUBJECT_ACTIVE_ID).topicId(10L)
+                .questionType(com.vsatcompass.api.entity.enums.QuestionType.SINGLE_CHOICE)
+                .cognitiveLevel(com.vsatcompass.api.entity.enums.CognitiveLevel.APPLICATION)
+                .difficulty(Difficulty.HARD).status(QuestionStatus.PUBLISHED).build();
+
+        List<com.vsatcompass.api.entity.QuestionOption> validMcqOpts700 = List.of(
+                com.vsatcompass.api.entity.QuestionOption.builder().id(1L).questionId(700L).optionLabel("A").optionText("1").isCorrect(true).displayOrder(1).build(),
+                com.vsatcompass.api.entity.QuestionOption.builder().id(2L).questionId(700L).optionLabel("B").optionText("2").isCorrect(false).displayOrder(2).build(),
+                com.vsatcompass.api.entity.QuestionOption.builder().id(3L).questionId(700L).optionLabel("C").optionText("3").isCorrect(false).displayOrder(3).build(),
+                com.vsatcompass.api.entity.QuestionOption.builder().id(4L).questionId(700L).optionLabel("D").optionText("4").isCorrect(false).displayOrder(4).build()
+        );
+        List<com.vsatcompass.api.entity.QuestionOption> validMcqOpts701 = List.of(
+                com.vsatcompass.api.entity.QuestionOption.builder().id(5L).questionId(701L).optionLabel("A").optionText("1").isCorrect(true).displayOrder(1).build(),
+                com.vsatcompass.api.entity.QuestionOption.builder().id(6L).questionId(701L).optionLabel("B").optionText("2").isCorrect(false).displayOrder(2).build(),
+                com.vsatcompass.api.entity.QuestionOption.builder().id(7L).questionId(701L).optionLabel("C").optionText("3").isCorrect(false).displayOrder(3).build(),
+                com.vsatcompass.api.entity.QuestionOption.builder().id(8L).questionId(701L).optionLabel("D").optionText("4").isCorrect(false).displayOrder(4).build()
+        );
+
+        when(examRepository.findById(91L)).thenReturn(Optional.of(exam));
+        when(bpRepo.findById(500L)).thenReturn(Optional.of(bp));
+        when(questionRepository.findBySubjectIdAndQuestionTypeAndStatusInOrderByIdAsc(
+                eq(SUBJECT_ACTIVE_ID), eq(com.vsatcompass.api.entity.enums.QuestionType.TRUE_FALSE), any()))
+                .thenReturn(List.of());
+        when(questionRepository.findBySubjectIdAndQuestionTypeAndStatusInOrderByIdAsc(
+                eq(SUBJECT_ACTIVE_ID), eq(com.vsatcompass.api.entity.enums.QuestionType.SINGLE_CHOICE), any()))
+                .thenReturn(List.of(nonMatchingQ, matchingQ));
+        when(questionRepository.findBySubjectIdAndQuestionTypeAndStatusInOrderByIdAsc(
+                eq(SUBJECT_ACTIVE_ID), eq(com.vsatcompass.api.entity.enums.QuestionType.MATCHING), any()))
+                .thenReturn(List.of());
+        when(questionRepository.findBySubjectIdAndQuestionTypeAndStatusInOrderByIdAsc(
+                eq(SUBJECT_ACTIVE_ID), eq(com.vsatcompass.api.entity.enums.QuestionType.SHORT_ANSWER), any()))
+                .thenReturn(List.of());
+        List<com.vsatcompass.api.entity.QuestionOption> combinedMcqOpts = new java.util.ArrayList<>();
+        combinedMcqOpts.addAll(validMcqOpts700);
+        combinedMcqOpts.addAll(validMcqOpts701);
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(List.of(700L, 701L)))
+                .thenReturn(combinedMcqOpts);
+        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(91L)).thenReturn(List.of());
+        when(examQuestionRepository.save(any(ExamQuestion.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(examRepository.save(any(Exam.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var req = com.vsatcompass.api.dto.request.GenerateByMatrixRequest.builder()
+                .blueprintId(500L)
+                .build();
+        var result = adminExamService.generateByMatrixForExam(91L, req);
+
+        assertThat(result.getSelectedQuestions()).isEqualTo(2);
+        assertThat(result.getVariants()).isEmpty();
+        ArgumentCaptor<ExamQuestion> savedEqs = ArgumentCaptor.forClass(ExamQuestion.class);
+        verify(examQuestionRepository, org.mockito.Mockito.times(2)).save(savedEqs.capture());
+        // Cell 1 (topic=10, APPLICATION, HARD) must pick 701L FIRST ahead of non-matching 700L
+        assertThat(savedEqs.getAllValues().get(0).getQuestionId()).isEqualTo(701L);
+        verify(variantRepo).deleteByExamId(91L);
+        verify(variantRepo).flush();
     }
 }

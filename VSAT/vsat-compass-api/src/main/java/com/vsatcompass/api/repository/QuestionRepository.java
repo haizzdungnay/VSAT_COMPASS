@@ -71,7 +71,7 @@ public interface QuestionRepository extends JpaRepository<Question, Long>,
                             AND (
                                 ew.result_policy IN ('IMMEDIATE_SCORE', 'AFTER_WINDOW_SCORE')
                                 OR (ew.result_policy = 'MANUAL' AND ew.results_released = FALSE)
-                                OR (ew.result_policy = 'AFTER_WINDOW_FULL' AND ew.end_at IS NOT NULL AND NOW() < ew.end_at)
+                                OR (ew.result_policy = 'AFTER_WINDOW_FULL' AND (ew.end_at IS NULL OR NOW() < ew.end_at))
                             )
                         )
                     )

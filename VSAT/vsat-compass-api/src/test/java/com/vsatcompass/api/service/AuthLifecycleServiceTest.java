@@ -402,28 +402,53 @@ class AuthLifecycleServiceTest {
     }
 
     @Test
-    @DisplayName("P0-A2: updateProfile clears googleSub on email change and loginWithGoogle only verifies matching email")
+    @DisplayName("P0-A2 & P0-3: updateProfile requires valid currentPassword on email change, clears googleSub, and loginWithGoogle only verifies matching email")
     void updateProfileAndGoogleLogin_preventEmailVerifyBypass() {
         User googleUser = User.builder()
                 .id(55L)
                 .email("attacker@gmail.com")
+                .passwordHash("$2a$10$storedHash")
                 .googleSub("sub-attacker")
                 .emailVerified(true)
                 .role(UserRole.STUDENT)
                 .status(UserStatus.ACTIVE)
                 .build();
         when(userRepository.findById(55L)).thenReturn(Optional.of(googleUser));
+        when(passwordEncoder.matches("ValidPass1!", "$2a$10$storedHash")).thenReturn(true);
         when(userRepository.existsByEmail("victim@school.edu.vn")).thenReturn(false);
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        // Missing currentPassword on email change must be rejected with 400
+        AuthRequest.UpdateProfile noPassReq = new AuthRequest.UpdateProfile();
+        noPassReq.setEmail("victim@school.edu.vn");
+        assertThatThrownBy(() -> authService.updateProfile(55L, noPassReq))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        // Wrong currentPassword on email change must be rejected with 403
+        when(passwordEncoder.matches("WrongPass!", "$2a$10$storedHash")).thenReturn(false);
+        AuthRequest.UpdateProfile badPassReq = new AuthRequest.UpdateProfile();
+        badPassReq.setEmail("victim@school.edu.vn");
+        badPassReq.setCurrentPassword("WrongPass!");
+        assertThatThrownBy(() -> authService.updateProfile(55L, badPassReq))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        // Valid currentPassword succeeds, clears googleSub + emailVerified, and revokes reset & verify tokens
+        Cache lbCache = mock(Cache.class);
+        when(cacheManager.getCache("leaderboard")).thenReturn(lbCache);
         AuthRequest.UpdateProfile updateReq = new AuthRequest.UpdateProfile();
         updateReq.setEmail("victim@school.edu.vn");
+        updateReq.setFullName("New Display Name");
+        updateReq.setCurrentPassword("ValidPass1!");
         AuthResponse.UserInfo updated = authService.updateProfile(55L, updateReq);
 
         assertThat(updated.getEmailVerified()).isFalse();
         assertThat(updated.getHasGoogleLinked()).isFalse();
         assertThat(googleUser.getGoogleSub()).isNull();
         verify(emailVerificationTokenRepository).invalidateAllUnusedByUserId(eq(55L), any());
+        verify(passwordResetTokenRepository).invalidateAllUnusedByUserId(eq(55L), any());
+        verify(lbCache).clear();
 
         // Even if googleSub matches a record with a different email, emailVerified stays false
         User mismatched = User.builder()

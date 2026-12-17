@@ -141,14 +141,40 @@ class AdminSessionServiceTest {
     @DisplayName("listSessions returns empty page cleanly when keyword matches zero users and zero exams")
     @SuppressWarnings("unchecked")
     void listSessions_keywordNoMatch_returnsEmptyWithoutSqlInError() {
-        when(userRepository.findAll(any(Specification.class))).thenReturn(List.of());
-        when(examRepository.findAll()).thenReturn(List.of(exam1));
+        when(userRepository.findIdsByKeyword("nonexistent\\_keyword\\_xyz")).thenReturn(List.of());
+        when(examRepository.findIdsByKeyword("nonexistent\\_keyword\\_xyz")).thenReturn(List.of());
 
         Page<AdminSessionSummaryResponse> page = adminSessionService.listSessions(
                 null, null, null, null, "nonexistent_keyword_xyz", PageRequest.of(0, 20));
 
         assertThat(page.isEmpty()).isTrue();
+        verify(userRepository, never()).findAll(any(Specification.class));
+        verify(examRepository, never()).findAll();
         verify(examSessionRepository, never()).findAll(any(Specification.class), any(Pageable.class));
+    }
+
+    @Test
+    @DisplayName("P2-6: listSessions uses targeted findIdsByKeyword with LIKE wildcard escaping instead of findAll()")
+    @SuppressWarnings("unchecked")
+    void listSessions_keywordUsesTargetedDbIdQueriesWithEscaping() {
+        Pageable pageable = PageRequest.of(0, 20);
+        when(userRepository.findIdsByKeyword("vsat\\_math\\%")).thenReturn(List.of());
+        when(examRepository.findIdsByKeyword("vsat\\_math\\%")).thenReturn(List.of(20L));
+        when(examSessionRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(session1), pageable, 1));
+        when(userRepository.findAllById(Set.of(10L))).thenReturn(List.of(student1));
+        when(examRepository.findAllById(Set.of(20L))).thenReturn(List.of(exam1));
+        when(examWindowRepository.findAllById(Set.of(30L))).thenReturn(List.of(window1));
+        when(examVariantRepository.findAllById(Set.of(40L))).thenReturn(List.of(variant1));
+
+        Page<AdminSessionSummaryResponse> page = adminSessionService.listSessions(
+                null, null, null, null, "  VSAT_MATH% ", pageable);
+
+        assertThat(page.getTotalElements()).isEqualTo(1);
+        verify(userRepository).findIdsByKeyword("vsat\\_math\\%");
+        verify(examRepository).findIdsByKeyword("vsat\\_math\\%");
+        verify(userRepository, never()).findAll(any(Specification.class));
+        verify(examRepository, never()).findAll();
     }
 
     @Test
@@ -212,5 +238,57 @@ class AdminSessionServiceTest {
         assertThat(csv).startsWith("\uFEFF");
         assertThat(csv).contains("'=cmd|' /C calc'!A0");
         assertThat(csv).contains("VSAT_MATH_2026");
+    }
+
+    @Test
+    @DisplayName("P2-3: exportSessionsExcel neutralizes formula injection prefixes (=, +, -, @, tab, cr) in string cells")
+    @SuppressWarnings("unchecked")
+    void exportSessionsExcel_neutralizesFormulaInjection() throws Exception {
+        student1.setFullName("=HYPERLINK(\"http://evil\",\"click\")");
+        student1.setEmail("+1234@evil.test");
+        exam1.setTitle("-2+3");
+        window1.setWindowCode("@SUM(A1:A2)");
+        variant1.setVariantCode("\tIMPORTXML");
+
+        when(examSessionRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(session1)));
+        when(userRepository.findAllById(Set.of(10L))).thenReturn(List.of(student1));
+        when(examRepository.findAllById(Set.of(20L))).thenReturn(List.of(exam1));
+        when(examWindowRepository.findAllById(Set.of(30L))).thenReturn(List.of(window1));
+        when(examVariantRepository.findAllById(Set.of(40L))).thenReturn(List.of(variant1));
+
+        byte[] xlsx = adminSessionService.exportSessionsExcel(null, null, null);
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+            Row row1 = wb.getSheetAt(0).getRow(1);
+            assertThat(row1.getCell(2).getStringCellValue()).startsWith("'=");
+            assertThat(row1.getCell(3).getStringCellValue()).startsWith("'+");
+            assertThat(row1.getCell(5).getStringCellValue()).startsWith("'-");
+            assertThat(row1.getCell(6).getStringCellValue()).startsWith("'@");
+            assertThat(row1.getCell(7).getStringCellValue()).startsWith("'\t");
+        }
+    }
+
+    @Test
+    @DisplayName("P2-8: exportSessionsExcel and CSV neutralize leading-whitespace and leading-newline formula triggers")
+    @SuppressWarnings("unchecked")
+    void exportSessions_neutralizesLeadingWhitespaceAndNewlineFormulas() throws Exception {
+        student1.setFullName("  =SUM(A1:A2)");
+        exam1.setTitle("\n+1+2");
+        when(examSessionRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(session1)));
+        when(userRepository.findAllById(Set.of(10L))).thenReturn(List.of(student1));
+        when(examRepository.findAllById(Set.of(20L))).thenReturn(List.of(exam1));
+        when(examWindowRepository.findAllById(Set.of(30L))).thenReturn(List.of(window1));
+        when(examVariantRepository.findAllById(Set.of(40L))).thenReturn(List.of(variant1));
+
+        byte[] xlsx = adminSessionService.exportSessionsExcel(null, null, null);
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+            Row row1 = wb.getSheetAt(0).getRow(1);
+            assertThat(row1.getCell(2).getStringCellValue()).isEqualTo("'  =SUM(A1:A2)");
+            assertThat(row1.getCell(5).getStringCellValue()).isEqualTo("'\n+1+2");
+        }
+
+        String csv = new String(adminSessionService.exportSessionsCsv(null, null, null), StandardCharsets.UTF_8);
+        assertThat(csv).contains("'  =SUM(A1:A2)").contains("\"'\n+1+2\"");
     }
 }

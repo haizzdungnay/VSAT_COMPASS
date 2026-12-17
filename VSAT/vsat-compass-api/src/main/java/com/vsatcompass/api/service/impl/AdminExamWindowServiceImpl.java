@@ -14,9 +14,13 @@ import com.vsatcompass.api.repository.ExamSessionRepository;
 import com.vsatcompass.api.repository.ExamWindowRepository;
 import com.vsatcompass.api.repository.SubjectRepository;
 import com.vsatcompass.api.repository.WindowSessionCount;
+import com.vsatcompass.api.entity.enums.AuditAction;
 import com.vsatcompass.api.service.AdminExamWindowService;
+import com.vsatcompass.api.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +38,9 @@ public class AdminExamWindowServiceImpl implements AdminExamWindowService {
     private final ExamRepository examRepository;
     private final SubjectRepository subjectRepository;
     private final ExamSessionRepository examSessionRepository;
+
+    @Autowired(required = false)
+    private AuditLogService auditLogService;
 
     @Override
     @Transactional(readOnly = true)
@@ -88,6 +95,7 @@ public class AdminExamWindowServiceImpl implements AdminExamWindowService {
 
     @Override
     @Transactional
+    @CacheEvict(value = {"publicExams", "publicExamDetail", "publicExamBundle"}, allEntries = true)
     public AdminExamWindowResponse createWindow(AdminExamWindowRequest req) {
         Exam exam = examRepository.findById(req.getExamId())
                 .orElseThrow(() -> AppException.notFound("Exam", req.getExamId()));
@@ -129,6 +137,7 @@ public class AdminExamWindowServiceImpl implements AdminExamWindowService {
 
     @Override
     @Transactional
+    @CacheEvict(value = {"publicExams", "publicExamDetail", "publicExamBundle"}, allEntries = true)
     public AdminExamWindowResponse updateWindow(Long id, AdminExamWindowRequest req) {
         ExamWindow window = examWindowRepository.findById(id)
                 .orElseThrow(() -> AppException.notFound("ExamWindow", id));
@@ -182,6 +191,7 @@ public class AdminExamWindowServiceImpl implements AdminExamWindowService {
 
     @Override
     @Transactional
+    @CacheEvict(value = {"publicExams", "publicExamDetail", "publicExamBundle"}, allEntries = true)
     public AdminExamWindowResponse updateStatus(Long id, String targetStatus) {
         ExamWindow window = examWindowRepository.findById(id)
                 .orElseThrow(() -> AppException.notFound("ExamWindow", id));
@@ -228,12 +238,24 @@ public class AdminExamWindowServiceImpl implements AdminExamWindowService {
 
     @Override
     @Transactional
+    @CacheEvict(value = {"leaderboard", "publicExamBundle"}, allEntries = true)
     public AdminExamWindowResponse updateResultsReleased(Long id, boolean released) {
         ExamWindow window = examWindowRepository.findById(id)
                 .orElseThrow(() -> AppException.notFound("ExamWindow", id));
+        boolean previous = Boolean.TRUE.equals(window.getResultsReleased());
         window.setResultsReleased(released);
         ExamWindow updated = examWindowRepository.save(window);
         log.info("Updated resultsReleased={} for exam window id={}", released, id);
+        if (auditLogService != null) {
+            auditLogService.record(
+                    AuditAction.RELEASE_RESULTS,
+                    "EXAM_WINDOW",
+                    updated.getId(),
+                    Map.of("resultsReleased", previous),
+                    Map.of("resultsReleased", released, "windowCode", updated.getWindowCode(), "examId", updated.getExamId()),
+                    released ? "Công bố kết quả ca thi" : "Thu hồi công bố kết quả ca thi"
+            );
+        }
 
         Exam exam = examRepository.findById(updated.getExamId()).orElse(null);
         Subject subject = (exam != null) ? subjectRepository.findById(exam.getSubjectId()).orElse(null) : null;
@@ -245,6 +267,7 @@ public class AdminExamWindowServiceImpl implements AdminExamWindowService {
 
     @Override
     @Transactional
+    @CacheEvict(value = {"publicExams", "publicExamDetail", "publicExamBundle"}, allEntries = true)
     public void deleteWindow(Long id) {
         ExamWindow window = examWindowRepository.findById(id)
                 .orElseThrow(() -> AppException.notFound("ExamWindow", id));

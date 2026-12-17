@@ -17,6 +17,7 @@ import com.vsatcompass.api.entity.ExamVariantQuestion;
 import com.vsatcompass.api.entity.Question;
 import com.vsatcompass.api.entity.QuestionGroup;
 import com.vsatcompass.api.entity.QuestionMatchingChoice;
+import com.vsatcompass.api.entity.QuestionMatchingItem;
 import com.vsatcompass.api.entity.QuestionOption;
 import com.vsatcompass.api.entity.QuestionShortAnswerKey;
 import com.vsatcompass.api.entity.ScoringProfile;
@@ -39,6 +40,7 @@ import com.vsatcompass.api.entity.ExamWindow;
 import com.vsatcompass.api.entity.enums.ExamDeliveryMode;
 import com.vsatcompass.api.repository.ExamWindowRepository;
 import com.vsatcompass.api.repository.QuestionMatchingChoiceRepository;
+import com.vsatcompass.api.repository.QuestionMatchingItemRepository;
 import com.vsatcompass.api.repository.QuestionOptionRepository;
 import com.vsatcompass.api.repository.QuestionRepository;
 import com.vsatcompass.api.repository.QuestionShortAnswerKeyRepository;
@@ -51,21 +53,31 @@ import com.vsatcompass.api.util.VsatFormatRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -82,6 +94,9 @@ public class SessionServiceImpl implements SessionService {
 
     @Autowired(required = false)
     private QuestionMatchingChoiceRepository questionMatchingChoiceRepository;
+
+    @Autowired(required = false)
+    private QuestionMatchingItemRepository questionMatchingItemRepository;
 
     @Autowired(required = false)
     private QuestionShortAnswerKeyRepository questionShortAnswerKeyRepository;
@@ -104,8 +119,13 @@ public class SessionServiceImpl implements SessionService {
     @Autowired(required = false)
     private MediaStorageService mediaStorageService;
 
+    @Autowired(required = false)
+    private CacheManager cacheManager;
+
     private static final long ANSWER_DEADLINE_GRACE_SECONDS = 60L;
     private static final long SUBMIT_DEADLINE_GRACE_SECONDS = 120L;
+    private static final long OFFLINE_SYNC_GRACE_HOURS = 24L;
+    private static final Set<String> ALLOWED_DEVICE_TYPES = Set.of("WEB", "ANDROID", "IOS", "DESKTOP");
 
     @Override
     @Transactional
@@ -199,7 +219,7 @@ public class SessionServiceImpl implements SessionService {
                 .startedAt(startedAt)
                 .deadlineAt(deadlineAt)
                 .totalQuestions(totalQuestions)
-                .deviceType("ANDROID")
+                .deviceType(normalizeDeviceType(request.getDeviceType()))
                 .build();
 
         session = examSessionRepository.save(session);
@@ -325,10 +345,61 @@ public class SessionServiceImpl implements SessionService {
             );
         }
 
-        List<QuestionAnswerKeyResponse> questions = examQuestionRepository
-                .findByExamIdOrderByQuestionOrderAscIdAsc(session.getExamId())
-                .stream()
-                .map(this::toAnswerKey)
+        List<ExamQuestion> examQuestions = examQuestionRepository
+                .findByExamIdOrderByQuestionOrderAscIdAsc(session.getExamId());
+        if (examQuestions == null || examQuestions.isEmpty()) {
+            return SessionAnswerKeysResponse.builder()
+                    .sessionId(session.getId())
+                    .examId(session.getExamId())
+                    .questions(List.of())
+                    .build();
+        }
+
+        List<Long> questionIds = examQuestions.stream()
+                .map(ExamQuestion::getQuestionId)
+                .distinct()
+                .toList();
+        Map<Long, Question> questionMap = new HashMap<>();
+        Iterable<Question> fetchedQuestions = questionRepository.findAllById(questionIds);
+        if (fetchedQuestions != null) {
+            for (Question q : fetchedQuestions) {
+                if (q != null && q.getId() != null) {
+                    questionMap.put(q.getId(), q);
+                }
+            }
+        }
+
+        Map<Long, List<QuestionOption>> optionsByQuestionId = new HashMap<>();
+        List<QuestionOption> fetchedOptions = questionOptionRepository
+                .findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(questionIds);
+        if (fetchedOptions != null) {
+            for (QuestionOption opt : fetchedOptions) {
+                if (opt != null && opt.getQuestionId() != null) {
+                    optionsByQuestionId.computeIfAbsent(opt.getQuestionId(), k -> new ArrayList<>()).add(opt);
+                }
+            }
+        }
+
+        Map<Long, QuestionShortAnswerKey> shortAnswerKeyMap = new HashMap<>();
+        if (questionShortAnswerKeyRepository != null) {
+            List<Long> saIds = questionMap.values().stream()
+                    .filter(q -> q.getQuestionType() == QuestionType.SHORT_ANSWER)
+                    .map(Question::getId)
+                    .toList();
+            if (!saIds.isEmpty()) {
+                Iterable<QuestionShortAnswerKey> fetchedKeys = questionShortAnswerKeyRepository.findAllById(saIds);
+                if (fetchedKeys != null) {
+                    for (QuestionShortAnswerKey key : fetchedKeys) {
+                        if (key != null && key.getQuestionId() != null) {
+                            shortAnswerKeyMap.put(key.getQuestionId(), key);
+                        }
+                    }
+                }
+            }
+        }
+
+        List<QuestionAnswerKeyResponse> questions = examQuestions.stream()
+                .map(eq -> toAnswerKey(eq, questionMap, optionsByQuestionId, shortAnswerKeyMap))
                 .toList();
 
         return SessionAnswerKeysResponse.builder()
@@ -340,7 +411,6 @@ public class SessionServiceImpl implements SessionService {
 
     @Override
     @Transactional
-    @CacheEvict(value = "leaderboard", allEntries = true)
     public SessionResponse.ViolationResult recordViolation(
             Long userId,
             Long sessionId,
@@ -386,7 +456,9 @@ public class SessionServiceImpl implements SessionService {
 
         if (newCount >= 3 && session.getStatus() == SessionStatus.IN_PROGRESS) {
             log.warn("Session {} reached violation limit ({} >= 3). Auto-submitting...", sessionId, newCount);
-            SessionResponse.SessionInfo submitted = serverSubmit(userId, sessionId);
+            SessionResponse.SessionInfo submitted = finalizeSessionServerSide(
+                    session, SessionStatus.SUBMITTED, OffsetDateTime.now(), false);
+            evictLeaderboardCache();
             return SessionResponse.ViolationResult.builder()
                     .sessionId(sessionId)
                     .violationCount(newCount)
@@ -494,13 +566,65 @@ public class SessionServiceImpl implements SessionService {
             throw AppException.badRequest("Phiên thi không ở trạng thái IN_PROGRESS (hiện tại: " + session.getStatus() + ")");
         }
 
-        // Count stored answers + score
+        boolean allowOffline = isOfflineAllowed(session);
+        OffsetDateTime now = OffsetDateTime.now();
+        if (!allowOffline && session.getDeadlineAt() != null
+                && now.isAfter(session.getDeadlineAt().plusSeconds(SUBMIT_DEADLINE_GRACE_SECONDS))) {
+            throw AppException.invalidState("Phiên thi đã quá thời hạn nộp bài");
+        }
+
+        return finalizeSessionServerSide(session, SessionStatus.SUBMITTED, now, false);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean finalizeTimedOutSession(Long sessionId) {
+        Optional<ExamSession> sessionOpt = examSessionRepository.findByIdForUpdate(sessionId);
+        if (sessionOpt == null || sessionOpt.isEmpty()) {
+            return false;
+        }
+        ExamSession session = sessionOpt.get();
+        if (session.getStatus() != SessionStatus.IN_PROGRESS) {
+            return false;
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        if (session.getDeadlineAt() == null) {
+            return false;
+        }
+        ExamWindow offlineWindow = null;
+        if (session.getExamWindowId() != null && examWindowRepository != null) {
+            offlineWindow = examWindowRepository.findById(session.getExamWindowId()).orElse(null);
+        }
+        boolean allowOffline = offlineWindow != null && Boolean.TRUE.equals(offlineWindow.getAllowOffline());
+        if (allowOffline) {
+            OffsetDateTime offlineBase = offlineWindow.getEndAt() != null
+                    ? offlineWindow.getEndAt()
+                    : session.getDeadlineAt();
+            if (!now.isAfter(offlineBase.plusHours(OFFLINE_SYNC_GRACE_HOURS))) {
+                return false;
+            }
+        } else if (!now.isAfter(session.getDeadlineAt().plusSeconds(SUBMIT_DEADLINE_GRACE_SECONDS))) {
+            return false;
+        }
+
+        finalizeSessionServerSide(session, SessionStatus.TIMED_OUT, now, true);
+        evictLeaderboardCache();
+        return true;
+    }
+
+    private SessionResponse.SessionInfo finalizeSessionServerSide(
+            ExamSession session,
+            SessionStatus targetStatus,
+            OffsetDateTime now,
+            boolean allowEmptyExam
+    ) {
+        Long sessionId = session.getId();
         List<SessionAnswer> rows = sessionAnswerRepository.findBySessionId(sessionId);
 
         List<ExamQuestion> examQuestions = examQuestionRepository
                 .findByExamIdOrderByQuestionOrderAscIdAsc(session.getExamId());
-        int totalQuestions = examQuestions.size();
-        if (totalQuestions <= 0) {
+        int totalQuestions = examQuestions != null ? examQuestions.size() : 0;
+        if (totalQuestions <= 0 && !allowEmptyExam) {
             throw AppException.badRequest("Đề thi không có câu hỏi nào, không thể nộp bài");
         }
 
@@ -517,7 +641,7 @@ public class SessionServiceImpl implements SessionService {
                         : (Boolean.TRUE.equals(r.getIsCorrect()) ? BigDecimal.valueOf(6.0) : BigDecimal.ZERO))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal maxRawScore = examQuestions.stream()
+        BigDecimal maxRawScore = (examQuestions != null ? examQuestions : List.<ExamQuestion>of()).stream()
                 .map(eq -> eq.getMaxRawScore() != null ? eq.getMaxRawScore() : VsatFormatRules.DEFAULT_QUESTION_SCORE)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
@@ -529,7 +653,6 @@ public class SessionServiceImpl implements SessionService {
             scorePercentage = BigDecimal.ZERO;
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
         Integer timeSpentSeconds = session.getTimeSpentSeconds();
         if (timeSpentSeconds == null) {
             timeSpentSeconds = resolveSubmittedTimeSpent(session, null, false, now);
@@ -537,7 +660,7 @@ public class SessionServiceImpl implements SessionService {
 
         ResolvedScoringRules scoringRules = resolveScoringRules(session.getExamId());
 
-        session.setStatus(SessionStatus.SUBMITTED);
+        session.setStatus(targetStatus);
         session.setSubmittedAt(now);
         session.setTotalQuestions(totalQuestions);
         session.setAnsweredCount(answeredCount);
@@ -555,10 +678,11 @@ public class SessionServiceImpl implements SessionService {
 
         session = examSessionRepository.save(session);
 
-        log.info("Session {} server-submitted by user {}: {}/{} correct ({}%, raw {}/{})",
-                session.getId(), userId, correctCount, totalQuestions, scorePercentage, rawScore, maxRawScore);
+        log.info("Session {} finalized as {} for user {}: {}/{} correct ({}%, raw {}/{})",
+                session.getId(), targetStatus, session.getUserId(), correctCount, totalQuestions,
+                scorePercentage, rawScore, maxRawScore);
 
-        return toSessionInfo(session);
+        return toSessionInfo(session, orderedQuestionIdsForSession(session));
     }
 
     @Override
@@ -574,35 +698,34 @@ public class SessionServiceImpl implements SessionService {
             throw AppException.badRequest("Phiên thi không ở trạng thái IN_PROGRESS (hiện tại: " + session.getStatus() + ")");
         }
 
-        boolean allowOffline = isOfflineAllowed(session);
+        ExamWindow offlineWindow = (session.getExamWindowId() != null && examWindowRepository != null)
+                ? examWindowRepository.findById(session.getExamWindowId()).orElse(null)
+                : null;
+        boolean allowOffline = offlineWindow != null && Boolean.TRUE.equals(offlineWindow.getAllowOffline());
         OffsetDateTime now = OffsetDateTime.now();
         if (!allowOffline && session.getDeadlineAt() != null
                 && now.isAfter(session.getDeadlineAt().plusSeconds(SUBMIT_DEADLINE_GRACE_SECONDS))) {
             throw AppException.invalidState("Phiên thi đã quá thời hạn nộp bài");
         }
-        if (allowOffline && session.getExamWindowId() != null && examWindowRepository != null) {
-            ExamWindow offlineWindow = examWindowRepository.findById(session.getExamWindowId()).orElse(null);
-            if (offlineWindow != null && offlineWindow.getEndAt() != null
-                    && now.isAfter(offlineWindow.getEndAt().plusHours(24))) {
+        if (allowOffline) {
+            OffsetDateTime offlineBase = offlineWindow.getEndAt() != null
+                    ? offlineWindow.getEndAt()
+                    : session.getDeadlineAt();
+            if (offlineBase != null && now.isAfter(offlineBase.plusHours(OFFLINE_SYNC_GRACE_HOURS))) {
                 throw AppException.invalidState("Đã quá hạn đồng bộ bài thi offline");
             }
         }
 
         List<ExamQuestion> examQuestions = examQuestionRepository
                 .findByExamIdOrderByQuestionOrderAscIdAsc(session.getExamId());
-
-        int totalQuestions = !examQuestions.isEmpty()
-                ? examQuestions.size()
-                : (request.getTotalQuestions() != null ? request.getTotalQuestions() : 0);
-
-        BigDecimal maxRawScore;
-        if (!examQuestions.isEmpty()) {
-            maxRawScore = examQuestions.stream()
-                    .map(eq -> eq.getMaxRawScore() != null ? eq.getMaxRawScore() : VsatFormatRules.DEFAULT_QUESTION_SCORE)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-        } else {
-            maxRawScore = BigDecimal.valueOf(totalQuestions * 6.0);
+        if (examQuestions == null || examQuestions.isEmpty()) {
+            throw AppException.badRequest("Đề thi không có câu hỏi nào, không thể nộp bài");
         }
+
+        int totalQuestions = examQuestions.size();
+        BigDecimal maxRawScore = examQuestions.stream()
+                .map(eq -> eq.getMaxRawScore() != null ? eq.getMaxRawScore() : VsatFormatRules.DEFAULT_QUESTION_SCORE)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         ResolvedScoringRules scoringRules = resolveScoringRules(session.getExamId());
         ClientScoreSummary summary = scoreAndPersistClientAnswers(session, examQuestions, request.getAnswers(), scoringRules);
@@ -640,7 +763,7 @@ public class SessionServiceImpl implements SessionService {
         log.info("Session {} client-submitted & server-scored for user {}: {}/{} correct ({}%, raw {}/{})",
                 session.getId(), userId, correctCount, totalQuestions, scorePercentage, rawScore, maxRawScore);
 
-        return toSessionInfo(session);
+        return toSessionInfo(session, orderedQuestionIdsForSession(session));
     }
 
     @Override
@@ -715,21 +838,12 @@ public class SessionServiceImpl implements SessionService {
             throw AppException.badRequest("audioKey không hợp lệ");
         }
 
-        List<ExamQuestion> examQuestions = examQuestionRepository
-                .findByExamIdOrderByQuestionOrderAscIdAsc(session.getExamId());
-
         int maxPlays = 2;
         QuestionGroup resolvedGroup = null;
 
         if ("g".equals(prefix)) {
-            boolean groupInExam = false;
-            for (ExamQuestion eq : examQuestions) {
-                Question q = questionRepository.findById(eq.getQuestionId()).orElse(null);
-                if (q != null && Objects.equals(q.getQuestionGroupId(), targetId)) {
-                    groupInExam = true;
-                    break;
-                }
-            }
+            boolean groupInExam = examQuestionRepository.existsByExamIdAndQuestionGroupId(
+                    session.getExamId(), targetId);
             if (!groupInExam) {
                 throw new AppException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND",
                         "Nhóm câu hỏi nghe không thuộc đề thi này");
@@ -740,8 +854,8 @@ public class SessionServiceImpl implements SessionService {
                 maxPlays = resolvedGroup.getMaxPlays();
             }
         } else {
-            boolean questionInExam = examQuestions.stream()
-                    .anyMatch(eq -> Objects.equals(eq.getQuestionId(), targetId));
+            boolean questionInExam = examQuestionRepository.existsByExamIdAndQuestionId(
+                    session.getExamId(), targetId);
             if (!questionInExam) {
                 throw new AppException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND",
                         "Câu hỏi nghe không thuộc đề thi này");
@@ -909,6 +1023,24 @@ public class SessionServiceImpl implements SessionService {
             boolean strictOptionValidation,
             ResolvedScoringRules scoringRules
     ) {
+        return evaluateAnswer(
+                sessionId, questionId, question, options, null, false, null,
+                selectedOptionId, payload, strictOptionValidation, scoringRules);
+    }
+
+    private AnswerEvaluation evaluateAnswer(
+            Long sessionId,
+            Long questionId,
+            Question question,
+            List<QuestionOption> options,
+            QuestionShortAnswerKey preloadedShortAnswerKey,
+            boolean shortAnswerKeyPreloaded,
+            List<QuestionMatchingItem> preloadedMatchingItems,
+            Long selectedOptionId,
+            Map<String, Object> payload,
+            boolean strictOptionValidation,
+            ResolvedScoringRules scoringRules
+    ) {
         boolean isCorrect = false;
         Integer correctSubitems;
         Integer totalSubitems;
@@ -943,9 +1075,9 @@ public class SessionServiceImpl implements SessionService {
                             userVal = payload.get(key.toUpperCase());
                         }
                         if (userVal != null) {
-                            boolean userBool = parseBooleanValue(userVal);
+                            Optional<Boolean> userBoolOpt = parseBooleanValue(userVal);
                             boolean expectedBool = Boolean.TRUE.equals(opt.getIsCorrect());
-                            if (userBool == expectedBool) {
+                            if (userBoolOpt.isPresent() && userBoolOpt.get() == expectedBool) {
                                 matched++;
                             }
                         }
@@ -956,12 +1088,7 @@ public class SessionServiceImpl implements SessionService {
                     rawPoints = BigDecimal.valueOf(scoringRules.tfScoreFor(matched));
                 }
                 case MATCHING -> {
-                    if (options == null || options.isEmpty()) {
-                        correctSubitems = 0;
-                        totalSubitems = 0;
-                        isCorrect = false;
-                        rawPoints = BigDecimal.ZERO;
-                    } else {
+                    if (options != null && !options.isEmpty()) {
                         int matchedCount = 0;
                         int total = options.size();
 
@@ -983,6 +1110,35 @@ public class SessionServiceImpl implements SessionService {
                         totalSubitems = total;
                         isCorrect = (matchedCount == total && total > 0);
                         rawPoints = BigDecimal.valueOf(matchedCount * scoringRules.matchingPerItem());
+                    } else {
+                        List<QuestionMatchingItem> matchingItems = preloadedMatchingItems;
+                        if (matchingItems == null && questionMatchingItemRepository != null && questionId != null) {
+                            matchingItems = questionMatchingItemRepository.findByQuestionIdOrderByDisplayOrderAsc(questionId);
+                        }
+                        if (matchingItems == null || matchingItems.isEmpty()) {
+                            correctSubitems = 0;
+                            totalSubitems = 0;
+                            isCorrect = false;
+                            rawPoints = BigDecimal.ZERO;
+                        } else {
+                            int matchedCount = 0;
+                            int total = matchingItems.size();
+                            for (QuestionMatchingItem item : matchingItems) {
+                                String key = item.getItemKey() != null ? item.getItemKey().trim() : "";
+                                Object userVal = payload.get(key);
+                                if (userVal != null && item.getCorrectChoiceKey() != null) {
+                                    String userStr = String.valueOf(userVal).trim();
+                                    if (!item.getCorrectChoiceKey().isBlank()
+                                            && item.getCorrectChoiceKey().trim().equalsIgnoreCase(userStr)) {
+                                        matchedCount++;
+                                    }
+                                }
+                            }
+                            correctSubitems = Math.min(matchedCount, total);
+                            totalSubitems = total;
+                            isCorrect = (correctSubitems == total && total > 0);
+                            rawPoints = BigDecimal.valueOf(correctSubitems * scoringRules.matchingPerItem());
+                        }
                     }
                 }
                 case SHORT_ANSWER -> {
@@ -994,7 +1150,8 @@ public class SessionServiceImpl implements SessionService {
                     }
                     String userStr = val != null ? String.valueOf(val).trim() : "";
 
-                    boolean matches = evaluateShortAnswer(questionId, userStr, options);
+                    boolean matches = evaluateShortAnswer(
+                            questionId, userStr, options, preloadedShortAnswerKey, shortAnswerKeyPreloaded);
                     correctSubitems = matches ? 1 : 0;
                     totalSubitems = 1;
                     isCorrect = matches;
@@ -1051,34 +1208,40 @@ public class SessionServiceImpl implements SessionService {
         return new AnswerEvaluation(effectiveOptionId, isCorrect, correctSubitems, totalSubitems, rawPoints);
     }
 
-    private boolean evaluateShortAnswer(Long questionId, String userStr, List<QuestionOption> options) {
-        if (questionShortAnswerKeyRepository != null && questionId != null) {
-            Optional<QuestionShortAnswerKey> keyOpt = questionShortAnswerKeyRepository.findById(questionId);
-            if (keyOpt.isPresent()) {
-                QuestionShortAnswerKey key = keyOpt.get();
-                String candidate = key.isTrimWhitespace() ? (userStr == null ? "" : userStr.trim()) : (userStr == null ? "" : userStr);
-                if (key.getValueType() == ShortAnswerValueType.NUMERIC && key.getNumericValue() != null) {
-                    try {
-                        BigDecimal userNum = new BigDecimal(candidate.replace(',', '.'));
-                        BigDecimal tol = key.getNumericTolerance() != null
-                                ? key.getNumericTolerance()
-                                : new BigDecimal("0.0001");
-                        return userNum.subtract(key.getNumericValue()).abs().compareTo(tol) <= 0;
-                    } catch (NumberFormatException ignored) {
-                        return false;
-                    }
-                }
-                List<String> accepted = key.getAcceptedAnswers();
-                if (accepted != null && !accepted.isEmpty()) {
-                    for (String ans : accepted) {
-                        if (ans == null) continue;
-                        String target = key.isTrimWhitespace() ? ans.trim() : ans;
-                        if (key.isCaseSensitive() ? candidate.equals(target) : candidate.equalsIgnoreCase(target)) {
-                            return true;
-                        }
-                    }
+    private boolean evaluateShortAnswer(
+            Long questionId,
+            String userStr,
+            List<QuestionOption> options,
+            QuestionShortAnswerKey preloadedKey,
+            boolean keyPreloaded
+    ) {
+        QuestionShortAnswerKey key = preloadedKey;
+        if (!keyPreloaded && key == null && questionShortAnswerKeyRepository != null && questionId != null) {
+            key = questionShortAnswerKeyRepository.findById(questionId).orElse(null);
+        }
+        if (key != null) {
+            String candidate = key.isTrimWhitespace() ? (userStr == null ? "" : userStr.trim()) : (userStr == null ? "" : userStr);
+            if (key.getValueType() == ShortAnswerValueType.NUMERIC && key.getNumericValue() != null) {
+                try {
+                    BigDecimal userNum = new BigDecimal(candidate.replace(',', '.'));
+                    BigDecimal tol = key.getNumericTolerance() != null
+                            ? key.getNumericTolerance()
+                            : new BigDecimal("0.0001");
+                    return userNum.subtract(key.getNumericValue()).abs().compareTo(tol) <= 0;
+                } catch (NumberFormatException ignored) {
                     return false;
                 }
+            }
+            List<String> accepted = key.getAcceptedAnswers();
+            if (accepted != null && !accepted.isEmpty()) {
+                for (String ans : accepted) {
+                    if (ans == null) continue;
+                    String target = key.isTrimWhitespace() ? ans.trim() : ans;
+                    if (key.isCaseSensitive() ? candidate.equals(target) : candidate.equalsIgnoreCase(target)) {
+                        return true;
+                    }
+                }
+                return false;
             }
         }
         String expected = "";
@@ -1121,6 +1284,83 @@ public class SessionServiceImpl implements SessionService {
             }
         }
 
+        // Validate membership and collect answered questionIds BEFORE batch-loading
+        List<Long> answeredQuestionIds = new ArrayList<>();
+        for (SessionRequest.ClientSubmit.ClientSubmitAnswer answer : deduped.values()) {
+            Long questionId = answer.getQuestionId();
+            if (!orderByQuestionId.isEmpty() && !orderByQuestionId.containsKey(questionId)) {
+                throw AppException.badRequest("Câu hỏi " + questionId + " không thuộc đề thi của phiên này");
+            }
+            if (answer.getSelectedOptionId() != null
+                    || (answer.getAnswerPayload() != null && !answer.getAnswerPayload().isEmpty())) {
+                answeredQuestionIds.add(questionId);
+            }
+        }
+
+        // Batch-load Question, QuestionOption, QuestionShortAnswerKey, and QuestionMatchingItem to avoid N+1
+        Map<Long, Question> questionMap = new HashMap<>();
+        Map<Long, List<QuestionOption>> optionsByQuestionId = new HashMap<>();
+        Map<Long, QuestionShortAnswerKey> shortAnswerKeyMap = new HashMap<>();
+        Map<Long, List<QuestionMatchingItem>> matchingItemsByQuestionId = new HashMap<>();
+        if (!answeredQuestionIds.isEmpty()) {
+            Iterable<Question> fetchedQuestions = questionRepository.findAllById(answeredQuestionIds);
+            if (fetchedQuestions != null) {
+                for (Question q : fetchedQuestions) {
+                    if (q != null && q.getId() != null) {
+                        questionMap.put(q.getId(), q);
+                    }
+                }
+            }
+            List<QuestionOption> fetchedOptions = questionOptionRepository
+                    .findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(answeredQuestionIds);
+            if (fetchedOptions != null) {
+                for (QuestionOption opt : fetchedOptions) {
+                    if (opt != null && opt.getQuestionId() != null) {
+                        optionsByQuestionId.computeIfAbsent(opt.getQuestionId(), k -> new ArrayList<>()).add(opt);
+                    }
+                }
+            }
+            if (questionShortAnswerKeyRepository != null) {
+                List<Long> saQuestionIds = answeredQuestionIds.stream()
+                        .filter(qId -> {
+                            Question q = questionMap.get(qId);
+                            return q != null && q.getQuestionType() == QuestionType.SHORT_ANSWER;
+                        })
+                        .toList();
+                if (!saQuestionIds.isEmpty()) {
+                    Iterable<QuestionShortAnswerKey> fetchedKeys = questionShortAnswerKeyRepository.findAllById(saQuestionIds);
+                    if (fetchedKeys != null) {
+                        for (QuestionShortAnswerKey key : fetchedKeys) {
+                            if (key != null && key.getQuestionId() != null) {
+                                shortAnswerKeyMap.put(key.getQuestionId(), key);
+                            }
+                        }
+                    }
+                }
+            }
+            if (questionMatchingItemRepository != null) {
+                List<Long> matchingQuestionIds = answeredQuestionIds.stream()
+                        .filter(qId -> {
+                            Question q = questionMap.get(qId);
+                            return q != null && q.getQuestionType() == QuestionType.MATCHING;
+                        })
+                        .toList();
+                if (!matchingQuestionIds.isEmpty()) {
+                    List<QuestionMatchingItem> fetchedItems = questionMatchingItemRepository
+                            .findByQuestionIdInOrderByQuestionIdAscDisplayOrderAsc(matchingQuestionIds);
+                    if (fetchedItems != null) {
+                        for (QuestionMatchingItem item : fetchedItems) {
+                            if (item != null && item.getQuestionId() != null) {
+                                matchingItemsByQuestionId
+                                        .computeIfAbsent(item.getQuestionId(), k -> new ArrayList<>())
+                                        .add(item);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         OffsetDateTime answeredAt = OffsetDateTime.now();
         List<SessionAnswer> rows = new ArrayList<>();
         int answeredCount = 0;
@@ -1129,10 +1369,6 @@ public class SessionServiceImpl implements SessionService {
 
         for (SessionRequest.ClientSubmit.ClientSubmitAnswer answer : deduped.values()) {
             Long questionId = answer.getQuestionId();
-            if (!orderByQuestionId.isEmpty() && !orderByQuestionId.containsKey(questionId)) {
-                throw AppException.badRequest("Câu hỏi " + questionId + " không thuộc đề thi của phiên này");
-            }
-
             Long selectedOptionId = answer.getSelectedOptionId();
             Map<String, Object> payload = answer.getAnswerPayload();
             boolean hasAnswer = selectedOptionId != null || (payload != null && !payload.isEmpty());
@@ -1154,11 +1390,20 @@ public class SessionServiceImpl implements SessionService {
                 continue;
             }
 
-            Question question = questionRepository.findById(questionId).orElse(null);
-            List<QuestionOption> options = questionOptionRepository
-                    .findByQuestionIdOrderByDisplayOrderAscIdAsc(questionId);
+            Question question = questionMap.get(questionId);
+            List<QuestionOption> options = optionsByQuestionId.getOrDefault(questionId, Collections.emptyList());
             AnswerEvaluation eval = evaluateAnswer(
-                    session.getId(), questionId, question, options, selectedOptionId, payload, false, scoringRules);
+                    session.getId(),
+                    questionId,
+                    question,
+                    options,
+                    shortAnswerKeyMap.get(questionId),
+                    true,
+                    matchingItemsByQuestionId.getOrDefault(questionId, Collections.emptyList()),
+                    selectedOptionId,
+                    payload,
+                    false,
+                    scoringRules);
 
             answeredCount++;
             if (Boolean.TRUE.equals(eval.isCorrect())) {
@@ -1188,11 +1433,22 @@ public class SessionServiceImpl implements SessionService {
         return new ClientScoreSummary(answeredCount, correctCount, rawScore);
     }
 
-    private boolean parseBooleanValue(Object val) {
-        if (val instanceof Boolean b) return b;
-        if (val instanceof Number n) return n.intValue() == 1;
-        String s = String.valueOf(val).trim().toLowerCase();
-        return "true".equals(s) || "1".equals(s) || "t".equals(s) || "d".equals(s) || "dung".equals(s);
+    private Optional<Boolean> parseBooleanValue(Object val) {
+        if (val == null) return Optional.empty();
+        if (val instanceof Boolean b) return Optional.of(b);
+        if (val instanceof Number n) {
+            double d = n.doubleValue();
+            if (d == 1.0) return Optional.of(true);
+            if (d == 0.0) return Optional.of(false);
+            return Optional.empty();
+        }
+        String s = String.valueOf(val).trim().toLowerCase(Locale.ROOT);
+        if (s.isEmpty()) return Optional.empty();
+        return switch (s) {
+            case "true", "1", "t", "d", "dung", "đúng" -> Optional.of(true);
+            case "false", "0", "f", "s", "sai" -> Optional.of(false);
+            default -> Optional.empty();
+        };
     }
 
     private QuestionOptionContentResponse toOptionContent(QuestionOption option, QuestionType questionType) {
@@ -1207,12 +1463,19 @@ public class SessionServiceImpl implements SessionService {
                 .build();
     }
 
-    private QuestionAnswerKeyResponse toAnswerKey(ExamQuestion examQuestion) {
+    private QuestionAnswerKeyResponse toAnswerKey(
+            ExamQuestion examQuestion,
+            Map<Long, Question> questionMap,
+            Map<Long, List<QuestionOption>> optionsByQuestionId,
+            Map<Long, QuestionShortAnswerKey> shortAnswerKeyMap
+    ) {
         Long questionId = examQuestion.getQuestionId();
-        Question question = questionRepository.findById(questionId)
-                .orElseThrow(() -> AppException.notFound("Question", questionId));
-        List<QuestionOption> options = questionOptionRepository
-                .findByQuestionIdOrderByDisplayOrderAscIdAsc(questionId);
+        Question question = questionMap.get(questionId);
+        if (question == null) {
+            question = questionRepository.findById(questionId)
+                    .orElseThrow(() -> AppException.notFound("Question", questionId));
+        }
+        List<QuestionOption> options = optionsByQuestionId.getOrDefault(questionId, Collections.emptyList());
 
         List<Long> correctOptionIds = options.stream()
                 .filter(option -> Boolean.TRUE.equals(option.getIsCorrect()))
@@ -1236,10 +1499,26 @@ public class SessionServiceImpl implements SessionService {
                     }
                 }
                 case SHORT_ANSWER -> {
-                    for (QuestionOption opt : options) {
-                        if (Boolean.TRUE.equals(opt.getIsCorrect()) || options.size() == 1) {
-                            correctShortAnswer = opt.getOptionText() != null ? opt.getOptionText().trim() : "";
-                            break;
+                    QuestionShortAnswerKey saKey = shortAnswerKeyMap.get(questionId);
+                    if (saKey != null) {
+                        if (saKey.getAcceptedAnswers() != null) {
+                            correctShortAnswer = saKey.getAcceptedAnswers().stream()
+                                    .filter(Objects::nonNull)
+                                    .map(String::trim)
+                                    .filter(s -> !s.isEmpty())
+                                    .findFirst()
+                                    .orElse(null);
+                        }
+                        if (correctShortAnswer == null && saKey.getNumericValue() != null) {
+                            correctShortAnswer = saKey.getNumericValue().stripTrailingZeros().toPlainString();
+                        }
+                    }
+                    if (correctShortAnswer == null) {
+                        for (QuestionOption opt : options) {
+                            if (Boolean.TRUE.equals(opt.getIsCorrect()) || options.size() == 1) {
+                                correctShortAnswer = opt.getOptionText() != null ? opt.getOptionText().trim() : "";
+                                break;
+                            }
                         }
                     }
                 }
@@ -1378,11 +1657,27 @@ public class SessionServiceImpl implements SessionService {
         }
         List<ExamVariant> populated = variants;
         if (examVariantQuestionRepository != null) {
-            List<ExamVariant> withQuestions = variants.stream()
-                    .filter(v -> examVariantQuestionRepository.countByVariantId(v.getId()) > 0)
+            List<Long> variantIds = variants.stream()
+                    .map(ExamVariant::getId)
+                    .filter(Objects::nonNull)
                     .toList();
-            if (!withQuestions.isEmpty()) {
-                populated = withQuestions;
+            if (!variantIds.isEmpty()) {
+                Map<Long, Long> countsByVariantId = new HashMap<>();
+                List<ExamVariantQuestionRepository.VariantQuestionCount> rows =
+                        examVariantQuestionRepository.countByVariantIds(variantIds);
+                if (rows != null) {
+                    for (ExamVariantQuestionRepository.VariantQuestionCount row : rows) {
+                        if (row != null && row.getVariantId() != null && row.getCount() != null) {
+                            countsByVariantId.put(row.getVariantId(), row.getCount());
+                        }
+                    }
+                }
+                List<ExamVariant> withQuestions = variants.stream()
+                        .filter(v -> countsByVariantId.getOrDefault(v.getId(), 0L) > 0L)
+                        .toList();
+                if (!withQuestions.isEmpty()) {
+                    populated = withQuestions;
+                }
             }
         }
         long existingCount = examSessionRepository != null ? examSessionRepository.countByExamId(examId) : 0L;
@@ -1437,6 +1732,7 @@ public class SessionServiceImpl implements SessionService {
                     .id(o.getId())
                     .optionLabel(label)
                     .content(o.getContent())
+                    .imageUrl(o.getImageUrl())
                     .order(i + 1)
                     .build());
         }
@@ -1551,13 +1847,40 @@ public class SessionServiceImpl implements SessionService {
     }
 
     private ExamQuestion findExamQuestion(Long examId, Long questionId) {
-        return examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(examId)
-                .stream()
-                .filter(examQuestion -> Objects.equals(examQuestion.getQuestionId(), questionId))
-                .findFirst()
+        return examQuestionRepository.findByExamIdAndQuestionId(examId, questionId)
                 .orElseThrow(() -> AppException.notFound("ExamQuestion", questionId));
     }
 
+
+    private String normalizeDeviceType(String rawDeviceType) {
+        if (rawDeviceType == null || rawDeviceType.isBlank()) {
+            return "ANDROID";
+        }
+        String normalized = rawDeviceType.trim().toUpperCase(Locale.ROOT);
+        return ALLOWED_DEVICE_TYPES.contains(normalized) ? normalized : "ANDROID";
+    }
+
+    private void evictLeaderboardCache() {
+        if (cacheManager == null) {
+            return;
+        }
+        Runnable evictTask = () -> {
+            Cache cache = cacheManager.getCache("leaderboard");
+            if (cache != null) {
+                cache.clear();
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evictTask.run();
+                }
+            });
+        } else {
+            evictTask.run();
+        }
+    }
 
     private QuestionGroupResponse toQuestionGroupResponse(QuestionGroup g) {
         return toQuestionGroupResponse(g, false);

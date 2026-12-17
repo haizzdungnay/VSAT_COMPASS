@@ -7,14 +7,36 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface ExamQuestionRepository extends JpaRepository<ExamQuestion, Long> {
 
     long countByExamId(Long examId);
 
+    @Query("SELECT eq.examId AS examId, COUNT(eq) AS count FROM ExamQuestion eq WHERE eq.examId IN :examIds GROUP BY eq.examId")
+    List<ExamQuestionCount> countByExamIds(@Param("examIds") Collection<Long> examIds);
+
+    interface ExamQuestionCount {
+        Long getExamId();
+        Long getCount();
+    }
+
     boolean existsByExamIdAndQuestionId(Long examId, Long questionId);
+
+    Optional<ExamQuestion> findByExamIdAndQuestionId(Long examId, Long questionId);
+
+    @Query("""
+            SELECT CASE WHEN COUNT(eq) > 0 THEN TRUE ELSE FALSE END
+            FROM ExamQuestion eq
+            JOIN Question q ON q.id = eq.questionId
+            WHERE eq.examId = :examId AND q.questionGroupId = :groupId
+            """)
+    boolean existsByExamIdAndQuestionGroupId(
+            @Param("examId") Long examId,
+            @Param("groupId") Long groupId);
 
     List<ExamQuestion> findByExamIdOrderByQuestionOrderAscIdAsc(Long examId);
 

@@ -30,7 +30,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +41,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -63,22 +66,41 @@ public class ExamServiceImpl implements ExamService {
     @Autowired(required = false)
     private EntitlementService entitlementService;
 
+    @Autowired(required = false)
+    @Lazy
+    private ExamService selfProxy;
+
     @Override
     @Cacheable(value = "publicExams", key = "#pageable.pageNumber + '-' + #pageable.pageSize + '-' + #pageable.sort")
     public Page<ExamSummaryResponse> listPublishedFreeExams(Pageable pageable) {
-        return examRepository
-                .findByStatusAndPricingType(ExamStatus.PUBLISHED, ExamPricingType.FREE, pageable)
-                .map(exam -> toSummaryResponse(exam, true));
+        Page<Exam> page = examRepository.findByStatusAndPricingType(ExamStatus.PUBLISHED, ExamPricingType.FREE, pageable);
+        Map<Long, Integer> counts = batchQuestionCounts(page.getContent());
+        return page.map(exam -> toSummaryResponse(exam, counts.getOrDefault(exam.getId(), 0), true));
+    }
+
+    @Override
+    @Cacheable(value = "publicExams", key = "'all:' + #pageable.pageNumber + '-' + #pageable.pageSize + '-' + #pageable.sort")
+    public Page<ExamSummaryResponse> listPublishedCatalogBase(Pageable pageable) {
+        Page<Exam> page = examRepository.findByStatus(ExamStatus.PUBLISHED, pageable);
+        Map<Long, Integer> counts = batchQuestionCounts(page.getContent());
+        return page.map(exam -> toSummaryResponse(
+                exam,
+                counts.getOrDefault(exam.getId(), 0),
+                exam.getPricingType() == null || exam.getPricingType() == ExamPricingType.FREE));
     }
 
     @Override
     public Page<ExamSummaryResponse> listPublishedExamsForUser(Pageable pageable, Long userId) {
-        Set<Long> accessibleIds = (userId != null && entitlementService != null)
-                ? entitlementService.getAccessibleExamIds(userId)
-                : Collections.emptySet();
-        return examRepository
-                .findByStatus(ExamStatus.PUBLISHED, pageable)
-                .map(exam -> toSummaryResponse(exam, computeHasAccess(exam, accessibleIds)));
+        ExamService delegate = selfProxy != null ? selfProxy : this;
+        Page<ExamSummaryResponse> basePage = delegate.listPublishedCatalogBase(pageable);
+        if (userId == null || entitlementService == null || basePage.isEmpty()) {
+            return basePage;
+        }
+        Set<Long> accessibleIds = entitlementService.getAccessibleExamIds(userId);
+        List<ExamSummaryResponse> overlaid = basePage.getContent().stream()
+                .map(item -> copySummaryWithAccess(item, computeHasAccess(item.getId(), item.getPricingType(), accessibleIds)))
+                .toList();
+        return new PageImpl<>(overlaid, basePage.getPageable(), basePage.getTotalElements());
     }
 
     @Override
@@ -87,16 +109,33 @@ public class ExamServiceImpl implements ExamService {
         Exam exam = examRepository
                 .findByIdAndStatusAndPricingType(id, ExamStatus.PUBLISHED, ExamPricingType.FREE)
                 .orElseThrow(() -> AppException.notFound("Exam", id));
-        return toDetailResponse(exam, true);
+        return toDetailResponse(exam, computedQuestionCount(exam), true);
+    }
+
+    @Override
+    @Cacheable(value = "publicExamDetail", key = "'all:' + #id")
+    public ExamDetailResponse getPublishedDetailBase(Long id) {
+        Exam exam = examRepository
+                .findByIdAndStatus(id, ExamStatus.PUBLISHED)
+                .orElseThrow(() -> AppException.notFound("Exam", id));
+        boolean freeAccess = exam.getPricingType() == null || exam.getPricingType() == ExamPricingType.FREE;
+        return toDetailResponse(exam, computedQuestionCount(exam), freeAccess);
     }
 
     @Override
     public ExamDetailResponse getPublicExamForUser(Long id, Long userId) {
-        Exam exam = examRepository
-                .findByIdAndStatus(id, ExamStatus.PUBLISHED)
-                .orElseThrow(() -> AppException.notFound("Exam", id));
-        boolean hasAccess = computeHasAccess(exam, userId);
-        return toDetailResponse(exam, hasAccess);
+        ExamService delegate = selfProxy != null ? selfProxy : this;
+        ExamDetailResponse base = delegate.getPublishedDetailBase(id);
+        if (userId == null || entitlementService == null
+                || base.getPricingType() == null || base.getPricingType() == ExamPricingType.FREE) {
+            return base;
+        }
+        Exam accessCheckStub = Exam.builder()
+                .id(base.getId())
+                .pricingType(base.getPricingType())
+                .build();
+        boolean hasAccess = entitlementService.hasExamAccess(userId, accessCheckStub);
+        return copyDetailWithAccess(base, hasAccess);
     }
 
     @Override
@@ -105,6 +144,16 @@ public class ExamServiceImpl implements ExamService {
         Exam exam = examRepository
                 .findByIdAndStatusAndPricingType(id, ExamStatus.PUBLISHED, ExamPricingType.FREE)
                 .filter(this::isZeroPrice)
+                .orElseThrow(() -> AppException.notFound("Exam", id));
+        assertDownloadAllowedByWindows(exam.getId());
+        return buildDownloadBundle(exam);
+    }
+
+    @Override
+    @Cacheable(value = "publicExamBundle", key = "'student:' + #id")
+    public ExamDownloadBundleResponse getCachedDownloadBundleBase(Long id) {
+        Exam exam = examRepository
+                .findByIdAndStatus(id, ExamStatus.PUBLISHED)
                 .orElseThrow(() -> AppException.notFound("Exam", id));
         return buildDownloadBundle(exam);
     }
@@ -117,12 +166,13 @@ public class ExamServiceImpl implements ExamService {
         if (!computeHasAccess(exam, userId)) {
             throw AppException.forbidden("Đề thi yêu cầu mua quyền truy cập");
         }
-        return buildDownloadBundle(exam);
+        assertDownloadAllowedByWindows(exam.getId());
+        ExamService delegate = selfProxy != null ? selfProxy : this;
+        return delegate.getCachedDownloadBundleBase(id);
     }
 
-    private ExamDownloadBundleResponse buildDownloadBundle(Exam exam) {
-
-        List<ExamWindow> windows = examWindowRepository.findByExamIdOrderByCreatedAtDesc(exam.getId());
+    private void assertDownloadAllowedByWindows(Long examId) {
+        List<ExamWindow> windows = examWindowRepository.findByExamIdOrderByCreatedAtDesc(examId);
         if (windows != null && !windows.isEmpty()) {
             OffsetDateTime now = OffsetDateTime.now();
             boolean hasActiveOrUpcomingRestrictedWindow = windows.stream()
@@ -134,14 +184,84 @@ public class ExamServiceImpl implements ExamService {
                         "Đề thi thuộc ca thi tập trung không cho phép tải trước khi kết thúc ca thi");
             }
         }
+    }
 
+    private ExamDownloadBundleResponse buildDownloadBundle(Exam exam) {
         List<ExamQuestion> examQuestions = examQuestionRepository
                 .findByExamIdOrderByQuestionOrderAscIdAsc(exam.getId());
+        if (examQuestions == null || examQuestions.isEmpty()) {
+            return ExamDownloadBundleResponse.builder()
+                    .id(exam.getId())
+                    .examCode(exam.getExamCode())
+                    .title(exam.getTitle())
+                    .subjectId(exam.getSubjectId())
+                    .description(exam.getDescription())
+                    .questionCount(0)
+                    .durationMinutes(exam.getDurationMinutes())
+                    .difficulty(exam.getDifficulty())
+                    .pricingType(exam.getPricingType())
+                    .tags(exam.getTags())
+                    .publishDate(exam.getPublishDate())
+                    .examVersion(exam.getVersion())
+                    .updatedAt(exam.getUpdatedAt())
+                    .questions(Collections.emptyList())
+                    .build();
+        }
 
-        List<Question> rawQuestions = examQuestions.stream()
-                .map(eq -> questionRepository.findById(eq.getQuestionId())
-                        .orElseThrow(() -> AppException.notFound("Question", eq.getQuestionId())))
+        List<Long> questionIds = examQuestions.stream()
+                .map(ExamQuestion::getQuestionId)
+                .distinct()
                 .toList();
+
+        Map<Long, Question> questionMap = new HashMap<>();
+        Iterable<Question> fetchedQuestions = questionRepository.findAllById(questionIds);
+        if (fetchedQuestions != null) {
+            for (Question q : fetchedQuestions) {
+                if (q != null && q.getId() != null) {
+                    questionMap.put(q.getId(), q);
+                }
+            }
+        }
+
+        List<Question> rawQuestions = new ArrayList<>(examQuestions.size());
+        for (ExamQuestion eq : examQuestions) {
+            Question q = questionMap.get(eq.getQuestionId());
+            if (q == null) {
+                throw AppException.notFound("Question", eq.getQuestionId());
+            }
+            rawQuestions.add(q);
+        }
+
+        Map<Long, List<QuestionOption>> optionsByQuestionId = new HashMap<>();
+        List<QuestionOption> fetchedOptions = questionOptionRepository
+                .findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(questionIds);
+        if (fetchedOptions != null) {
+            for (QuestionOption opt : fetchedOptions) {
+                if (opt != null && opt.getQuestionId() != null) {
+                    optionsByQuestionId.computeIfAbsent(opt.getQuestionId(), k -> new ArrayList<>()).add(opt);
+                }
+            }
+        }
+
+        List<Long> matchingQuestionIds = rawQuestions.stream()
+                .filter(q -> q.getQuestionType() == QuestionType.MATCHING)
+                .map(Question::getId)
+                .distinct()
+                .toList();
+        Map<Long, List<QuestionMatchingChoice>> matchingChoicesByQuestionId = new HashMap<>();
+        if (!matchingQuestionIds.isEmpty() && questionMatchingChoiceRepository != null) {
+            List<QuestionMatchingChoice> fetchedChoices = questionMatchingChoiceRepository
+                    .findByQuestionIdInOrderByQuestionIdAscDisplayOrderAsc(matchingQuestionIds);
+            if (fetchedChoices != null) {
+                for (QuestionMatchingChoice choice : fetchedChoices) {
+                    if (choice != null && choice.getQuestionId() != null) {
+                        matchingChoicesByQuestionId
+                                .computeIfAbsent(choice.getQuestionId(), k -> new ArrayList<>())
+                                .add(choice);
+                    }
+                }
+            }
+        }
 
         Set<Long> groupIds = rawQuestions.stream()
                 .map(Question::getQuestionGroupId)
@@ -155,7 +275,13 @@ public class ExamServiceImpl implements ExamService {
 
         List<ExamDownloadBundleResponse.QuestionBundleItem> questions = new ArrayList<>(examQuestions.size());
         for (int i = 0; i < examQuestions.size(); i++) {
-            questions.add(toBundleQuestion(examQuestions.get(i), rawQuestions.get(i), groupMap));
+            Question q = rawQuestions.get(i);
+            questions.add(toBundleQuestion(
+                    examQuestions.get(i),
+                    q,
+                    optionsByQuestionId.getOrDefault(q.getId(), Collections.emptyList()),
+                    matchingChoicesByQuestionId.getOrDefault(q.getId(), Collections.emptyList()),
+                    groupMap));
         }
 
         return ExamDownloadBundleResponse.builder()
@@ -186,21 +312,75 @@ public class ExamServiceImpl implements ExamService {
         return entitlementService.hasExamAccess(userId, exam);
     }
 
-    private boolean computeHasAccess(Exam exam, Set<Long> accessibleIds) {
-        if (exam.getPricingType() == null || exam.getPricingType() == ExamPricingType.FREE) {
+    private boolean computeHasAccess(Long examId, ExamPricingType pricingType, Set<Long> accessibleIds) {
+        if (pricingType == null || pricingType == ExamPricingType.FREE) {
             return true;
         }
-        return accessibleIds != null && accessibleIds.contains(exam.getId());
+        return accessibleIds != null && accessibleIds.contains(examId);
     }
 
-    private ExamSummaryResponse toSummaryResponse(Exam exam, boolean hasAccess) {
+    private Map<Long, Integer> batchQuestionCounts(List<Exam> exams) {
+        if (exams == null || exams.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> examIds = exams.stream().map(Exam::getId).filter(Objects::nonNull).toList();
+        if (examIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<ExamQuestionRepository.ExamQuestionCount> rows = examQuestionRepository.countByExamIds(examIds);
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return rows.stream().collect(Collectors.toMap(
+                ExamQuestionRepository.ExamQuestionCount::getExamId,
+                row -> row.getCount() != null ? Math.toIntExact(row.getCount()) : 0,
+                (a, b) -> a
+        ));
+    }
+
+    private ExamSummaryResponse copySummaryWithAccess(ExamSummaryResponse src, boolean hasAccess) {
+        return ExamSummaryResponse.builder()
+                .id(src.getId())
+                .examCode(src.getExamCode())
+                .title(src.getTitle())
+                .subjectId(src.getSubjectId())
+                .description(src.getDescription())
+                .questionCount(src.getQuestionCount())
+                .durationMinutes(src.getDurationMinutes())
+                .difficulty(src.getDifficulty())
+                .pricingType(src.getPricingType())
+                .price(src.getPrice())
+                .hasAccess(hasAccess)
+                .tags(src.getTags())
+                .build();
+    }
+
+    private ExamDetailResponse copyDetailWithAccess(ExamDetailResponse src, boolean hasAccess) {
+        return ExamDetailResponse.builder()
+                .id(src.getId())
+                .examCode(src.getExamCode())
+                .title(src.getTitle())
+                .subjectId(src.getSubjectId())
+                .description(src.getDescription())
+                .questionCount(src.getQuestionCount())
+                .durationMinutes(src.getDurationMinutes())
+                .difficulty(src.getDifficulty())
+                .pricingType(src.getPricingType())
+                .price(src.getPrice())
+                .hasAccess(hasAccess)
+                .tags(src.getTags())
+                .publishDate(src.getPublishDate())
+                .build();
+    }
+
+    private ExamSummaryResponse toSummaryResponse(Exam exam, Integer questionCount, boolean hasAccess) {
         return ExamSummaryResponse.builder()
                 .id(exam.getId())
                 .examCode(exam.getExamCode())
                 .title(exam.getTitle())
                 .subjectId(exam.getSubjectId())
                 .description(exam.getDescription())
-                .questionCount(computedQuestionCount(exam))
+                .questionCount(questionCount)
                 .durationMinutes(exam.getDurationMinutes())
                 .difficulty(exam.getDifficulty())
                 .pricingType(exam.getPricingType())
@@ -210,14 +390,14 @@ public class ExamServiceImpl implements ExamService {
                 .build();
     }
 
-    private ExamDetailResponse toDetailResponse(Exam exam, boolean hasAccess) {
+    private ExamDetailResponse toDetailResponse(Exam exam, Integer questionCount, boolean hasAccess) {
         return ExamDetailResponse.builder()
                 .id(exam.getId())
                 .examCode(exam.getExamCode())
                 .title(exam.getTitle())
                 .subjectId(exam.getSubjectId())
                 .description(exam.getDescription())
-                .questionCount(computedQuestionCount(exam))
+                .questionCount(questionCount)
                 .durationMinutes(exam.getDurationMinutes())
                 .difficulty(exam.getDifficulty())
                 .pricingType(exam.getPricingType())
@@ -254,10 +434,10 @@ public class ExamServiceImpl implements ExamService {
     private ExamDownloadBundleResponse.QuestionBundleItem toBundleQuestion(
             ExamQuestion examQuestion,
             Question question,
+            List<QuestionOption> options,
+            List<QuestionMatchingChoice> preloadedMatchingChoices,
             Map<Long, QuestionGroupResponse> groupMap
     ) {
-        List<QuestionOption> options = questionOptionRepository
-                .findByQuestionIdOrderByDisplayOrderAscIdAsc(question.getId());
         QuestionType questionType = question.getQuestionType();
         BigDecimal maxRawScore = examQuestion.getMaxRawScore() != null
                 ? examQuestion.getMaxRawScore()
@@ -265,7 +445,7 @@ public class ExamServiceImpl implements ExamService {
 
         List<ExamDownloadBundleResponse.MatchingChoiceDto> matchingChoices = null;
         if (questionType == QuestionType.MATCHING) {
-            matchingChoices = loadMatchingChoices(question.getId(), options);
+            matchingChoices = buildMatchingChoices(preloadedMatchingChoices, options);
         }
 
         QuestionGroupResponse group = question.getQuestionGroupId() != null
@@ -307,21 +487,17 @@ public class ExamServiceImpl implements ExamService {
                 .build();
     }
 
-    private List<ExamDownloadBundleResponse.MatchingChoiceDto> loadMatchingChoices(
-            Long questionId,
+    private List<ExamDownloadBundleResponse.MatchingChoiceDto> buildMatchingChoices(
+            List<QuestionMatchingChoice> preloadedChoices,
             List<QuestionOption> options
     ) {
-        if (questionMatchingChoiceRepository != null) {
-            List<QuestionMatchingChoice> found = questionMatchingChoiceRepository
-                    .findByQuestionIdOrderByDisplayOrderAsc(questionId);
-            if (found != null && !found.isEmpty()) {
-                return found.stream()
-                        .map(choice -> ExamDownloadBundleResponse.MatchingChoiceDto.builder()
-                                .key(choice.getChoiceKey())
-                                .text(choice.getChoiceText())
-                                .build())
-                        .toList();
-            }
+        if (preloadedChoices != null && !preloadedChoices.isEmpty()) {
+            return preloadedChoices.stream()
+                    .map(choice -> ExamDownloadBundleResponse.MatchingChoiceDto.builder()
+                            .key(choice.getChoiceKey())
+                            .text(choice.getChoiceText())
+                            .build())
+                    .toList();
         }
         Set<String> derivedKeys = new LinkedHashSet<>();
         for (QuestionOption option : options) {

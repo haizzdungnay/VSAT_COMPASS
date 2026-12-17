@@ -132,7 +132,7 @@ class ProtectedAudioSessionTest {
     @DisplayName("getQuestion hides raw audioUrl and audioObjectKey while marking audioProtected=true")
     void getQuestion_hidesPrivateAudioUrlAndObjectKey() {
         when(examSessionRepository.findById(100L)).thenReturn(Optional.of(session));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(10L)).thenReturn(List.of(examQuestion));
+        when(examQuestionRepository.findByExamIdAndQuestionId(10L, 501L)).thenReturn(Optional.of(examQuestion));
         when(questionRepository.findById(501L)).thenReturn(Optional.of(listeningQuestion));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(501L))
                 .thenReturn(List.of(QuestionOption.builder()
@@ -178,8 +178,9 @@ class ProtectedAudioSessionTest {
                 .build();
 
         when(examSessionRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(session));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(10L))
-                .thenReturn(List.of(examQuestion, eq2));
+        when(examQuestionRepository.existsByExamIdAndQuestionGroupId(10L, 55L)).thenReturn(true);
+        when(examQuestionRepository.existsByExamIdAndQuestionId(10L, 501L)).thenReturn(true);
+        when(examQuestionRepository.existsByExamIdAndQuestionId(10L, 502L)).thenReturn(true);
         when(questionRepository.findById(501L)).thenReturn(Optional.of(listeningQuestion));
         when(questionRepository.findById(502L)).thenReturn(Optional.of(secondQuestionInSameGroup));
         when(questionGroupRepository.findById(55L)).thenReturn(Optional.of(protectedGroup));
@@ -225,7 +226,7 @@ class ProtectedAudioSessionTest {
 
         when(examSessionRepository.findById(100L)).thenReturn(Optional.of(session));
         when(examWindowRepository.findById(77L)).thenReturn(Optional.of(releasedWindow));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(10L)).thenReturn(List.of(examQuestion));
+        when(examQuestionRepository.findByExamIdAndQuestionId(10L, 501L)).thenReturn(Optional.of(examQuestion));
         when(questionRepository.findById(501L)).thenReturn(Optional.of(listeningQuestion));
         when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(501L))
                 .thenReturn(Collections.emptyList());
@@ -245,8 +246,7 @@ class ProtectedAudioSessionTest {
     @DisplayName("recordAudioPlay returns short-lived presigned audioUrl and blocks on exceeding maxPlays with 409")
     void recordAudioPlay_returnsPresignedUrlUntilExhausted() {
         when(examSessionRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(session));
-        when(examQuestionRepository.findByExamIdOrderByQuestionOrderAscIdAsc(10L)).thenReturn(List.of(examQuestion));
-        when(questionRepository.findById(501L)).thenReturn(Optional.of(listeningQuestion));
+        when(examQuestionRepository.existsByExamIdAndQuestionGroupId(10L, 55L)).thenReturn(true);
         when(questionGroupRepository.findById(55L)).thenReturn(Optional.of(protectedGroup));
         when(examSessionRepository.save(any(ExamSession.class))).thenAnswer(inv -> inv.getArgument(0));
         when(mediaStorageService.createPresignedGetUrl("audio/exams/2026/12/part1.mp3"))

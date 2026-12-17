@@ -30,9 +30,10 @@ public class LeaderboardController {
             @RequestParam(defaultValue = "20") int limit,
             @RequestParam(required = false) Long subjectId
     ) {
+        int boundedLimit = Math.max(1, Math.min(limit, 100));
         List<LeaderboardEntryResponse> response = subjectId != null
-                ? leaderboardService.getSubjectLeaderboard(subjectId, limit)
-                : leaderboardService.getTop(limit);
+                ? leaderboardService.getSubjectLeaderboard(subjectId, boundedLimit)
+                : leaderboardService.getTop(boundedLimit);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 }

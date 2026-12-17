@@ -12,7 +12,9 @@ import com.vsatcompass.api.dto.response.TransactionResponse;
 import com.vsatcompass.api.dto.response.WebhookProcessResponse;
 import com.vsatcompass.api.entity.Exam;
 import com.vsatcompass.api.entity.ExamPackage;
+import com.vsatcompass.api.entity.PaymentWebhookEvent;
 import com.vsatcompass.api.entity.Transaction;
+import com.vsatcompass.api.entity.enums.AuditAction;
 import com.vsatcompass.api.entity.enums.ExamPricingType;
 import com.vsatcompass.api.entity.enums.ExamStatus;
 import com.vsatcompass.api.entity.enums.TransactionStatus;
@@ -22,8 +24,10 @@ import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamPackageRepository;
 import com.vsatcompass.api.repository.ExamRepository;
 import com.vsatcompass.api.repository.PackageExamRepository;
+import com.vsatcompass.api.repository.PaymentWebhookEventRepository;
 import com.vsatcompass.api.repository.TransactionRepository;
 import com.vsatcompass.api.repository.UserRepository;
+import com.vsatcompass.api.service.AuditLogService;
 import com.vsatcompass.api.service.EntitlementService;
 import com.vsatcompass.api.service.PaymentService;
 import lombok.RequiredArgsConstructor;
@@ -44,7 +48,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -85,6 +91,12 @@ public class PaymentServiceImpl implements PaymentService {
 
     @Autowired(required = false)
     private AuthProperties authProperties;
+
+    @Autowired(required = false)
+    private AuditLogService auditLogService;
+
+    @Autowired(required = false)
+    private PaymentWebhookEventRepository paymentWebhookEventRepository;
 
     @Override
     @Transactional
@@ -326,6 +338,9 @@ public class PaymentServiceImpl implements PaymentService {
                     payload.getReferenceCode(),
                     rawBody));
         } catch (DataIntegrityViolationException ex) {
+            if (!isDuplicateProviderTxViolation(ex)) {
+                throw ex;
+            }
             log.warn("Duplicate SePay webhook detected via constraint for providerTxId={}: {}",
                     providerTxId, ex.getMessage());
             return ignored("already_processed");
@@ -353,6 +368,7 @@ public class PaymentServiceImpl implements PaymentService {
                     ? String.valueOf(item.getId())
                     : trimToNull(item.getTid());
             String account = !isBlank(item.getBankSubAccId()) ? item.getBankSubAccId() : item.getSubAccId();
+            String itemRawJson = serializeItemJson(item, rawBody);
             try {
                 WebhookProcessResponse itemResult = executeInNewTransaction(() -> processIncomingTransfer(
                         "CASSO",
@@ -362,7 +378,7 @@ public class PaymentServiceImpl implements PaymentService {
                         item.getAmount(),
                         account,
                         item.getTid(),
-                        rawBody));
+                        itemRawJson));
                 if (itemResult.isProcessed()) {
                     processedCount++;
                     lastOrderCode = itemResult.getOrderCode();
@@ -372,11 +388,11 @@ public class PaymentServiceImpl implements PaymentService {
                     lastStatus = itemResult.getStatus();
                 }
             } catch (DataIntegrityViolationException ex) {
+                if (!isDuplicateProviderTxViolation(ex)) {
+                    throw ex;
+                }
                 log.warn("Casso item already processed providerTxId={} tid={}: {}",
                         providerTxId, item.getTid(), ex.getMessage());
-            } catch (RuntimeException ex) {
-                log.error("Casso item failed unexpectedly providerTxId={} tid={}; continuing batch",
-                        providerTxId, item.getTid(), ex);
             }
         }
 
@@ -411,6 +427,7 @@ public class PaymentServiceImpl implements PaymentService {
             throw AppException.conflict("Không thể duyệt giao dịch ở trạng thái " + tx.getStatus());
         }
 
+        TransactionStatus previousStatus = tx.getStatus();
         OffsetDateTime now = OffsetDateTime.now();
         tx.setStatus(TransactionStatus.COMPLETED);
         tx.setPaidAt(now);
@@ -420,6 +437,16 @@ public class PaymentServiceImpl implements PaymentService {
 
         grantEntitlementForTransaction(saved, adminUserId);
         log.info("Admin {} approved transaction id={} code={}", adminUserId, saved.getId(), saved.getTransactionCode());
+        recordAudit(
+                adminUserId,
+                AuditAction.APPROVE_TX,
+                "TRANSACTION",
+                saved.getId(),
+                Map.of("status", previousStatus.name(), "transactionCode", saved.getTransactionCode()),
+                Map.of("status", TransactionStatus.COMPLETED.name(), "transactionCode", saved.getTransactionCode(),
+                        "amount", saved.getAmount() != null ? saved.getAmount().toPlainString() : "0"),
+                !isBlank(note) ? note.trim() : "Admin duyệt giao dịch thủ công"
+        );
         return toTransactionResponse(saved);
     }
 
@@ -433,12 +460,22 @@ public class PaymentServiceImpl implements PaymentService {
             throw AppException.conflict("Không thể từ chối giao dịch ở trạng thái " + tx.getStatus());
         }
 
+        TransactionStatus previousStatus = tx.getStatus();
         tx.setStatus(TransactionStatus.FAILED);
         String adminNote = !isBlank(note) ? "[ADMIN_REJECTED: " + note.trim() + "]" : "[ADMIN_REJECTED]";
         tx.setDescription(appendNote(tx.getDescription(), adminNote));
         Transaction saved = transactionRepository.save(tx);
 
         log.info("Admin {} rejected transaction id={} code={}", adminUserId, saved.getId(), saved.getTransactionCode());
+        recordAudit(
+                adminUserId,
+                AuditAction.REJECT_TX,
+                "TRANSACTION",
+                saved.getId(),
+                Map.of("status", previousStatus.name(), "transactionCode", saved.getTransactionCode()),
+                Map.of("status", TransactionStatus.FAILED.name(), "transactionCode", saved.getTransactionCode()),
+                !isBlank(note) ? note.trim() : "Admin từ chối giao dịch"
+        );
         return toTransactionResponse(saved);
     }
 
@@ -462,7 +499,10 @@ public class PaymentServiceImpl implements PaymentService {
             return ignored("account_mismatch");
         }
 
-        if (providerTxId != null && transactionRepository.existsByProviderAndProviderTxId(provider, providerTxId)) {
+        if (providerTxId != null
+                && ((paymentWebhookEventRepository != null
+                        && paymentWebhookEventRepository.existsByProviderAndProviderTxId(provider, providerTxId))
+                    || transactionRepository.existsByProviderAndProviderTxId(provider, providerTxId))) {
             return WebhookProcessResponse.builder()
                     .success(true)
                     .processed(false)
@@ -513,6 +553,21 @@ public class PaymentServiceImpl implements PaymentService {
                     .build();
         }
 
+        TransactionStatus priorStatusForAudit = tx.getStatus();
+        long receivedVnd = amount.setScale(0, RoundingMode.HALF_UP).longValue();
+        if (providerTxId != null && paymentWebhookEventRepository != null) {
+            paymentWebhookEventRepository.saveAndFlush(PaymentWebhookEvent.builder()
+                    .provider(provider)
+                    .providerTxId(providerTxId)
+                    .transactionId(tx.getId())
+                    .amountVnd(receivedVnd)
+                    .rawPayload(truncate(rawBody, MAX_RAW_PAYLOAD_LEN))
+                    .build());
+        }
+        tx.setReceivedAmount(tx.getReceivedAmount() == null
+                ? receivedVnd
+                : tx.getReceivedAmount() + receivedVnd);
+
         if (isBlank(tx.getProviderTxId()) && providerTxId != null) {
             tx.setProvider(provider);
             tx.setProviderTxId(providerTxId);
@@ -520,10 +575,15 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setProvider(provider);
         }
         if (!isBlank(referenceCode)) {
-            tx.setExternalRef(truncate(referenceCode.trim(), 255));
+            String trimmedRef = referenceCode.trim();
+            if (isBlank(tx.getExternalRef())) {
+                tx.setExternalRef(truncate(trimmedRef, 255));
+            } else if (!tx.getExternalRef().contains(trimmedRef)) {
+                tx.setExternalRef(truncate(tx.getExternalRef() + "," + trimmedRef, 255));
+            }
         }
         if (!isBlank(rawBody)) {
-            tx.setRawPayload(truncate(rawBody, MAX_RAW_PAYLOAD_LEN));
+            tx.setRawPayload(appendRawPayload(tx.getRawPayload(), rawBody));
         }
 
         if (amount.compareTo(tx.getAmount()) < 0) {
@@ -534,6 +594,7 @@ public class PaymentServiceImpl implements PaymentService {
             transactionRepository.save(tx);
             log.warn("Webhook {} underpayment for order={} received={} expected={}",
                     provider, orderCode, amount, tx.getAmount());
+            recordWebhookManualReviewAudit(tx, priorStatusForAudit, provider, providerTxId, receivedVnd, "underpayment");
             return WebhookProcessResponse.builder()
                     .success(true)
                     .processed(false)
@@ -554,11 +615,15 @@ public class PaymentServiceImpl implements PaymentService {
                 || isExpired) {
             TransactionStatus priorStatus = tx.getStatus();
             tx.setStatus(TransactionStatus.MANUAL_REVIEW);
-            String note = isExpired ? "[PAID_AFTER_EXPIRED]" : "[PAID_ON_" + priorStatus + "]";
+            String note = isExpired
+                    ? "[PAID_AFTER_EXPIRED] [received=" + amount.toPlainString() + "]"
+                    : "[PAID_ON_" + priorStatus + "] [received=" + amount.toPlainString() + "]";
             tx.setDescription(appendNote(tx.getDescription(), note));
             transactionRepository.save(tx);
             log.warn("Webhook {} received transfer for {} order={} (expired={}); marked MANUAL_REVIEW",
                     provider, priorStatus, orderCode, isExpired);
+            recordWebhookManualReviewAudit(tx, priorStatus, provider, providerTxId, receivedVnd,
+                    isExpired ? "paid_after_expired" : "manual_review_required");
             return WebhookProcessResponse.builder()
                     .success(true)
                     .processed(false)
@@ -571,10 +636,11 @@ public class PaymentServiceImpl implements PaymentService {
 
         if (!isOrderTargetSellable(tx)) {
             tx.setStatus(TransactionStatus.MANUAL_REVIEW);
-            tx.setDescription(appendNote(tx.getDescription(), "[ITEM_UNAVAILABLE]"));
+            tx.setDescription(appendNote(tx.getDescription(), "[ITEM_UNAVAILABLE] [received=" + amount.toPlainString() + "]"));
             transactionRepository.save(tx);
             log.warn("Webhook {} target item no longer sellable for order={}; marked MANUAL_REVIEW",
                     provider, orderCode);
+            recordWebhookManualReviewAudit(tx, priorStatusForAudit, provider, providerTxId, receivedVnd, "item_unavailable");
             return WebhookProcessResponse.builder()
                     .success(true)
                     .processed(false)
@@ -592,6 +658,21 @@ public class PaymentServiceImpl implements PaymentService {
         grantEntitlementForTransaction(saved, null);
         log.info("Webhook {} completed order={} amount={} userId={}",
                 provider, orderCode, amount, saved.getUserId());
+        Map<String, Object> newVal = new LinkedHashMap<>();
+        newVal.put("status", TransactionStatus.COMPLETED.name());
+        newVal.put("transactionCode", orderCode);
+        newVal.put("provider", provider);
+        if (providerTxId != null) newVal.put("providerTxId", providerTxId);
+        newVal.put("receivedAmount", receivedVnd);
+        recordAudit(
+                null,
+                AuditAction.APPROVE_TX,
+                "TRANSACTION",
+                saved.getId(),
+                Map.of("status", priorStatusForAudit.name()),
+                newVal,
+                "Webhook " + provider + " tự động xác nhận giao dịch"
+        );
 
         return WebhookProcessResponse.builder()
                 .success(true)
@@ -689,6 +770,7 @@ public class PaymentServiceImpl implements PaymentService {
                 .userId(tx.getUserId())
                 .transactionType(tx.getTransactionType())
                 .amount(tx.getAmount())
+                .receivedAmount(tx.getReceivedAmount())
                 .status(tx.getStatus())
                 .examId(tx.getExamId())
                 .packageId(tx.getPackageId())
@@ -790,6 +872,85 @@ public class PaymentServiceImpl implements PaymentService {
         return MessageDigest.isEqual(
                 a.getBytes(StandardCharsets.UTF_8),
                 b.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private boolean isDuplicateProviderTxViolation(DataIntegrityViolationException ex) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            String msg = cursor.getMessage();
+            if (msg != null) {
+                String lower = msg.toLowerCase(Locale.ROOT);
+                if (lower.contains("uq_transactions_provider_tx_id")
+                        || lower.contains("uq_payment_webhook_events_provider_tx")) {
+                    return true;
+                }
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
+    }
+
+    private String serializeItemJson(CassoWebhookPayload.CassoTransactionItem item, String fallbackRaw) {
+        ObjectMapper mapper = objectMapper != null ? objectMapper : DEFAULT_OBJECT_MAPPER;
+        try {
+            return mapper.writeValueAsString(item);
+        } catch (JsonProcessingException ex) {
+            log.warn("Failed to serialize individual Casso item JSON, falling back to truncated raw payload: {}",
+                    ex.getMessage());
+            return fallbackRaw;
+        }
+    }
+
+    private String appendRawPayload(String existing, String incoming) {
+        String trimmedIncoming = incoming.trim();
+        if (isBlank(existing)) {
+            return truncate(trimmedIncoming, MAX_RAW_PAYLOAD_LEN);
+        }
+        String combined = existing + "\n---\n" + trimmedIncoming;
+        if (combined.length() <= MAX_RAW_PAYLOAD_LEN) {
+            return combined;
+        }
+        return combined.substring(combined.length() - MAX_RAW_PAYLOAD_LEN);
+    }
+
+    private void recordWebhookManualReviewAudit(
+            Transaction tx,
+            TransactionStatus priorStatus,
+            String provider,
+            String providerTxId,
+            long receivedVnd,
+            String reason
+    ) {
+        Map<String, Object> newVal = new LinkedHashMap<>();
+        newVal.put("status", TransactionStatus.MANUAL_REVIEW.name());
+        newVal.put("transactionCode", tx.getTransactionCode());
+        newVal.put("provider", provider);
+        if (providerTxId != null) newVal.put("providerTxId", providerTxId);
+        newVal.put("receivedAmount", receivedVnd);
+        newVal.put("reason", reason);
+        recordAudit(
+                null,
+                AuditAction.UPDATE,
+                "TRANSACTION",
+                tx.getId(),
+                Map.of("status", priorStatus != null ? priorStatus.name() : ""),
+                newVal,
+                "Webhook " + provider + " chuyển giao dịch sang MANUAL_REVIEW (" + reason + ")"
+        );
+    }
+
+    private void recordAudit(
+            Long actorUserId,
+            AuditAction action,
+            String entityType,
+            Long entityId,
+            Map<String, Object> oldValue,
+            Map<String, Object> newValue,
+            String description
+    ) {
+        if (auditLogService != null) {
+            auditLogService.record(actorUserId, action, entityType, entityId, oldValue, newValue, description);
+        }
     }
 
     private static String normalizeProvider(String provider) {

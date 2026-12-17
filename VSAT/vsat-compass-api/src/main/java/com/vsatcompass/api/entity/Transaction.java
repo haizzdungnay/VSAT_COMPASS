@@ -50,6 +50,9 @@ public class Transaction {
     @Column(name = "amount", nullable = false, precision = 12, scale = 2)
     private BigDecimal amount;
 
+    @Column(name = "received_amount")
+    private Long receivedAmount;
+
     @Builder.Default
     @Column(name = "balance_before", nullable = false, precision = 15, scale = 2)
     private BigDecimal balanceBefore = BigDecimal.ZERO;

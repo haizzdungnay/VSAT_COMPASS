@@ -2,8 +2,12 @@ package com.vsatcompass.api.service.media;
 
 import com.vsatcompass.api.config.MediaProperties;
 import com.vsatcompass.api.exception.AppException;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Mac;
@@ -20,6 +24,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.regex.Pattern;
 
+@Slf4j
 @Service
 @ConditionalOnProperty(name = "app.media.storage.provider", havingValue = "local", matchIfMissing = true)
 public class LocalMediaStorageService implements MediaStorageService {
@@ -31,14 +36,45 @@ public class LocalMediaStorageService implements MediaStorageService {
     private final MediaProperties mediaProperties;
     private final byte[] signingKeyBytes;
 
+    public LocalMediaStorageService(MediaProperties mediaProperties, String jwtSecret) {
+        this(mediaProperties, mediaProperties != null ? mediaProperties.getSigningSecret() : null, jwtSecret, null);
+    }
+
     public LocalMediaStorageService(
             MediaProperties mediaProperties,
-            @Value("${app.jwt.secret}") String jwtSecret) {
+            String mediaSigningSecret,
+            String jwtSecret) {
+        this(mediaProperties, mediaSigningSecret, jwtSecret, null);
+    }
+
+    @Autowired
+    public LocalMediaStorageService(
+            MediaProperties mediaProperties,
+            @Value("${app.media.signing-secret:}") String mediaSigningSecret,
+            @Value("${app.jwt.secret:}") String jwtSecret,
+            Environment environment) {
         this.mediaProperties = mediaProperties;
-        if (jwtSecret == null || jwtSecret.isBlank()) {
-            throw new IllegalStateException("JWT_SECRET must be configured for LocalMediaStorageService");
+        String effectiveSecret = (mediaSigningSecret != null && !mediaSigningSecret.isBlank())
+                ? mediaSigningSecret.trim()
+                : (mediaProperties != null && mediaProperties.getSigningSecret() != null
+                        && !mediaProperties.getSigningSecret().isBlank()
+                        ? mediaProperties.getSigningSecret().trim()
+                        : null);
+        if (effectiveSecret == null) {
+            boolean isProd = environment != null && environment.acceptsProfiles(Profiles.of("prod"));
+            if (isProd) {
+                throw new IllegalStateException(
+                        "MEDIA_SIGNING_SECRET must be explicitly configured when running with the prod profile");
+            }
+            if (jwtSecret == null || jwtSecret.isBlank()) {
+                throw new IllegalStateException(
+                        "MEDIA_SIGNING_SECRET (or JWT_SECRET fallback) must be configured for LocalMediaStorageService");
+            }
+            log.warn("app.media.signing-secret is unset; falling back to app.jwt.secret for local media HMAC signing. "
+                    + "Configure a dedicated MEDIA_SIGNING_SECRET in production.");
+            effectiveSecret = jwtSecret;
         }
-        this.signingKeyBytes = sha256((jwtSecret + ":" + HMAC_CONTEXT).getBytes(StandardCharsets.UTF_8));
+        this.signingKeyBytes = sha256((effectiveSecret + ":" + HMAC_CONTEXT).getBytes(StandardCharsets.UTF_8));
     }
 
     @Override

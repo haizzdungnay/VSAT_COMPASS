@@ -129,7 +129,7 @@ class QuestionSpecificationsTest {
         Predicate result = spec.toPredicate(root, query, cb);
 
         assertThat(result).isSameAs(stubs.combinedPredicate);
-        verify(cb).like(stubs.lowerQuestionText, "%linear%");
+        verify(cb).like(stubs.lowerQuestionText, "%linear%", '\\');
     }
 
     @Test
@@ -141,7 +141,20 @@ class QuestionSpecificationsTest {
         Predicate result = spec.toPredicate(root, query, cb);
 
         assertThat(result).isSameAs(stubs.combinedPredicate);
-        verify(cb).like(stubs.lowerQuestionCode, "%q-t10%");
+        verify(cb).like(stubs.lowerQuestionCode, "%q-t10%", '\\');
+    }
+
+    @Test
+    @DisplayName("textContains: escapes LIKE wildcards %, _, and backslash")
+    void textContains_escapesLikeWildcards() {
+        TextContainsStubs stubs = stubTextContains("%100\\%\\_\\\\test%");
+
+        Specification<Question> spec = QuestionSpecifications.textContains("100%_\\test");
+        Predicate result = spec.toPredicate(root, query, cb);
+
+        assertThat(result).isSameAs(stubs.combinedPredicate);
+        verify(cb).like(stubs.lowerQuestionText, "%100\\%\\_\\\\test%", '\\');
+        verify(cb).like(stubs.lowerQuestionCode, "%100\\%\\_\\\\test%", '\\');
     }
 
     private TextContainsStubs stubTextContains(String pattern) {
@@ -157,8 +170,8 @@ class QuestionSpecificationsTest {
         when(root.<String>get("questionCode")).thenReturn(questionCodePath);
         when(cb.lower(questionTextPath)).thenReturn(lowerQuestionText);
         when(cb.lower(questionCodePath)).thenReturn(lowerQuestionCode);
-        when(cb.like(lowerQuestionText, pattern)).thenReturn(questionTextPredicate);
-        when(cb.like(lowerQuestionCode, pattern)).thenReturn(questionCodePredicate);
+        when(cb.like(lowerQuestionText, pattern, '\\')).thenReturn(questionTextPredicate);
+        when(cb.like(lowerQuestionCode, pattern, '\\')).thenReturn(questionCodePredicate);
         when(cb.or(questionTextPredicate, questionCodePredicate)).thenReturn(combinedPredicate);
 
         return new TextContainsStubs(lowerQuestionText, lowerQuestionCode, combinedPredicate);

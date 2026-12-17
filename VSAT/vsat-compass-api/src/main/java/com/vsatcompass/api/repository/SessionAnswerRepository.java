@@ -13,8 +13,9 @@ import java.util.List;
 @Repository
 public interface SessionAnswerRepository extends JpaRepository<SessionAnswer, Long> {
 
-    @Modifying
-    void deleteBySessionId(Long sessionId);
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM SessionAnswer sa WHERE sa.sessionId = :sessionId")
+    void deleteBySessionId(@Param("sessionId") Long sessionId);
 
     @org.springframework.data.jpa.repository.Query("""
             SELECT sa FROM SessionAnswer sa

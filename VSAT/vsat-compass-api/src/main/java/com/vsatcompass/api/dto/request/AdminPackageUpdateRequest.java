@@ -45,4 +45,12 @@ public class AdminPackageUpdateRequest {
     private Boolean isActive;
 
     private List<Long> examIds;
+
+    private Boolean clearOriginalPrice;
+
+    private Boolean clearDurationDays;
+
+    private Boolean clearAiDailyQuota;
+
+    private Boolean clearSubjectId;
 }

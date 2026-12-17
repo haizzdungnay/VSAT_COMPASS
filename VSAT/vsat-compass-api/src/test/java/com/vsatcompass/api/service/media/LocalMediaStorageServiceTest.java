@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -98,6 +99,41 @@ class LocalMediaStorageServiceTest {
                 .isInstanceOf(AppException.class);
         assertThatThrownBy(() -> storageService.resolvePublicFile("../secret.png"))
                 .isInstanceOf(AppException.class);
+    }
+
+    @Test
+    @DisplayName("P1-6: uses dedicated media.signing-secret when configured, independent of jwt.secret")
+    void separateMediaSigningSecret_independentFromJwtSecret() throws Exception {
+        MediaProperties props = new MediaProperties();
+        props.getStorage().setProvider("local");
+        props.getStorage().setLocalDir(tempDir.toString());
+        props.setSigningSecret("dedicated-media-signing-secret-2026");
+
+        LocalMediaStorageService dedicated = new LocalMediaStorageService(props, "dedicated-media-signing-secret-2026", "different-jwt-secret");
+        byte[] mp3 = new byte[]{'I', 'D', '3', 0x03};
+        String key = "audio/exams/2026/12/dedicated.mp3";
+        dedicated.uploadPrivate(key, mp3, "audio/mpeg");
+
+        var presigned = dedicated.createPresignedGetUrl(key, Duration.ofSeconds(120));
+        Map<String, String> params = parseQueryParams(presigned.url());
+        long exp = Long.parseLong(params.get("exp"));
+        String sig = params.get("sig");
+
+        // Verifies under dedicated signing secret, rejected under fallback jwtSecret-only instance
+        assertThat(dedicated.resolveVerifiedPrivateFile(key, exp, sig)).exists();
+        assertThatThrownBy(() -> storageService.resolveVerifiedPrivateFile(key, exp, sig))
+                .isInstanceOf(AppException.class);
+    }
+
+    @Test
+    @DisplayName("prod profile requires dedicated MEDIA_SIGNING_SECRET and refuses jwt.secret fallback")
+    void prodProfile_blankMediaSigningSecret_throwsIllegalState() {
+        MediaProperties props = new MediaProperties();
+        MockEnvironment prodEnv = new MockEnvironment().withProperty("spring.profiles.active", "prod");
+        prodEnv.setActiveProfiles("prod");
+        assertThatThrownBy(() -> new LocalMediaStorageService(props, "", "jwt-secret-only", prodEnv))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("MEDIA_SIGNING_SECRET");
     }
 
     private Map<String, String> parseQueryParams(String url) {

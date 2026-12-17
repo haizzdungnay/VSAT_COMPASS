@@ -41,6 +41,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -548,12 +549,11 @@ class QuestionImportServiceTest {
                 ExamQuestion.builder().id(2L).examId(20L).questionId(shortQ.getId()).questionOrder(2)
                         .maxRawScore(java.math.BigDecimal.valueOf(6.0)).build()
         ));
-        when(questionRepository.findById(matchingQ.getId())).thenReturn(Optional.of(matchingQ));
-        when(questionRepository.findById(shortQ.getId())).thenReturn(Optional.of(shortQ));
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(matchingQ.getId()))
-                .thenReturn(matchingOpts);
-        when(questionOptionRepository.findByQuestionIdOrderByDisplayOrderAscIdAsc(shortQ.getId()))
-                .thenReturn(shortOpts);
+        when(questionRepository.findAllById(anyCollection())).thenReturn(List.of(matchingQ, shortQ));
+        List<QuestionOption> combinedOpts = new java.util.ArrayList<>(matchingOpts);
+        combinedOpts.addAll(shortOpts);
+        when(questionOptionRepository.findByQuestionIdInOrderByQuestionIdAscDisplayOrderAscIdAsc(anyCollection()))
+                .thenReturn(combinedOpts);
 
         SessionRequest.ClientSubmit.ClientSubmitAnswer a1 = new SessionRequest.ClientSubmit.ClientSubmitAnswer();
         a1.setQuestionId(matchingQ.getId());
@@ -694,5 +694,45 @@ class QuestionImportServiceTest {
         com.vsatcompass.api.entity.QuestionShortAnswerKey savedKey = saCaptor.getValue();
         assertThat(savedKey.getValueType()).isEqualTo(com.vsatcompass.api.entity.enums.ShortAnswerValueType.NUMERIC);
         assertThat(savedKey.getNumericValue()).isEqualByComparingTo("12.5");
+    }
+
+    @Test
+    @DisplayName("importQuestions: enforces ZipSecureFile limits and rejects disallowed SSRF audioUrl")
+    void importQuestions_zipLimitsAndAudioUrlValidation() {
+        Subject math = Subject.builder().id(1L).code("MATH").name("Toán").build();
+        Topic topic = Topic.builder().id(1L).subjectId(1L).code("MATH_ALG").name("Đại số").build();
+        when(subjectRepository.findById(1L)).thenReturn(Optional.of(math));
+        when(topicRepository.findById(1L)).thenReturn(Optional.of(topic));
+
+        // Verify ZipSecureFile hardening constants applied during Excel import
+        byte[] templateBytes = importService.generateTemplate();
+        MockMultipartFile xlsx = new MockMultipartFile(
+                "file", "template.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", templateBytes);
+        importService.importQuestions(xlsx, true, 99L);
+        assertThat(org.apache.poi.openxml4j.util.ZipSecureFile.getMinInflateRatio()).isEqualTo(0.01d);
+
+        // Verify MediaUrlValidator rejects metadata/HTTP SSRF audioUrl
+        String jsonSsrf = """
+                [
+                  {
+                    "subjectId": 1,
+                    "topicId": 1,
+                    "difficulty": "MEDIUM",
+                    "questionType": "SINGLE_CHOICE",
+                    "questionText": "Audio SSRF check",
+                    "options": ["A", "B", "C", "D"],
+                    "correctAnswer": "A",
+                    "groupCode": "GRP_SSRF",
+                    "passageText": "Listening passage",
+                    "audioUrl": "http://169.254.169.254/latest/meta-data/"
+                  }
+                ]
+                """;
+        MockMultipartFile jsonFile = new MockMultipartFile(
+                "file", "ssrf.json", "application/json", jsonSsrf.getBytes(StandardCharsets.UTF_8));
+        QuestionImportResultResponse ssrfResult = importService.importQuestions(jsonFile, true, 99L);
+        assertThat(ssrfResult.getErrorCount()).isEqualTo(1);
+        assertThat(ssrfResult.getItems().get(0).isValid()).isFalse();
     }
 }

@@ -7,14 +7,18 @@ import com.vsatcompass.api.dto.response.PackageSummaryResponse;
 import com.vsatcompass.api.entity.Exam;
 import com.vsatcompass.api.entity.ExamPackage;
 import com.vsatcompass.api.entity.PackageExam;
+import com.vsatcompass.api.entity.enums.AuditAction;
+import com.vsatcompass.api.entity.enums.ExamStatus;
 import com.vsatcompass.api.exception.AppException;
 import com.vsatcompass.api.repository.ExamPackageRepository;
 import com.vsatcompass.api.repository.ExamRepository;
 import com.vsatcompass.api.repository.PackageExamRepository;
 import com.vsatcompass.api.repository.SubjectRepository;
+import com.vsatcompass.api.service.AuditLogService;
 import com.vsatcompass.api.service.PackageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -22,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -40,12 +45,15 @@ public class PackageServiceImpl implements PackageService {
     private final ExamRepository examRepository;
     private final SubjectRepository subjectRepository;
 
+    @Autowired(required = false)
+    private AuditLogService auditLogService;
+
     @Override
     public List<PackageSummaryResponse> listActivePackages() {
         List<ExamPackage> packages = examPackageRepository.findByIsActiveTrueOrderByPriceAscIdAsc();
-        Map<Long, Integer> counts = countExamsByPackage(packages);
+        Map<Long, Integer> counts = countPublishedExamsByPackage(packages);
         return packages.stream()
-                .map(pkg -> toSummary(pkg, counts.getOrDefault(pkg.getId(), pkg.getExamCount() != null ? pkg.getExamCount() : 0)))
+                .map(pkg -> toSummary(pkg, counts.getOrDefault(pkg.getId(), 0)))
                 .toList();
     }
 
@@ -53,7 +61,7 @@ public class PackageServiceImpl implements PackageService {
     public PackageDetailResponse getActivePackage(Long id) {
         ExamPackage pkg = examPackageRepository.findByIdAndIsActiveTrue(id)
                 .orElseThrow(() -> AppException.notFound("ExamPackage", id));
-        return toDetail(pkg);
+        return toDetail(pkg, true);
     }
 
     @Override
@@ -66,7 +74,7 @@ public class PackageServiceImpl implements PackageService {
     @Override
     public PackageDetailResponse getAdminPackage(Long id) {
         ExamPackage pkg = loadPackage(id);
-        return toDetail(pkg);
+        return toDetail(pkg, false);
     }
 
     @Override
@@ -81,7 +89,12 @@ public class PackageServiceImpl implements PackageService {
         validateSubjectIfPresent(req.getSubjectId());
 
         List<Long> distinctExamIds = deduplicateIds(req.getExamIds());
-        validateAllExamsExist(distinctExamIds);
+        List<Exam> exams = loadAndValidateAllExamsExist(distinctExamIds);
+
+        boolean active = req.getIsActive() != null ? req.getIsActive() : true;
+        if (active) {
+            validateActivationReadiness(req.getPrice(), distinctExamIds, exams);
+        }
 
         ExamPackage pkg = ExamPackage.builder()
                 .code(code)
@@ -94,7 +107,7 @@ public class PackageServiceImpl implements PackageService {
                 .examCount(distinctExamIds.size())
                 .durationDays(req.getDurationDays())
                 .aiDailyQuota(req.getAiDailyQuota())
-                .isActive(req.getIsActive() != null ? req.getIsActive() : Boolean.TRUE)
+                .isActive(active)
                 .build();
 
         ExamPackage saved = examPackageRepository.save(pkg);
@@ -102,7 +115,18 @@ public class PackageServiceImpl implements PackageService {
 
         log.info("Admin package created id={} code={} examCount={}",
                 saved.getId(), saved.getCode(), distinctExamIds.size());
-        return toDetail(saved);
+        if (auditLogService != null) {
+            auditLogService.record(
+                    AuditAction.PACKAGE_CREATE,
+                    "EXAM_PACKAGE",
+                    saved.getId(),
+                    null,
+                    Map.of("code", saved.getCode(), "price", saved.getPrice().toPlainString(),
+                            "isActive", Boolean.TRUE.equals(saved.getIsActive()), "examCount", distinctExamIds.size()),
+                    "Tạo gói đề thi mới"
+            );
+        }
+        return toDetail(saved, false);
     }
 
     @Override
@@ -111,10 +135,41 @@ public class PackageServiceImpl implements PackageService {
         ExamPackage pkg = loadPackage(id);
 
         BigDecimal effectivePrice = req.getPrice() != null ? req.getPrice() : pkg.getPrice();
-        BigDecimal effectiveOriginal = req.getOriginalPrice() != null ? req.getOriginalPrice() : pkg.getOriginalPrice();
+        BigDecimal effectiveOriginal;
+        if (Boolean.TRUE.equals(req.getClearOriginalPrice())) {
+            effectiveOriginal = null;
+        } else if (req.getOriginalPrice() != null) {
+            effectiveOriginal = req.getOriginalPrice();
+        } else {
+            effectiveOriginal = pkg.getOriginalPrice();
+        }
         validatePrices(effectivePrice, effectiveOriginal);
 
-        if (req.getSubjectId() != null) {
+        List<Long> effectiveExamIds;
+        List<Exam> effectiveExams;
+        if (req.getExamIds() != null) {
+            effectiveExamIds = deduplicateIds(req.getExamIds());
+            effectiveExams = loadAndValidateAllExamsExist(effectiveExamIds);
+        } else {
+            effectiveExamIds = packageExamRepository.findByPackageId(pkg.getId()).stream()
+                    .map(PackageExam::getExamId)
+                    .toList();
+            effectiveExams = effectiveExamIds.isEmpty() ? Collections.emptyList() : examRepository.findAllById(effectiveExamIds);
+        }
+
+        boolean effectiveActive = req.getIsActive() != null ? req.getIsActive() : Boolean.TRUE.equals(pkg.getIsActive());
+        if (effectiveActive) {
+            validateActivationReadiness(effectivePrice, effectiveExamIds, effectiveExams);
+        }
+
+        Map<String, Object> oldSnapshot = new LinkedHashMap<>();
+        oldSnapshot.put("price", pkg.getPrice() != null ? pkg.getPrice().toPlainString() : null);
+        oldSnapshot.put("isActive", pkg.getIsActive());
+        oldSnapshot.put("examCount", pkg.getExamCount());
+
+        if (Boolean.TRUE.equals(req.getClearSubjectId())) {
+            pkg.setSubjectId(null);
+        } else if (req.getSubjectId() != null) {
             validateSubjectIfPresent(req.getSubjectId());
             pkg.setSubjectId(req.getSubjectId());
         }
@@ -130,13 +185,19 @@ public class PackageServiceImpl implements PackageService {
         if (req.getPrice() != null) {
             pkg.setPrice(req.getPrice());
         }
-        if (req.getOriginalPrice() != null) {
+        if (Boolean.TRUE.equals(req.getClearOriginalPrice())) {
+            pkg.setOriginalPrice(null);
+        } else if (req.getOriginalPrice() != null) {
             pkg.setOriginalPrice(req.getOriginalPrice());
         }
-        if (req.getDurationDays() != null) {
+        if (Boolean.TRUE.equals(req.getClearDurationDays())) {
+            pkg.setDurationDays(null);
+        } else if (req.getDurationDays() != null) {
             pkg.setDurationDays(req.getDurationDays());
         }
-        if (req.getAiDailyQuota() != null) {
+        if (Boolean.TRUE.equals(req.getClearAiDailyQuota())) {
+            pkg.setAiDailyQuota(null);
+        } else if (req.getAiDailyQuota() != null) {
             pkg.setAiDailyQuota(req.getAiDailyQuota());
         }
         if (req.getIsActive() != null) {
@@ -144,27 +205,57 @@ public class PackageServiceImpl implements PackageService {
         }
 
         if (req.getExamIds() != null) {
-            List<Long> distinctExamIds = deduplicateIds(req.getExamIds());
-            validateAllExamsExist(distinctExamIds);
             packageExamRepository.deleteByPackageId(pkg.getId());
             packageExamRepository.flush();
-            savePackageExams(pkg.getId(), distinctExamIds);
-            pkg.setExamCount(distinctExamIds.size());
+            savePackageExams(pkg.getId(), effectiveExamIds);
+            pkg.setExamCount(effectiveExamIds.size());
         }
 
         ExamPackage saved = examPackageRepository.save(pkg);
         log.info("Admin package updated id={} code={}", saved.getId(), saved.getCode());
-        return toDetail(saved);
+        if (auditLogService != null) {
+            Map<String, Object> newSnapshot = new LinkedHashMap<>();
+            newSnapshot.put("price", saved.getPrice() != null ? saved.getPrice().toPlainString() : null);
+            newSnapshot.put("isActive", saved.getIsActive());
+            newSnapshot.put("examCount", saved.getExamCount());
+            auditLogService.record(
+                    AuditAction.PACKAGE_UPDATE,
+                    "EXAM_PACKAGE",
+                    saved.getId(),
+                    oldSnapshot,
+                    newSnapshot,
+                    "Cập nhật thông tin gói đề thi"
+            );
+        }
+        return toDetail(saved, false);
     }
 
     @Override
     @Transactional
     public PackageDetailResponse setPackageActive(Long id, boolean active) {
         ExamPackage pkg = loadPackage(id);
+        boolean previous = Boolean.TRUE.equals(pkg.getIsActive());
+        if (active) {
+            List<Long> examIds = packageExamRepository.findByPackageId(pkg.getId()).stream()
+                    .map(PackageExam::getExamId)
+                    .toList();
+            List<Exam> exams = examIds.isEmpty() ? Collections.emptyList() : examRepository.findAllById(examIds);
+            validateActivationReadiness(pkg.getPrice(), examIds, exams);
+        }
         pkg.setIsActive(active);
         ExamPackage saved = examPackageRepository.save(pkg);
         log.info("Admin package {} active={}", id, active);
-        return toDetail(saved);
+        if (auditLogService != null) {
+            auditLogService.record(
+                    AuditAction.PACKAGE_UPDATE,
+                    "EXAM_PACKAGE",
+                    saved.getId(),
+                    Map.of("isActive", previous),
+                    Map.of("isActive", active, "code", saved.getCode()),
+                    active ? "Kích hoạt gói đề thi" : "Tạm ngưng gói đề thi"
+            );
+        }
+        return toDetail(saved, false);
     }
 
     private ExamPackage loadPackage(Long id) {
@@ -206,15 +297,37 @@ public class PackageServiceImpl implements PackageService {
         return List.copyOf(set);
     }
 
-    private void validateAllExamsExist(List<Long> examIds) {
+    private List<Exam> loadAndValidateAllExamsExist(List<Long> examIds) {
         if (examIds.isEmpty()) {
-            return;
+            return Collections.emptyList();
         }
         List<Exam> found = examRepository.findAllById(examIds);
         if (found.size() != examIds.size()) {
             Set<Long> foundIds = found.stream().map(Exam::getId).collect(Collectors.toSet());
             Long missingId = examIds.stream().filter(id -> !foundIds.contains(id)).findFirst().orElse(null);
             throw AppException.notFound("Exam", missingId);
+        }
+        return found;
+    }
+
+    private void validateActivationReadiness(BigDecimal price, List<Long> examIds, List<Exam> exams) {
+        if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
+            throw AppException.validationFailed("Gói đang mở bán phải có giá lớn hơn 0 VND");
+        }
+        if (examIds == null || examIds.isEmpty()) {
+            throw AppException.validationFailed("Gói đang mở bán phải có ít nhất 1 đề thi");
+        }
+        if (exams == null || exams.size() != examIds.size()) {
+            throw AppException.validationFailed("Một hoặc nhiều đề thi trong gói không tồn tại");
+        }
+        List<String> unpublished = exams.stream()
+                .filter(e -> e.getStatus() != ExamStatus.PUBLISHED)
+                .map(e -> e.getExamCode() != null ? e.getExamCode() : String.valueOf(e.getId()))
+                .toList();
+        if (!unpublished.isEmpty()) {
+            throw AppException.validationFailed(
+                    "Gói đang mở bán chỉ được chứa các đề thi ở trạng thái PUBLISHED (chưa phát hành: "
+                            + String.join(", ", unpublished) + ")");
         }
     }
 
@@ -238,6 +351,29 @@ public class PackageServiceImpl implements PackageService {
                 .collect(Collectors.groupingBy(PackageExam::getPackageId, Collectors.collectingAndThen(Collectors.counting(), Long::intValue)));
     }
 
+    private Map<Long, Integer> countPublishedExamsByPackage(List<ExamPackage> packages) {
+        if (packages.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> ids = packages.stream().map(ExamPackage::getId).toList();
+        List<PackageExam> rows = packageExamRepository.findByPackageIdIn(ids);
+        if (rows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<Long> examIds = rows.stream()
+                .map(PackageExam::getExamId)
+                .collect(Collectors.toSet());
+        Set<Long> publishedExamIds = examRepository.findAllById(examIds).stream()
+                .filter(e -> e.getStatus() == ExamStatus.PUBLISHED)
+                .map(Exam::getId)
+                .collect(Collectors.toSet());
+        return rows.stream()
+                .filter(r -> publishedExamIds.contains(r.getExamId()))
+                .collect(Collectors.groupingBy(
+                        PackageExam::getPackageId,
+                        Collectors.collectingAndThen(Collectors.counting(), Long::intValue)));
+    }
+
     private PackageSummaryResponse toSummary(ExamPackage pkg, int examCount) {
         return PackageSummaryResponse.builder()
                 .id(pkg.getId())
@@ -257,7 +393,7 @@ public class PackageServiceImpl implements PackageService {
                 .build();
     }
 
-    private PackageDetailResponse toDetail(ExamPackage pkg) {
+    private PackageDetailResponse toDetail(ExamPackage pkg, boolean publishedExamsOnly) {
         List<PackageExam> mappings = packageExamRepository.findByPackageId(pkg.getId());
         List<Long> examIds = mappings.stream().map(PackageExam::getExamId).toList();
         Map<Long, Exam> examMap = examIds.isEmpty()
@@ -267,7 +403,7 @@ public class PackageServiceImpl implements PackageService {
 
         List<PackageDetailResponse.IncludedExamItem> exams = examIds.stream()
                 .map(examMap::get)
-                .filter(e -> e != null)
+                .filter(e -> e != null && (!publishedExamsOnly || e.getStatus() == ExamStatus.PUBLISHED))
                 .map(e -> PackageDetailResponse.IncludedExamItem.builder()
                         .id(e.getId())
                         .examCode(e.getExamCode())

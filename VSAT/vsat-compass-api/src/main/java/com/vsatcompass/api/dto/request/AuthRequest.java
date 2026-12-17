@@ -27,6 +27,7 @@ public class AuthRequest {
         @Size(min = 2, max = 100, message = "Họ tên phải từ 2-100 ký tự")
         private String fullName;
 
+        @Size(max = 20, message = "Số điện thoại tối đa 20 ký tự")
         private String phone;
     }
 
@@ -40,6 +41,7 @@ public class AuthRequest {
         @NotBlank(message = "Mật khẩu không được để trống")
         private String password;
 
+        @Size(max = 255, message = "Thông tin thiết bị tối đa 255 ký tự")
         private String deviceInfo;
     }
 
@@ -93,10 +95,12 @@ public class AuthRequest {
         @Size(min = 2, max = 100, message = "Họ tên phải từ 2-100 ký tự")
         private String fullName;
 
+        @Size(max = 20, message = "Số điện thoại tối đa 20 ký tự")
         private String phone;
         private String gender;
         private String dateOfBirth;
         private String avatarUrl;
+        private String currentPassword;
     }
 
     @Data
@@ -111,6 +115,7 @@ public class AuthRequest {
         @NotBlank(message = "Google ID token không được để trống")
         private String idToken;
 
+        @Size(max = 255, message = "Thông tin thiết bị tối đa 255 ký tự")
         private String deviceInfo;
     }
 

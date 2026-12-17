@@ -10,9 +10,9 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.support.ResourceRegion;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpRange;
@@ -28,7 +28,10 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
@@ -65,6 +68,16 @@ public class MediaController {
                 .body(ApiResponse.success(response, "Tải tệp media lên thành công"));
     }
 
+    @PostMapping("/media/avatar")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "MEDIA-1: Người dùng đã đăng nhập tải ảnh đại diện (category cố định AVATAR)")
+    public ResponseEntity<ApiResponse<MediaUploadResponse>> uploadAvatar(
+            @RequestParam("file") MultipartFile file) {
+        MediaUploadResponse response = mediaUploadService.upload(file, "AVATAR");
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(response, "Tải ảnh đại diện lên thành công"));
+    }
+
     @GetMapping("/media/public/**")
     @Operation(summary = "MEDIA-1: Phục vụ tệp ảnh công khai khi chạy local storage provider")
     public ResponseEntity<Resource> servePublic(HttpServletRequest request) {
@@ -90,7 +103,7 @@ public class MediaController {
 
     @GetMapping("/media/stream")
     @Operation(summary = "MEDIA-1: Stream audio bài nghe qua chữ ký HMAC ngắn hạn khi chạy local storage provider")
-    public ResponseEntity<?> streamProtectedAudio(
+    public ResponseEntity<Resource> streamProtectedAudio(
             @RequestParam("key") String key,
             @RequestParam("exp") long exp,
             @RequestParam("sig") String sig,
@@ -108,8 +121,8 @@ public class MediaController {
         }
 
         MediaType audioType = MediaType.parseMediaType("audio/mpeg");
-        List<HttpRange> ranges = headers != null ? headers.getRange() : List.of();
-        if (ranges.isEmpty()) {
+        boolean hasRangeHeader = headers != null && headers.containsKey(HttpHeaders.RANGE);
+        if (!hasRangeHeader) {
             return ResponseEntity.ok()
                     .contentType(audioType)
                     .contentLength(contentLength)
@@ -121,21 +134,78 @@ public class MediaController {
         }
 
         try {
-            ResourceRegion fullRegion = ranges.get(0).toResourceRegion(resource);
-            long cappedCount = Math.min(1024L * 1024L, fullRegion.getCount());
-            ResourceRegion region = new ResourceRegion(resource, fullRegion.getPosition(), cappedCount);
+            List<HttpRange> ranges = headers.getRange();
+            if (ranges.isEmpty()) {
+                return ResponseEntity.ok()
+                        .contentType(audioType)
+                        .contentLength(contentLength)
+                        .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                        .cacheControl(CacheControl.noStore())
+                        .header(HttpHeaders.PRAGMA, "no-cache")
+                        .header("X-Content-Type-Options", "nosniff")
+                        .body(resource);
+            }
+            if (contentLength <= 0) {
+                return rangeNotSatisfiable(audioType, contentLength);
+            }
+
+            HttpRange range = ranges.get(0);
+            long start = range.getRangeStart(contentLength);
+            long end = range.getRangeEnd(contentLength);
+            if (start < 0 || start >= contentLength || start > end) {
+                return rangeNotSatisfiable(audioType, contentLength);
+            }
+
+            long cappedEnd = Math.min(end, start + (1024L * 1024L) - 1L);
+            int sliceLength = (int) (cappedEnd - start + 1L);
+            byte[] slice = readFileSlice(filePath, start, sliceLength);
+
             return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
                     .contentType(audioType)
+                    .contentLength(slice.length)
                     .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                    .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + (start + slice.length - 1L) + "/" + contentLength)
                     .cacheControl(CacheControl.noStore())
                     .header(HttpHeaders.PRAGMA, "no-cache")
                     .header("X-Content-Type-Options", "nosniff")
-                    .body(region);
+                    .body(new ByteArrayResource(slice));
         } catch (IllegalArgumentException ex) {
-            return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
-                    .header(HttpHeaders.CONTENT_RANGE, "bytes */" + contentLength)
-                    .build();
+            return rangeNotSatisfiable(audioType, contentLength);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Không thể đọc dải dữ liệu audio", ex);
         }
+    }
+
+    private ResponseEntity<Resource> rangeNotSatisfiable(MediaType audioType, long contentLength) {
+        return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                .contentType(audioType)
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                .header(HttpHeaders.CONTENT_RANGE, "bytes */" + contentLength)
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.PRAGMA, "no-cache")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(new ByteArrayResource(new byte[0]));
+    }
+
+    private byte[] readFileSlice(Path filePath, long start, int length) throws IOException {
+        byte[] buffer = new byte[length];
+        ByteBuffer dst = ByteBuffer.wrap(buffer);
+        try (FileChannel channel = FileChannel.open(filePath, StandardOpenOption.READ)) {
+            channel.position(start);
+            while (dst.hasRemaining()) {
+                int read = channel.read(dst);
+                if (read < 0) {
+                    break;
+                }
+            }
+        }
+        int totalRead = dst.position();
+        if (totalRead == length) {
+            return buffer;
+        }
+        byte[] trimmed = new byte[totalRead];
+        System.arraycopy(buffer, 0, trimmed, 0, totalRead);
+        return trimmed;
     }
 
     private MediaType resolveSafeMediaType(String objectKey) {

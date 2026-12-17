@@ -20,4 +20,6 @@ public class AdmissionPredictionRequest {
     private Integer year;
 
     private String region;
+
+    private String universityCode;
 }

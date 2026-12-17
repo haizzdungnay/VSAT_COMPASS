@@ -89,7 +89,7 @@ class AdmissionServiceImplTest {
                 .build();
 
         // Exactly cutoff + 15.0 (315.00) -> SAFE
-        when(admissionBenchmarkRepository.findBenchmarks(eq("A00"), eq(2024), eq("Miền Nam")))
+        when(admissionBenchmarkRepository.findBenchmarks(eq("A00"), eq(2024), eq("Miền Nam"), eq(null)))
                 .thenReturn(List.of(b1));
 
         AdmissionPredictionResponse respExact = admissionService.predictAdmission(
@@ -133,7 +133,7 @@ class AdmissionServiceImplTest {
                 .cutoffScore(BigDecimal.valueOf(300.00))
                 .build();
 
-        when(admissionBenchmarkRepository.findBenchmarks(eq("A00"), eq(2024), eq(null)))
+        when(admissionBenchmarkRepository.findBenchmarks(eq("A00"), eq(2024), eq(null), eq(null)))
                 .thenReturn(List.of(b1));
 
         // Upper FIT bound: 314.99 (delta +14.99) -> FIT
@@ -175,7 +175,7 @@ class AdmissionServiceImplTest {
                 .cutoffScore(BigDecimal.valueOf(300.00))
                 .build();
 
-        when(admissionBenchmarkRepository.findBenchmarks(eq("A00"), eq(null), eq(null)))
+        when(admissionBenchmarkRepository.findBenchmarks(eq("A00"), eq(null), eq(null), eq(null)))
                 .thenReturn(List.of(b1));
 
         // Just below lower FIT bound: 289.99 (delta -10.01) -> RISK
@@ -200,5 +200,34 @@ class AdmissionServiceImplTest {
                 AdmissionPredictionRequest.builder().build()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("totalScore không được để trống");
+    }
+
+    @Test
+    @DisplayName("P2-9: predictAdmission normalizes and filters by optional universityCode")
+    void predictAdmission_filtersByUniversityCode() {
+        AdmissionBenchmark b1 = AdmissionBenchmark.builder()
+                .id(104L)
+                .university(sampleUniversity)
+                .majorCode("7340201")
+                .majorName("Tài chính - Ngân hàng")
+                .subjectCombo("A00")
+                .year(2025)
+                .cutoffScore(BigDecimal.valueOf(300.00))
+                .build();
+
+        when(admissionBenchmarkRepository.findBenchmarks(eq("A00"), eq(2025), eq(null), eq("HUB")))
+                .thenReturn(List.of(b1));
+
+        AdmissionPredictionResponse resp = admissionService.predictAdmission(
+                AdmissionPredictionRequest.builder()
+                        .totalScore(BigDecimal.valueOf(320.00))
+                        .subjectCombo("a00")
+                        .year(2025)
+                        .universityCode("  hub ")
+                        .build()
+        );
+
+        assertThat(resp.getTotalEvaluated()).isEqualTo(1);
+        assertThat(resp.getPredictions().get(0).getUniversityCode()).isEqualTo("HUB");
     }
 }

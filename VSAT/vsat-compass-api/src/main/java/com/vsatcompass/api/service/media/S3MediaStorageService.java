@@ -1,6 +1,7 @@
 package com.vsatcompass.api.service.media;
 
 import com.vsatcompass.api.config.MediaProperties;
+import com.vsatcompass.api.exception.AppException;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -21,12 +22,15 @@ import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignReques
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.media.storage.provider", havingValue = "s3")
 public class S3MediaStorageService implements MediaStorageService {
+
+    private static final Pattern SAFE_KEY_PATTERN = Pattern.compile("^[a-zA-Z0-9/_\\-.]+$");
 
     private final MediaProperties mediaProperties;
 
@@ -143,10 +147,19 @@ public class S3MediaStorageService implements MediaStorageService {
         return new PresignedMediaUrl(presignedUrl, effectiveTtl.getSeconds());
     }
 
-    private String normalizeKey(String objectKey) {
-        String trimmed = objectKey == null ? "" : objectKey.trim();
+    String normalizeKey(String objectKey) {
+        if (objectKey == null || objectKey.isBlank()) {
+            throw AppException.badRequest("objectKey không được rỗng");
+        }
+        String trimmed = objectKey.trim();
         while (trimmed.startsWith("/")) {
             trimmed = trimmed.substring(1);
+        }
+        if (trimmed.isEmpty()
+                || trimmed.contains("..")
+                || trimmed.contains("\\")
+                || !SAFE_KEY_PATTERN.matcher(trimmed).matches()) {
+            throw AppException.badRequest("objectKey chứa ký tự không hợp lệ");
         }
         return trimmed;
     }

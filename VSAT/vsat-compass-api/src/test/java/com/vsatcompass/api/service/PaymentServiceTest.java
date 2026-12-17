@@ -441,7 +441,8 @@ class PaymentServiceTest {
 
         when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "7101")).thenReturn(false);
         when(transactionRepository.findByTransactionCodeForUpdate("VSATBAD99999"))
-                .thenThrow(new DataIntegrityViolationException("simulated constraint violation"));
+                .thenThrow(new DataIntegrityViolationException(
+                        "duplicate key value violates unique constraint \"uq_transactions_provider_tx_id\""));
         when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "7102")).thenReturn(false);
         when(transactionRepository.findByTransactionCodeForUpdate("VSATGOOD2233")).thenReturn(Optional.of(validTx));
         when(userRepository.findById(22L)).thenReturn(Optional.of(
@@ -451,12 +452,82 @@ class PaymentServiceTest {
                         .price(new BigDecimal("50000.00")).build()));
         when(transactionRepository.saveAndFlush(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        WebhookProcessResponse resp = paymentService.handleCassoWebhook("casso-secret-token", payload, "{}");
+        WebhookProcessResponse resp = paymentService.handleCassoWebhook("casso-secret-token", payload, "{\"full\":\"batch\"}");
 
         assertThat(resp.isProcessed()).isTrue();
         assertThat(resp.getProcessedCount()).isEqualTo(1);
         assertThat(resp.getOrderCode()).isEqualTo("VSATGOOD2233");
+        // Individual matched Casso item JSON is stored, not the entire batch
+        assertThat(validTx.getRawPayload()).contains("TID-GOOD").doesNotContain("TID-POISON");
+        assertThat(validTx.getReceivedAmount()).isEqualTo(50000L);
         verify(entitlementService).grantExamAccess(22L, 5L, 61L, null, null, null, null);
+    }
+
+    @Test
+    @DisplayName("P0-6: Casso webhook rethrows non-idempotency DataIntegrityViolationException and unexpected RuntimeException")
+    void cassoWebhook_rethrowsNonDuplicateErrors() {
+        CassoWebhookPayload payload = CassoWebhookPayload.builder()
+                .error(0)
+                .data(List.of(
+                        CassoWebhookPayload.CassoTransactionItem.builder()
+                                .id(7201L)
+                                .tid("TID-ERR")
+                                .description("VSATERR12345")
+                                .amount(new BigDecimal("50000"))
+                                .bankSubAccId("0901234567")
+                                .build()))
+                .build();
+
+        when(transactionRepository.existsByProviderAndProviderTxId("CASSO", "7201")).thenReturn(false);
+        when(transactionRepository.findByTransactionCodeForUpdate("VSATERR12345"))
+                .thenThrow(new DataIntegrityViolationException("violates foreign key constraint fk_tx_user"));
+
+        assertThatThrownBy(() -> paymentService.handleCassoWebhook("casso-secret-token", payload, "{}"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("Transient DB outage"))
+                .when(transactionRepository).findByTransactionCodeForUpdate("VSATERR12345");
+
+        assertThatThrownBy(() -> paymentService.handleCassoWebhook("casso-secret-token", payload, "{}"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("P0-6: MANUAL_REVIEW appends subsequent transfer evidence and accumulates receivedAmount without overwriting")
+    void sepayWebhook_manualReviewAppendsEvidence() {
+        Transaction tx = Transaction.builder()
+                .id(63L)
+                .transactionCode("VSATPART1234")
+                .userId(10L)
+                .transactionType(TransactionType.PURCHASE)
+                .amount(new BigDecimal("50000.00"))
+                .receivedAmount(20000L)
+                .status(TransactionStatus.MANUAL_REVIEW)
+                .externalRef("REF-1")
+                .rawPayload("{\"first\":1}")
+                .description("Thanh toán đề [UNDERPAID: received=20000, expected=50000.00]")
+                .examId(5L)
+                .build();
+
+        SepayWebhookPayload payload = SepayWebhookPayload.builder()
+                .id(9022L)
+                .transferType("in")
+                .accountNumber("0901234567")
+                .transferAmount(new BigDecimal("50000"))
+                .referenceCode("REF-2")
+                .content("VSATPART1234")
+                .build();
+
+        when(transactionRepository.existsByProviderAndProviderTxId("SEPAY", "9022")).thenReturn(false);
+        when(transactionRepository.findByTransactionCodeForUpdate("VSATPART1234")).thenReturn(Optional.of(tx));
+        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        paymentService.handleSepayWebhook("Apikey sepay-secret-key", payload, "{\"second\":2}");
+
+        assertThat(tx.getReceivedAmount()).isEqualTo(70000L);
+        assertThat(tx.getExternalRef()).contains("REF-1").contains("REF-2");
+        assertThat(tx.getRawPayload()).contains("\"first\":1").contains("\"second\":2");
+        assertThat(tx.getDescription()).contains("[UNDERPAID:").contains("[PAID_ON_MANUAL_REVIEW]");
     }
 
     @Test
@@ -704,5 +775,83 @@ class PaymentServiceTest {
         assertThat(resp.getStatus()).isEqualTo("MANUAL_REVIEW");
         assertThat(tx.getStatus()).isEqualTo(TransactionStatus.MANUAL_REVIEW);
         verifyNoInteractions(entitlementService);
+    }
+
+    @Test
+    @DisplayName("P1-2: retried 2nd partial transfer on MANUAL_REVIEW order is deduplicated via payment_webhook_events without double-counting receivedAmount")
+    void sepayWebhook_retriedSecondPartialTransfer_doesNotDoubleCount() {
+        var webhookEventRepo = org.mockito.Mockito.mock(
+                com.vsatcompass.api.repository.PaymentWebhookEventRepository.class);
+        ReflectionTestUtils.setField(paymentService, "paymentWebhookEventRepository", webhookEventRepo);
+
+        Transaction tx = Transaction.builder()
+                .id(65L)
+                .transactionCode("VSATSPLT1234")
+                .userId(10L)
+                .transactionType(TransactionType.PURCHASE)
+                .amount(new BigDecimal("50000.00"))
+                .receivedAmount(20000L)
+                .status(TransactionStatus.MANUAL_REVIEW)
+                .provider("SEPAY")
+                .providerTxId("TX-PART-1")
+                .externalRef("REF-1")
+                .description("Thanh toán đề [UNDERPAID: received=20000, expected=50000.00]")
+                .examId(5L)
+                .build();
+
+        SepayWebhookPayload secondPart = SepayWebhookPayload.builder()
+                .id(9052L)
+                .transferType("in")
+                .accountNumber("0901234567")
+                .transferAmount(new BigDecimal("30000"))
+                .referenceCode("REF-2")
+                .content("VSATSPLT1234")
+                .build();
+
+        // First delivery of 2nd partial transfer: persists event and adds 30,000 -> 50,000 total
+        when(webhookEventRepo.existsByProviderAndProviderTxId("SEPAY", "9052"))
+                .thenReturn(false)
+                .thenReturn(true);
+        when(transactionRepository.existsByProviderAndProviderTxId("SEPAY", "9052")).thenReturn(false);
+        when(transactionRepository.findByTransactionCodeForUpdate("VSATSPLT1234")).thenReturn(Optional.of(tx));
+        when(webhookEventRepo.saveAndFlush(any(com.vsatcompass.api.entity.PaymentWebhookEvent.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        WebhookProcessResponse firstDelivery = paymentService.handleSepayWebhook(
+                "Apikey sepay-secret-key", secondPart, "{\"id\":9052}");
+        assertThat(firstDelivery.getStatus()).isEqualTo("MANUAL_REVIEW");
+        assertThat(tx.getReceivedAmount()).isEqualTo(50000L);
+        assertThat(tx.getProviderTxId()).isEqualTo("TX-PART-1");
+        verify(webhookEventRepo).saveAndFlush(any(com.vsatcompass.api.entity.PaymentWebhookEvent.class));
+
+        // Retry of the EXACT same 2nd partial transfer must be idempotently ignored (no double-count to 80,000!)
+        WebhookProcessResponse retryDelivery = paymentService.handleSepayWebhook(
+                "Apikey sepay-secret-key", secondPart, "{\"id\":9052}");
+        assertThat(retryDelivery.isSuccess()).isTrue();
+        assertThat(retryDelivery.isProcessed()).isFalse();
+        assertThat(retryDelivery.getReason()).isEqualTo("already_processed");
+        assertThat(tx.getReceivedAmount()).isEqualTo(50000L);
+
+        // Concurrent race hitting uq_payment_webhook_events_provider_tx also returns already_processed cleanly
+        SepayWebhookPayload racePart = SepayWebhookPayload.builder()
+                .id(9053L)
+                .transferType("in")
+                .accountNumber("0901234567")
+                .transferAmount(new BigDecimal("10000"))
+                .content("VSATSPLT1234")
+                .build();
+        when(webhookEventRepo.existsByProviderAndProviderTxId("SEPAY", "9053")).thenReturn(false);
+        when(transactionRepository.existsByProviderAndProviderTxId("SEPAY", "9053")).thenReturn(false);
+        when(webhookEventRepo.saveAndFlush(any(com.vsatcompass.api.entity.PaymentWebhookEvent.class)))
+                .thenThrow(new DataIntegrityViolationException(
+                        "duplicate key value violates unique constraint \"uq_payment_webhook_events_provider_tx\""));
+
+        WebhookProcessResponse raceResp = paymentService.handleSepayWebhook(
+                "Apikey sepay-secret-key", racePart, "{\"id\":9053}");
+        assertThat(raceResp.isSuccess()).isTrue();
+        assertThat(raceResp.isProcessed()).isFalse();
+        assertThat(raceResp.getReason()).isEqualTo("already_processed");
+        assertThat(tx.getReceivedAmount()).isEqualTo(50000L);
     }
 }

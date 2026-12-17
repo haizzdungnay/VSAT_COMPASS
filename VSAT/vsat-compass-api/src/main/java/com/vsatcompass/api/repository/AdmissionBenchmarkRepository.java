@@ -14,12 +14,14 @@ public interface AdmissionBenchmarkRepository extends JpaRepository<AdmissionBen
     @Query("SELECT b FROM AdmissionBenchmark b JOIN FETCH b.university u WHERE " +
            "(:subjectCombo IS NULL OR b.subjectCombo = :subjectCombo) AND " +
            "(:year IS NULL OR b.year = :year) AND " +
-           "(:region IS NULL OR u.region = :region) " +
+           "(:region IS NULL OR u.region = :region) AND " +
+           "(:universityCode IS NULL OR UPPER(u.code) = :universityCode) " +
            "ORDER BY b.cutoffScore DESC")
     List<AdmissionBenchmark> findBenchmarks(
             @Param("subjectCombo") String subjectCombo,
             @Param("year") Integer year,
-            @Param("region") String region
+            @Param("region") String region,
+            @Param("universityCode") String universityCode
     );
 
     @Query("SELECT DISTINCT b.subjectCombo FROM AdmissionBenchmark b ORDER BY b.subjectCombo ASC")

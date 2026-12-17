@@ -27,6 +27,7 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.cache.CacheAutoConfiguration;
 import org.springframework.boot.autoconfigure.cache.RedisCacheManagerBuilderCustomizer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
@@ -35,10 +36,12 @@ import org.springframework.cache.annotation.CachingConfigurer;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.cache.interceptor.CacheErrorHandler;
 import org.springframework.cache.interceptor.LoggingCacheErrorHandler;
+import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.redis.cache.RedisCache;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -70,9 +73,9 @@ class CacheConfigTest {
 
         RedisCacheManager cacheManager = builder.build();
         cacheManager.afterPropertiesSet();
-        Map<String, RedisCacheConfiguration> configs = cacheManager.getCacheConfigurations();
+        assertThat(cacheManager.isTransactionAware()).isTrue();
 
-        assertThat(configs).containsKeys(
+        assertThat(cacheManager.getCacheNames()).contains(
                 CacheConfig.CACHE_LEADERBOARD,
                 CacheConfig.CACHE_BLUEPRINTS,
                 CacheConfig.CACHE_BLUEPRINT_DETAIL,
@@ -81,12 +84,20 @@ class CacheConfigTest {
                 CacheConfig.CACHE_PUBLIC_EXAM_BUNDLE
         );
 
-        assertThat(configs.get(CacheConfig.CACHE_LEADERBOARD).getTtl()).isEqualTo(Duration.ofSeconds(60));
-        assertThat(configs.get(CacheConfig.CACHE_BLUEPRINTS).getTtl()).isEqualTo(Duration.ofHours(1));
-        assertThat(configs.get(CacheConfig.CACHE_BLUEPRINT_DETAIL).getTtl()).isEqualTo(Duration.ofHours(1));
-        assertThat(configs.get(CacheConfig.CACHE_PUBLIC_EXAMS).getTtl()).isEqualTo(Duration.ofSeconds(60));
-        assertThat(configs.get(CacheConfig.CACHE_PUBLIC_EXAM_DETAIL).getTtl()).isEqualTo(Duration.ofSeconds(60));
-        assertThat(configs.get(CacheConfig.CACHE_PUBLIC_EXAM_BUNDLE).getTtl()).isEqualTo(Duration.ofSeconds(60));
+        assertThat(unwrapRedisCacheConfig(cacheManager, CacheConfig.CACHE_LEADERBOARD).getTtl()).isEqualTo(Duration.ofSeconds(60));
+        assertThat(unwrapRedisCacheConfig(cacheManager, CacheConfig.CACHE_BLUEPRINTS).getTtl()).isEqualTo(Duration.ofHours(1));
+        assertThat(unwrapRedisCacheConfig(cacheManager, CacheConfig.CACHE_BLUEPRINT_DETAIL).getTtl()).isEqualTo(Duration.ofHours(1));
+        assertThat(unwrapRedisCacheConfig(cacheManager, CacheConfig.CACHE_PUBLIC_EXAMS).getTtl()).isEqualTo(Duration.ofSeconds(60));
+        assertThat(unwrapRedisCacheConfig(cacheManager, CacheConfig.CACHE_PUBLIC_EXAM_DETAIL).getTtl()).isEqualTo(Duration.ofSeconds(60));
+        assertThat(unwrapRedisCacheConfig(cacheManager, CacheConfig.CACHE_PUBLIC_EXAM_BUNDLE).getTtl()).isEqualTo(Duration.ofSeconds(60));
+    }
+
+    private static RedisCacheConfiguration unwrapRedisCacheConfig(RedisCacheManager cacheManager, String cacheName) {
+        Cache cache = cacheManager.getCache(cacheName);
+        assertThat(cache).isInstanceOf(TransactionAwareCacheDecorator.class);
+        Cache target = ((TransactionAwareCacheDecorator) cache).getTargetCache();
+        assertThat(target).isInstanceOf(RedisCache.class);
+        return ((RedisCache) target).getCacheConfiguration();
     }
 
     @Test
@@ -110,7 +121,7 @@ class CacheConfigTest {
         Cacheable cacheable = getTop.getAnnotation(Cacheable.class);
         assertThat(cacheable).isNotNull();
         assertThat(cacheable.value()).contains("leaderboard");
-        assertThat(cacheable.key()).isEqualTo("#limit");
+        assertThat(cacheable.key()).isEqualTo("'top:' + T(java.lang.Math).max(1, T(java.lang.Math).min(#limit, 100))");
 
         Method setOptIn = LeaderboardServiceImpl.class.getMethod("setOptIn", Long.class, boolean.class);
         CacheEvict cacheEvict = setOptIn.getAnnotation(CacheEvict.class);
@@ -197,6 +208,12 @@ class CacheConfigTest {
         assertThat(bundleCache).isNotNull();
         assertThat(bundleCache.value()).contains("publicExamBundle");
         assertThat(bundleCache.key()).isEqualTo("#id");
+
+        Method getCachedBase = ExamServiceImpl.class.getMethod("getCachedDownloadBundleBase", Long.class);
+        Cacheable baseBundleCache = getCachedBase.getAnnotation(Cacheable.class);
+        assertThat(baseBundleCache).isNotNull();
+        assertThat(baseBundleCache.value()).contains("publicExamBundle");
+        assertThat(baseBundleCache.key()).isEqualTo("'student:' + #id");
     }
 
     @Test
@@ -240,7 +257,51 @@ class CacheConfigTest {
         Cacheable cacheable = getSubjectLeaderboard.getAnnotation(Cacheable.class);
         assertThat(cacheable).isNotNull();
         assertThat(cacheable.value()).contains("leaderboard");
-        assertThat(cacheable.key()).isEqualTo("'subject:' + #subjectId + ':' + #limit");
+        assertThat(cacheable.key()).isEqualTo("'subject:' + (#subjectId != null ? #subjectId : 'all') + ':' + T(java.lang.Math).max(1, T(java.lang.Math).min(#limit, 100))");
+    }
+
+    @Test
+    @DisplayName("AdminExamWindowServiceImpl.updateResultsReleased evicts leaderboard cache and recordViolation does not unconditionally evict")
+    void testLeaderboardEvictionAnnotations() throws NoSuchMethodException {
+        Method updateResultsReleased = com.vsatcompass.api.service.impl.AdminExamWindowServiceImpl.class
+                .getMethod("updateResultsReleased", Long.class, boolean.class);
+        CacheEvict windowEvict = updateResultsReleased.getAnnotation(CacheEvict.class);
+        assertThat(windowEvict).isNotNull();
+        assertThat(windowEvict.value()).contains("leaderboard");
+        assertThat(windowEvict.allEntries()).isTrue();
+
+        Method recordViolation = SessionServiceImpl.class.getMethod(
+                "recordViolation", Long.class, Long.class,
+                com.vsatcompass.api.dto.request.SessionRequest.RecordViolation.class);
+        assertThat(recordViolation.getAnnotation(CacheEvict.class)).isNull();
+
+        // P1-5: AdminExamWindowServiceImpl evicts publicExamBundle on window mutations
+        List<Method> windowMutations = List.of(
+                com.vsatcompass.api.service.impl.AdminExamWindowServiceImpl.class.getMethod(
+                        "createWindow", com.vsatcompass.api.dto.request.AdminExamWindowRequest.class),
+                com.vsatcompass.api.service.impl.AdminExamWindowServiceImpl.class.getMethod(
+                        "updateWindow", Long.class, com.vsatcompass.api.dto.request.AdminExamWindowRequest.class),
+                com.vsatcompass.api.service.impl.AdminExamWindowServiceImpl.class.getMethod(
+                        "updateStatus", Long.class, String.class),
+                com.vsatcompass.api.service.impl.AdminExamWindowServiceImpl.class.getMethod(
+                        "deleteWindow", Long.class)
+        );
+        for (Method m : windowMutations) {
+            CacheEvict ev = m.getAnnotation(CacheEvict.class);
+            assertThat(ev).as("Window method %s must evict publicExamBundle", m.getName()).isNotNull();
+            assertThat(ev.value()).contains("publicExams", "publicExamDetail", "publicExamBundle");
+            assertThat(ev.allEntries()).isTrue();
+        }
+
+        // P2-3: AdminUserServiceImpl lock/unlock evict leaderboard
+        for (String name : List.of("lockUser", "unlockUser")) {
+            Method m = com.vsatcompass.api.service.impl.AdminUserServiceImpl.class
+                    .getMethod(name, Long.class, Long.class);
+            CacheEvict ev = m.getAnnotation(CacheEvict.class);
+            assertThat(ev).as("AdminUserServiceImpl.%s must evict leaderboard", name).isNotNull();
+            assertThat(ev.value()).contains("leaderboard");
+            assertThat(ev.allEntries()).isTrue();
+        }
     }
 
     @Test
@@ -264,8 +325,7 @@ class CacheConfigTest {
 
         RedisCacheManager cacheManager = builder.build();
         cacheManager.afterPropertiesSet();
-        RedisCacheConfiguration cacheConfig = cacheManager.getCacheConfigurations()
-                .get(CacheConfig.CACHE_LEADERBOARD);
+        RedisCacheConfiguration cacheConfig = unwrapRedisCacheConfig(cacheManager, CacheConfig.CACHE_LEADERBOARD);
         RedisSerializationContext.SerializationPair<Object> pair = cacheConfig.getValueSerializationPair();
 
         ExamSummaryResponse summary = ExamSummaryResponse.builder()

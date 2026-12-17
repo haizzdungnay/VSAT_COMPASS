@@ -63,56 +63,137 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>,
             @Param("dayEnd") OffsetDateTime dayEnd
     );
 
+    @Query(value = """
+            SELECT es.id
+            FROM exam_sessions es
+            LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
+            WHERE es.status = 'IN_PROGRESS'
+              AND es.deadline_at IS NOT NULL
+              AND (
+                  ((ew.id IS NULL OR COALESCE(ew.allow_offline, FALSE) = FALSE) AND es.deadline_at < :standardCutoff)
+                  OR (ew.allow_offline = TRUE AND COALESCE(ew.end_at, es.deadline_at) < :offlineCutoff)
+              )
+            ORDER BY es.deadline_at ASC
+            """, nativeQuery = true)
+    List<Long> findExpiredInProgressSessionIds(
+            @Param("standardCutoff") OffsetDateTime standardCutoff,
+            @Param("offlineCutoff") OffsetDateTime offlineCutoff,
+            Pageable pageable
+    );
+
     /**
-     * F9 — per-user aggregate over submitted sessions.
-     * Returns {@code [userId, totalScore, examCount]} for everyone who has
-     * submitted at least one session. {@code totalScore} sums {@code score}
-     * (V-SAT points; null rows are skipped). {@code examCount} counts the
-     * sessions that contributed to the sum.
-     *
-     * The leaderboard service filters by {@code leaderboard_opt_in = true}
-     * (kept on the users table to keep this query simple + indexable).
+     * F9 — anti-farm per-user leaderboard aggregate over released sessions.
+     * Deduplicates by (user_id, exam_id) taking MAX(COALESCE(raw_score, score, 0)),
+     * joins active opted-in users, sorts and limits at the DB level.
      */
     @Query(value = """
-            SELECT es.user_id AS "userId",
-                   COALESCE(SUM(es.score), 0) AS "totalScore",
-                   COUNT(es.id) AS "examCount"
-            FROM exam_sessions es
-            LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
-            WHERE es.status = 'SUBMITTED'
-              AND es.score IS NOT NULL
-              AND (
-                  ew.id IS NULL
-                  OR ew.result_policy IN ('IMMEDIATE_FULL', 'IMMEDIATE_SCORE')
-                  OR (ew.result_policy = 'MANUAL' AND ew.results_released = TRUE)
-                  OR (ew.result_policy IN ('AFTER_WINDOW_SCORE', 'AFTER_WINDOW_FULL') AND ew.end_at IS NOT NULL AND NOW() >= ew.end_at)
-              )
-            GROUP BY es.user_id
+            WITH best_per_exam AS (
+                SELECT es.user_id,
+                       es.exam_id,
+                       MAX(COALESCE(es.raw_score, es.score, 0)) AS best_score
+                FROM exam_sessions es
+                LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
+                WHERE es.status IN ('SUBMITTED', 'TIMED_OUT')
+                  AND COALESCE(es.raw_score, es.score) IS NOT NULL
+                  AND (
+                      ew.id IS NULL
+                      OR ew.result_policy IN ('IMMEDIATE_FULL', 'IMMEDIATE_SCORE')
+                      OR (ew.result_policy = 'MANUAL' AND ew.results_released = TRUE)
+                      OR (ew.result_policy IN ('AFTER_WINDOW_SCORE', 'AFTER_WINDOW_FULL') AND ew.end_at IS NOT NULL AND NOW() >= ew.end_at)
+                  )
+                GROUP BY es.user_id, es.exam_id
+            )
+            SELECT b.user_id AS "userId",
+                   u.full_name AS "fullName",
+                   u.avatar_url AS "avatarUrl",
+                   COALESCE(SUM(b.best_score), 0) AS "totalScore",
+                   COUNT(b.exam_id) AS "examCount"
+            FROM best_per_exam b
+            JOIN users u ON u.id = b.user_id AND u.leaderboard_opt_in = TRUE AND u.status = 'ACTIVE'
+            GROUP BY b.user_id, u.full_name, u.avatar_url
+            ORDER BY COALESCE(SUM(b.best_score), 0) DESC, COUNT(b.exam_id) DESC, LOWER(u.full_name) ASC, b.user_id ASC
+            LIMIT :limit
             """, nativeQuery = true)
-    List<UserScoreAggregate> aggregateScoresByUser();
+    List<UserScoreAggregate> aggregateScoresByUser(@Param("limit") int limit);
 
     @Query(value = """
-            SELECT es.user_id AS "userId",
-                   COALESCE(SUM(es.score), 0) AS "totalScore",
-                   COUNT(es.id) AS "examCount"
-            FROM exam_sessions es
-            JOIN exams e ON e.id = es.exam_id
-            LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
-            WHERE es.status = 'SUBMITTED'
-              AND es.score IS NOT NULL
-              AND e.subject_id = :subjectId
-              AND (
-                  ew.id IS NULL
-                  OR ew.result_policy IN ('IMMEDIATE_FULL', 'IMMEDIATE_SCORE')
-                  OR (ew.result_policy = 'MANUAL' AND ew.results_released = TRUE)
-                  OR (ew.result_policy IN ('AFTER_WINDOW_SCORE', 'AFTER_WINDOW_FULL') AND ew.end_at IS NOT NULL AND NOW() >= ew.end_at)
-              )
-            GROUP BY es.user_id
+            WITH best_per_exam AS (
+                SELECT es.user_id,
+                       es.exam_id,
+                       MAX(COALESCE(es.raw_score, es.score, 0)) AS best_score
+                FROM exam_sessions es
+                JOIN exams e ON e.id = es.exam_id
+                LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
+                WHERE es.status IN ('SUBMITTED', 'TIMED_OUT')
+                  AND COALESCE(es.raw_score, es.score) IS NOT NULL
+                  AND e.subject_id = :subjectId
+                  AND (
+                      ew.id IS NULL
+                      OR ew.result_policy IN ('IMMEDIATE_FULL', 'IMMEDIATE_SCORE')
+                      OR (ew.result_policy = 'MANUAL' AND ew.results_released = TRUE)
+                      OR (ew.result_policy IN ('AFTER_WINDOW_SCORE', 'AFTER_WINDOW_FULL') AND ew.end_at IS NOT NULL AND NOW() >= ew.end_at)
+                  )
+                GROUP BY es.user_id, es.exam_id
+            )
+            SELECT b.user_id AS "userId",
+                   u.full_name AS "fullName",
+                   u.avatar_url AS "avatarUrl",
+                   COALESCE(SUM(b.best_score), 0) AS "totalScore",
+                   COUNT(b.exam_id) AS "examCount"
+            FROM best_per_exam b
+            JOIN users u ON u.id = b.user_id AND u.leaderboard_opt_in = TRUE AND u.status = 'ACTIVE'
+            GROUP BY b.user_id, u.full_name, u.avatar_url
+            ORDER BY COALESCE(SUM(b.best_score), 0) DESC, COUNT(b.exam_id) DESC, LOWER(u.full_name) ASC, b.user_id ASC
+            LIMIT :limit
             """, nativeQuery = true)
     List<UserScoreAggregate> aggregateScoresByUserAndSubject(
             @Param("subjectId") Long subjectId,
-            Pageable pageable
+            @Param("limit") int limit
     );
+
+    @Query(value = """
+            WITH best_per_exam AS (
+                SELECT es.user_id,
+                       es.exam_id,
+                       MAX(COALESCE(es.raw_score, es.score, 0)) AS best_score
+                FROM exam_sessions es
+                LEFT JOIN exam_windows ew ON ew.id = es.exam_window_id
+                WHERE es.status IN ('SUBMITTED', 'TIMED_OUT')
+                  AND COALESCE(es.raw_score, es.score) IS NOT NULL
+                  AND (
+                      ew.id IS NULL
+                      OR ew.result_policy IN ('IMMEDIATE_FULL', 'IMMEDIATE_SCORE')
+                      OR (ew.result_policy = 'MANUAL' AND ew.results_released = TRUE)
+                      OR (ew.result_policy IN ('AFTER_WINDOW_SCORE', 'AFTER_WINDOW_FULL') AND ew.end_at IS NOT NULL AND NOW() >= ew.end_at)
+                  )
+                GROUP BY es.user_id, es.exam_id
+            ),
+            ranked AS (
+                SELECT b.user_id AS user_id,
+                       u.full_name AS full_name,
+                       u.avatar_url AS avatar_url,
+                       COALESCE(SUM(b.best_score), 0) AS total_score,
+                       COUNT(b.exam_id) AS exam_count,
+                       ROW_NUMBER() OVER (
+                           ORDER BY COALESCE(SUM(b.best_score), 0) DESC,
+                                    COUNT(b.exam_id) DESC,
+                                    LOWER(u.full_name) ASC,
+                                    b.user_id ASC
+                       ) AS user_rank
+                FROM best_per_exam b
+                JOIN users u ON u.id = b.user_id AND u.leaderboard_opt_in = TRUE AND u.status = 'ACTIVE'
+                GROUP BY b.user_id, u.full_name, u.avatar_url
+            )
+            SELECT r.user_id AS "userId",
+                   r.full_name AS "fullName",
+                   r.avatar_url AS "avatarUrl",
+                   r.total_score AS "totalScore",
+                   r.exam_count AS "examCount",
+                   CAST(r.user_rank AS INT) AS "rank"
+            FROM ranked r
+            WHERE r.user_id = :userId
+            """, nativeQuery = true)
+    Optional<UserLeaderboardRank> findUserLeaderboardRank(@Param("userId") Long userId);
 
     @Query(value = """
             SELECT (
@@ -130,7 +211,7 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>,
                               AND (
                                   ew.result_policy IN ('IMMEDIATE_SCORE', 'AFTER_WINDOW_SCORE')
                                   OR (ew.result_policy = 'MANUAL' AND ew.results_released = FALSE)
-                                  OR (ew.result_policy = 'AFTER_WINDOW_FULL' AND ew.end_at IS NOT NULL AND NOW() < ew.end_at)
+                                  OR (ew.result_policy = 'AFTER_WINDOW_FULL' AND (ew.end_at IS NULL OR NOW() < ew.end_at))
                               )
                           )
                       )
@@ -179,6 +260,20 @@ public interface ExamSessionRepository extends JpaRepository<ExamSession, Long>,
                                     AND uea.revoked_at IS NULL
                                     AND (uea.expires_at IS NULL OR uea.expires_at > NOW())
                                     AND (uea.max_attempts IS NULL OR uea.used_attempts < uea.max_attempts)
+                              )
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM exam_sessions es_done
+                                  LEFT JOIN exam_windows ew_done ON ew_done.id = es_done.exam_window_id
+                                  WHERE es_done.user_id = :userId
+                                    AND es_done.exam_id = e2.id
+                                    AND es_done.status IN ('SUBMITTED', 'TIMED_OUT')
+                                    AND (
+                                        ew_done.id IS NULL
+                                        OR ew_done.result_policy = 'IMMEDIATE_FULL'
+                                        OR (ew_done.result_policy = 'MANUAL' AND ew_done.results_released = TRUE)
+                                        OR (ew_done.result_policy = 'AFTER_WINDOW_FULL' AND ew_done.end_at IS NOT NULL AND NOW() >= ew_done.end_at)
+                                    )
                               )
                           )
                     )

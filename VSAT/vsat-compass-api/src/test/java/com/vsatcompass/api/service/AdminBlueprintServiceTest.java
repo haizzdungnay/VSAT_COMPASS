@@ -103,6 +103,7 @@ class AdminBlueprintServiceTest {
         BlueprintResponse engResp = responses.stream().filter(r -> r.getSubjectId().equals(2L)).findFirst().orElseThrow();
         assertThat(engResp.getCode()).isEqualTo("VSAT_2026_BP_ENG");
         assertThat(engResp.getCells()).hasSize(4);
+        assertThat(engResp.getCells()).allSatisfy(cell -> assertThat(cell.getTopicId()).isNull());
     }
 
     @Test
@@ -132,24 +133,23 @@ class AdminBlueprintServiceTest {
     }
 
     @Test
-    @DisplayName("getBlueprint: falls back to Subject when not in DB")
-    void getBlueprint_fallbackToSubject() {
+    @DisplayName("getBlueprint: does not fall back to Subject when blueprint ID is missing")
+    void getBlueprint_noFallbackToSubject_throwsNotFound() {
         when(examBlueprintRepository.findById(1L)).thenReturn(Optional.empty());
-        when(subjectRepository.findById(1L)).thenReturn(Optional.of(mathSubject));
 
-        BlueprintResponse response = blueprintService.getBlueprint(1L);
-
-        assertThat(response.getId()).isEqualTo(1L);
-        assertThat(response.getCode()).isEqualTo("VSAT_2026_BP_MATH");
-        assertThat(response.getSubjectCode()).isEqualTo("MATH");
-        assertThat(response.getCells()).hasSize(4);
+        assertThatThrownBy(() -> blueprintService.getBlueprint(1L))
+                .isInstanceOf(AppException.class)
+                .satisfies(e -> {
+                    AppException ae = (AppException) e;
+                    assertThat(ae.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
+                });
+        verify(subjectRepository, never()).findById(any());
     }
 
     @Test
-    @DisplayName("getBlueprint: throws NOT_FOUND when neither DB nor Subject exists")
+    @DisplayName("getBlueprint: throws NOT_FOUND when blueprint does not exist in DB")
     void getBlueprint_notFound_throwsException() {
         when(examBlueprintRepository.findById(999L)).thenReturn(Optional.empty());
-        when(subjectRepository.findById(999L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> blueprintService.getBlueprint(999L))
                 .isInstanceOf(AppException.class)

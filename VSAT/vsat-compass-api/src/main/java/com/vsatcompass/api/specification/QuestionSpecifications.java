@@ -44,11 +44,14 @@ public final class QuestionSpecifications {
         if (q == null || q.isBlank()) {
             return null;
         }
-        String normalized = q.trim().toLowerCase(Locale.ROOT);
+        String normalized = q.trim().toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
         String pattern = "%" + normalized + "%";
         return (root, query, cb) -> cb.or(
-                cb.like(cb.lower(root.get("questionText")), pattern),
-                cb.like(cb.lower(root.get("questionCode")), pattern)
+                cb.like(cb.lower(root.get("questionText")), pattern, '\\'),
+                cb.like(cb.lower(root.get("questionCode")), pattern, '\\')
         );
     }
 }

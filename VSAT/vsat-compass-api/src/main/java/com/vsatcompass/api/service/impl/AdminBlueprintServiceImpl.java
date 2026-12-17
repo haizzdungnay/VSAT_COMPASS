@@ -106,22 +106,17 @@ public class AdminBlueprintServiceImpl implements AdminBlueprintService {
     @Override
     @Cacheable(value = "blueprintDetail", key = "#id")
     public BlueprintResponse getBlueprint(Long id) {
-        if (examBlueprintRepository != null) {
-            Optional<ExamBlueprint> bpOpt = examBlueprintRepository.findById(id);
-            if (bpOpt.isPresent()) {
-                ExamBlueprint bp = bpOpt.get();
-                Subject sub = subjectRepository.findById(bp.getSubjectId()).orElse(null);
-                List<BlueprintResponse.BlueprintCellResponse> cells = bp.getCellsJson();
-                if (cells == null || cells.isEmpty()) {
-                    cells = defaultCells();
-                }
-                return mapToResponse(bp, sub, cells);
-            }
+        if (examBlueprintRepository == null) {
+            throw AppException.notFound("Blueprint", id);
         }
-
-        Subject subject = subjectRepository.findById(id)
+        ExamBlueprint bp = examBlueprintRepository.findById(id)
                 .orElseThrow(() -> AppException.notFound("Blueprint", id));
-        return buildVsat2026Blueprint(subject);
+        Subject sub = subjectRepository.findById(bp.getSubjectId()).orElse(null);
+        List<BlueprintResponse.BlueprintCellResponse> cells = bp.getCellsJson();
+        if (cells == null || cells.isEmpty()) {
+            cells = defaultCells();
+        }
+        return mapToResponse(bp, sub, cells);
     }
 
     @Override
@@ -145,9 +140,7 @@ public class AdminBlueprintServiceImpl implements AdminBlueprintService {
                 : VsatFormatRules.TOTAL_QUESTIONS;
         validateCellQuestionCounts(request.getCells(), totalQuestions);
 
-        List<BlueprintResponse.BlueprintCellResponse> cells = (request.getCells() != null)
-                ? request.getCells()
-                : defaultCells();
+        List<BlueprintResponse.BlueprintCellResponse> cells = request.getCells();
 
         ExamBlueprint blueprint = ExamBlueprint.builder()
                 .code(request.getCode())
@@ -288,7 +281,7 @@ public class AdminBlueprintServiceImpl implements AdminBlueprintService {
         return List.of(
                 BlueprintResponse.BlueprintCellResponse.builder()
                         .id(1L)
-                        .topicId(1L)
+                        .topicId(null)
                         .topicName("Phần I: Đúng / Sai")
                         .questionType(QuestionType.TRUE_FALSE)
                         .cognitiveLevel(CognitiveLevel.UNDERSTANDING)
@@ -297,7 +290,7 @@ public class AdminBlueprintServiceImpl implements AdminBlueprintService {
                         .build(),
                 BlueprintResponse.BlueprintCellResponse.builder()
                         .id(2L)
-                        .topicId(2L)
+                        .topicId(null)
                         .topicName("Phần II: MCQ 4 lựa chọn")
                         .questionType(QuestionType.SINGLE_CHOICE)
                         .cognitiveLevel(CognitiveLevel.RECOGNITION)
@@ -306,7 +299,7 @@ public class AdminBlueprintServiceImpl implements AdminBlueprintService {
                         .build(),
                 BlueprintResponse.BlueprintCellResponse.builder()
                         .id(3L)
-                        .topicId(3L)
+                        .topicId(null)
                         .topicName("Phần III: Ghép hợp (Matching)")
                         .questionType(QuestionType.MATCHING)
                         .cognitiveLevel(CognitiveLevel.APPLICATION)
@@ -315,7 +308,7 @@ public class AdminBlueprintServiceImpl implements AdminBlueprintService {
                         .build(),
                 BlueprintResponse.BlueprintCellResponse.builder()
                         .id(4L)
-                        .topicId(4L)
+                        .topicId(null)
                         .topicName("Phần IV: Trả lời ngắn / Điền số")
                         .questionType(QuestionType.SHORT_ANSWER)
                         .cognitiveLevel(CognitiveLevel.HIGH_APPLICATION)
