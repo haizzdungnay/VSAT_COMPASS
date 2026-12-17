@@ -121,10 +121,31 @@ public class AdminExamListAdapter extends RecyclerView.Adapter<AdminExamListAdap
         void bind(AdminExamSummaryResponse exam) {
             tvTitle.setText(exam.getTitle() != null ? exam.getTitle() : "");
             tvCode.setText(exam.getExamCode() != null ? exam.getExamCode() : "");
-            String status = exam.getStatus() != null ? exam.getStatus() : "";
-            tvStatus.setText(status);
+            tvStatus.setText(formatStatusVi(exam.getStatus()));
             tvVersion.setText("v" + (exam.getVersion() != null ? exam.getVersion() : 1));
-            tvUpdatedAt.setText(exam.getUpdatedAt() != null ? exam.getUpdatedAt() : "");
+            tvUpdatedAt.setText(formatUpdatedAt(exam.getUpdatedAt()));
         }
+    }
+
+    public static String formatStatusVi(String status) {
+        if (status == null) return "";
+        switch (status.trim().toUpperCase()) {
+            case "PUBLISHED": return "Đã xuất bản";
+            case "DRAFT": return "Bản nháp";
+            case "PENDING_REVIEW": return "Chờ duyệt";
+            case "APPROVED": return "Đã duyệt";
+            case "ARCHIVED": return "Lưu trữ";
+            case "HIDDEN": return "Đang ẩn";
+            default: return status;
+        }
+    }
+
+    public static String formatUpdatedAt(String iso) {
+        if (iso == null || iso.trim().isEmpty()) return "";
+        String cleaned = iso.trim().replace("T", " ");
+        int dotIdx = cleaned.indexOf('.');
+        if (dotIdx > 0) cleaned = cleaned.substring(0, dotIdx);
+        if (cleaned.endsWith("Z")) cleaned = cleaned.substring(0, cleaned.length() - 1);
+        return cleaned.length() >= 16 ? cleaned.substring(0, 16) : cleaned;
     }
 }

@@ -22,6 +22,7 @@ import com.example.v_sat_compass.data.repository.SubjectRepository;
 import com.example.v_sat_compass.data.validation.QuestionFormValidator;
 import com.example.v_sat_compass.databinding.ActivityCollaboratorCreateQuestionBinding;
 import com.example.v_sat_compass.databinding.ItemQuestionOptionRowBinding;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,6 +58,7 @@ public class CollaboratorCreateQuestionActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityCollaboratorCreateQuestionBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
         viewModel = new ViewModelProvider(this).get(CollaboratorQuestionViewModel.class);
         subjectRepository = new SubjectRepository();

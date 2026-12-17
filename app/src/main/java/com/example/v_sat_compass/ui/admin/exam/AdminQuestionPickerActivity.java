@@ -23,6 +23,7 @@ import com.example.v_sat_compass.data.model.admin.QuestionPickerItemResponse;
 import com.example.v_sat_compass.data.model.enums.QuestionStatus;
 import com.example.v_sat_compass.data.model.enums.QuestionType;
 import com.example.v_sat_compass.data.repository.Resource;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 import java.util.Set;
 
@@ -50,6 +51,7 @@ public class AdminQuestionPickerActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_admin_question_picker);
+        UiInsetsHelper.applyEdgeToEdge(this, findViewById(android.R.id.content));
 
         viewModel = new ViewModelProvider(this).get(AdminQuestionPickerViewModel.class);
         adapter = new AdminQuestionPickerAdapter();

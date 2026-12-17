@@ -19,6 +19,7 @@ import com.example.v_sat_compass.data.model.ExamHistoryEntry;
 import com.example.v_sat_compass.data.repository.ExamHistoryRepository;
 import com.example.v_sat_compass.ui.exam.ExamDetailActivity;
 import com.example.v_sat_compass.ui.exam.session.ExamReviewActivity;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 import java.util.List;
 
@@ -40,6 +41,7 @@ public class ExamHistoryActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_exam_history);
+        UiInsetsHelper.applyEdgeToEdge(this, findViewById(android.R.id.content));
 
         rvHistory       = findViewById(R.id.rvHistory);
         tvEmpty         = findViewById(R.id.tvEmpty);

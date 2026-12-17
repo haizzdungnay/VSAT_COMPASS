@@ -18,6 +18,7 @@ import com.example.v_sat_compass.data.repository.SessionContentRepository;
 import com.example.v_sat_compass.data.repository.StudentStatsRepository;
 import com.example.v_sat_compass.databinding.ActivityExamResultBinding;
 import com.example.v_sat_compass.ui.admission.AdmissionPredictorActivity;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 import com.google.android.material.snackbar.Snackbar;
 
 import java.util.ArrayList;
@@ -32,6 +33,8 @@ public class ExamResultActivity extends AppCompatActivity {
     private long sessionId;
     private long examId;
     private double score;
+    private Double rawScore;
+    private Double maxRawScore;
     private int correct;
     private int total;
     private int timeSpent;
@@ -44,6 +47,7 @@ public class ExamResultActivity extends AppCompatActivity {
     private String variantCode;
     private boolean hasRemoteSession;
     private String selectedAnswersJson;
+    private String answerPayloadsJson;
     private SessionContentRepository sessionContentRepository;
 
     @Override
@@ -51,11 +55,20 @@ public class ExamResultActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityExamResultBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
         sessionContentRepository = new SessionContentRepository();
 
         sessionId = getIntent().getLongExtra("session_id", 0L);
         score = getIntent().getDoubleExtra("score", 0);
+        if (getIntent().hasExtra("raw_score")) {
+            double rawVal = getIntent().getDoubleExtra("raw_score", Double.NaN);
+            if (!Double.isNaN(rawVal)) rawScore = rawVal;
+        }
+        if (getIntent().hasExtra("max_raw_score")) {
+            double maxVal = getIntent().getDoubleExtra("max_raw_score", Double.NaN);
+            if (!Double.isNaN(maxVal) && maxVal > 0) maxRawScore = maxVal;
+        }
         correct = getIntent().getIntExtra("correct", 0);
         total = getIntent().getIntExtra("total", 0);
         timeSpent = getIntent().getIntExtra("time_spent", 0);
@@ -71,6 +84,7 @@ public class ExamResultActivity extends AppCompatActivity {
 
         examId = getIntent().getLongExtra("exam_id", 0);
         selectedAnswersJson = getIntent().getStringExtra("selected_answers_json");
+        answerPayloadsJson = getIntent().getStringExtra(ExamReviewActivity.EXTRA_ANSWER_PAYLOADS_JSON);
 
         int minutes = timeSpent / 60;
         int seconds = timeSpent % 60;
@@ -135,12 +149,13 @@ public class ExamResultActivity extends AppCompatActivity {
             return;
         }
 
-        // Dùng ScoreConstants.PERCENT_TO_VSAT thay vì magic number 12
-        int displayScore = (int) (score * ScoreConstants.PERCENT_TO_VSAT);
+        int displayScore = ScoreConstants.resolveRawScore(rawScore, maxRawScore, score);
+        int displayMax = ScoreConstants.resolveMaxScore(maxRawScore);
         binding.tvScore.setText(String.valueOf(displayScore));
-        binding.tvScoreMax.setText("/" + ScoreConstants.VSAT_MAX_SCORE);
+        binding.tvScoreMax.setText("/" + displayMax);
         binding.tvCorrectCount.setText(correct + "/" + total);
-        binding.progressScore.setProgress((int) score);
+        int pctProgress = displayMax > 0 ? Math.max(0, Math.min(100, (int) Math.round(displayScore * 100.0 / displayMax))) : (int) Math.round(score);
+        binding.progressScore.setProgress(pctProgress);
         binding.btnPredictAdmission.setEnabled(true);
         binding.btnPredictAdmission.setAlpha(1.0f);
         renderSubjectResult(examSubject, correct, total, (int) Math.round(score));
@@ -202,6 +217,8 @@ public class ExamResultActivity extends AppCompatActivity {
                 if (data.getTimeSpentSeconds() > 0) timeSpent = data.getTimeSpentSeconds();
                 if (scoreReleased) {
                     score = data.getScorePercentage();
+                    rawScore = data.getRawScore();
+                    maxRawScore = data.getMaxRawScore();
                     correct = data.getCorrectAnswers();
                 }
                 renderResultState();
@@ -240,6 +257,9 @@ public class ExamResultActivity extends AppCompatActivity {
         Intent intent = new Intent(this, ExamReviewActivity.class);
         intent.putExtra(ExamReviewActivity.EXTRA_EXAM_ID, examId);
         intent.putExtra(ExamReviewActivity.EXTRA_SELECTED_ANSWERS_JSON, selectedAnswersJson);
+        if (answerPayloadsJson != null) {
+            intent.putExtra(ExamReviewActivity.EXTRA_ANSWER_PAYLOADS_JSON, answerPayloadsJson);
+        }
         startActivity(intent);
     }
 
@@ -267,7 +287,7 @@ public class ExamResultActivity extends AppCompatActivity {
         binding.llSubjectResults.removeAllViews();
         String label = subject != null && !subject.trim().isEmpty() ? subject : "Chung";
         binding.llSubjectResults.addView(buildMetricRow(label,
-                percentage + "% - " + correct + "/" + total + " câu", percentage, R.drawable.progress_purple));
+                percentage + "% - " + correct + "/" + total + " câu", percentage, R.drawable.progress_primary));
     }
 
     private void loadWeakTopics() {
@@ -296,7 +316,7 @@ public class ExamResultActivity extends AppCompatActivity {
         rows.sort(Comparator.comparingInt(TopicStatsResponse::getPercentage));
         if (rows.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("Chua co du lieu chu de sau bai thi nay");
+            empty.setText("Chưa có dữ liệu chủ đề sau bài thi này");
             empty.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
             empty.setTextSize(14);
             binding.llWeakTopics.addView(empty);

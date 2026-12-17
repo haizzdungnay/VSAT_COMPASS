@@ -91,4 +91,11 @@ public class AdminExamListAdapterTest {
         adapter.appendItems(Arrays.asList(makeExam(2L, "Đề 2", "DRAFT"), makeExam(3L, "Đề 3", "DRAFT")));
         assertEquals(3, adapter.getItemCount());
     }
+
+    @Test
+    public void formatStatusViAndUpdatedAt_localizeCleanly() {
+        assertEquals("Đã xuất bản", AdminExamListAdapter.formatStatusVi("PUBLISHED"));
+        assertEquals("Bản nháp", AdminExamListAdapter.formatStatusVi("DRAFT"));
+        assertEquals("2026-05-05 05:41", AdminExamListAdapter.formatUpdatedAt("2026-05-05T05:41:38.06159Z"));
+    }
 }

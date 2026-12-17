@@ -17,11 +17,13 @@
 
         <ImageView
             android:id="@+id/btnBack"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:layout_marginEnd="8dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:padding="12dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_marginEnd="4dp"
             android:contentDescription="@string/cd_back"
-            android:src="@android:drawable/ic_media_previous"
+            android:src="@drawable/ic_back"
             android:tint="@color/primary" />
 
         <TextView

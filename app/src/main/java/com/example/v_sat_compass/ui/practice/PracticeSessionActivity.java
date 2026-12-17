@@ -1,9 +1,8 @@
 package com.example.v_sat_compass.ui.practice;
 
-import android.graphics.Color;
 import android.os.Bundle;
-import android.view.View;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -21,6 +20,7 @@ import com.example.v_sat_compass.data.repository.PracticeRepository;
 import com.example.v_sat_compass.databinding.ActivityPracticeSessionBinding;
 import com.example.v_sat_compass.util.KaTeXHelper;
 import com.example.v_sat_compass.util.NetworkUtils;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 import com.google.android.material.card.MaterialCardView;
 
 import java.util.ArrayList;
@@ -47,6 +47,7 @@ public class PracticeSessionActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityPracticeSessionBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
         topicId = getIntent().hasExtra(EXTRA_TOPIC_ID)
                 ? getIntent().getLongExtra(EXTRA_TOPIC_ID, 0L)
@@ -54,7 +55,7 @@ public class PracticeSessionActivity extends AppCompatActivity {
         if (topicId != null && topicId == 0L) topicId = null;
         topicName = getIntent().getStringExtra(EXTRA_TOPIC_NAME);
 
-        binding.tvTitle.setText(topicName != null && !topicName.isEmpty() ? topicName : "Luyen thong minh");
+        binding.tvTitle.setText(topicName != null && !topicName.isEmpty() ? topicName : "Luyện thông minh");
         binding.btnBack.setOnClickListener(v -> finish());
         binding.btnEnd.setOnClickListener(v -> finish());
         binding.btnPrimary.setOnClickListener(v -> {
@@ -66,7 +67,7 @@ public class PracticeSessionActivity extends AppCompatActivity {
         });
 
         if (!NetworkUtils.isOnline(this)) {
-            showState("Can co mang de luyen thong minh");
+            showState("Cần có kết nối mạng để luyện thông minh");
             binding.btnPrimary.setEnabled(false);
             return;
         }
@@ -77,10 +78,10 @@ public class PracticeSessionActivity extends AppCompatActivity {
         graded = false;
         selectedOptionId = null;
         currentQuestion = null;
-        binding.cardResult.setVisibility(android.view.View.GONE);
+        binding.cardResult.setVisibility(View.GONE);
         binding.btnPrimary.setEnabled(false);
-        binding.btnPrimary.setText("Dang tai...");
-        showState("Dang tai cau hoi...");
+        binding.btnPrimary.setText("Đang tải…");
+        showState("Đang tải câu hỏi…");
         binding.llOptions.removeAllViews();
         KaTeXHelper.renderOrText(binding.wvQuestionMath, binding.tvQuestion, "");
         KaTeXHelper.renderOrText(binding.wvExplanationMath, binding.tvExplanation, "");
@@ -91,8 +92,8 @@ public class PracticeSessionActivity extends AppCompatActivity {
             @Override
             public void onSuccess(List<SessionQuestionContentResponse> questions) {
                 if (questions.isEmpty()) {
-                    showState("Chua co cau hoi phu hop voi muc " + difficulty.name());
-                    binding.btnPrimary.setText("Thu lai");
+                    showState("Chưa có câu hỏi phù hợp với mức " + difficultyLabel(difficulty));
+                    binding.btnPrimary.setText("Thử lại");
                     binding.btnPrimary.setEnabled(true);
                     graded = true;
                     return;
@@ -103,7 +104,7 @@ public class PracticeSessionActivity extends AppCompatActivity {
             @Override
             public void onError(String message) {
                 showState(message);
-                binding.btnPrimary.setText("Thu lai");
+                binding.btnPrimary.setText("Thử lại");
                 binding.btnPrimary.setEnabled(true);
                 graded = true;
             }
@@ -137,11 +138,11 @@ public class PracticeSessionActivity extends AppCompatActivity {
 
     private void submitCurrentAnswer() {
         if (currentQuestion == null || selectedOptionId == null) {
-            Toast.makeText(this, "Chon mot dap an truoc", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Vui lòng chọn một đáp án trước", Toast.LENGTH_SHORT).show();
             return;
         }
         binding.btnPrimary.setEnabled(false);
-        binding.btnPrimary.setText("Đang chấm...");
+        binding.btnPrimary.setText("Đang chấm…");
         repository.grade(currentQuestion.getId(), selectedOptionId, new PracticeRepository.GradeCallback() {
             @Override
             public void onSuccess(PracticeGradeResponse result) {
@@ -151,21 +152,24 @@ public class PracticeSessionActivity extends AppCompatActivity {
                 difficultyEngine.recordAnswer(result.isCorrect());
                 GamificationRepository.getInstance().recordPracticeAnswer(PracticeSessionActivity.this, result.isCorrect());
                 renderOptions(result.getCorrectOptionIds(), result.getSelectedOptionId());
-                binding.cardResult.setVisibility(android.view.View.VISIBLE);
-                binding.tvResult.setText(result.isCorrect() ? "Đúng" : "Chưa đúng");
+                binding.cardResult.setVisibility(View.VISIBLE);
+                binding.tvResult.setText(result.isCorrect() ? "Chính xác!" : "Chưa đúng");
+                binding.tvResult.setTextColor(ContextCompat.getColor(
+                        PracticeSessionActivity.this,
+                        result.isCorrect() ? R.color.success : R.color.error));
                 String explanation = result.getExplanation();
                 String expText = explanation != null && !explanation.trim().isEmpty()
                         ? explanation
-                        : "Chua co loi giai cho cau nay";
+                        : "Chưa có lời giải cho câu hỏi này.";
                 KaTeXHelper.renderOrText(binding.wvExplanationMath, binding.tvExplanation, expText);
-                binding.btnPrimary.setText("Cau tiep theo");
+                binding.btnPrimary.setText("Câu tiếp theo");
                 binding.btnPrimary.setEnabled(true);
                 updateMeta();
             }
 
             @Override
             public void onError(String message) {
-        binding.btnPrimary.setText("Chấm câu này");
+                binding.btnPrimary.setText("Chấm câu này");
                 binding.btnPrimary.setEnabled(true);
                 Toast.makeText(PracticeSessionActivity.this, message, Toast.LENGTH_SHORT).show();
             }
@@ -189,30 +193,58 @@ public class PracticeSessionActivity extends AppCompatActivity {
 
             Long activeSelection = gradedSelectedOptionId != null ? gradedSelectedOptionId : selectedOptionId;
             boolean selected = activeSelection != null && activeSelection.equals(option.getId());
-            boolean correctAnswer = correctOptionIds.contains(option.getId());
+            boolean correctAnswer = correctOptionIds != null && correctOptionIds.contains(option.getId());
             if (graded && correctAnswer) {
-                card.setCardBackgroundColor(Color.parseColor("#E8F5E9"));
+                card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.answer_correct));
                 card.setStrokeColor(ContextCompat.getColor(this, R.color.success));
                 card.setStrokeWidth(dpToPx(2));
+            } else if (graded && selected && !correctAnswer) {
+                card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.answer_wrong));
+                card.setStrokeColor(ContextCompat.getColor(this, R.color.error));
+                card.setStrokeWidth(dpToPx(2));
             } else if (selected) {
-                card.setCardBackgroundColor(Color.parseColor("#EEF2FF"));
+                card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.answer_selected));
                 card.setStrokeColor(ContextCompat.getColor(this, R.color.primary));
                 card.setStrokeWidth(dpToPx(2));
             } else {
-                card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.white));
-                card.setStrokeColor(Color.parseColor("#E0E0E0"));
+                card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
+                card.setStrokeColor(ContextCompat.getColor(this, R.color.stroke_default));
                 card.setStrokeWidth(dpToPx(1));
             }
 
-            TextView tv = new TextView(this);
-            tv.setGravity(Gravity.CENTER_VERTICAL);
-            tv.setPadding(dpToPx(14), dpToPx(12), dpToPx(14), dpToPx(12));
-            tv.setText(String.valueOf((char) ('A' + i)) + ". " + option.getContent());
-            tv.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-            tv.setTextSize(14);
-            card.addView(tv);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dpToPx(14), dpToPx(12), dpToPx(14), dpToPx(12));
+
+            TextView tvLabel = new TextView(this);
+            tvLabel.setText(String.valueOf((char) ('A' + i)) + ".");
+            tvLabel.setTextSize(14);
+            tvLabel.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvLabel.setTextColor(selected
+                    ? ContextCompat.getColor(this, R.color.primary)
+                    : ContextCompat.getColor(this, R.color.text_secondary));
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            labelLp.rightMargin = dpToPx(8);
+            tvLabel.setLayoutParams(labelLp);
+
+            View contentView = KaTeXHelper.createOptionContentView(
+                    this,
+                    option.getContent(),
+                    14,
+                    ContextCompat.getColor(this, R.color.text_primary),
+                    graded ? null : card
+            );
+
+            row.addView(tvLabel);
+            row.addView(contentView);
+            card.addView(row);
+
             card.setEnabled(!graded);
             card.setOnClickListener(v -> {
+                if (graded) return;
                 selectedOptionId = option.getId();
                 binding.btnPrimary.setEnabled(true);
                 renderOptions(new ArrayList<>(), null);
@@ -221,18 +253,29 @@ public class PracticeSessionActivity extends AppCompatActivity {
         }
     }
 
+    private String difficultyLabel(Difficulty d) {
+        if (d == null) return "Trung bình";
+        switch (d) {
+            case EASY: return "Dễ";
+            case MEDIUM: return "Trung bình";
+            case HARD: return "Khó";
+            case VERY_HARD: return "Rất khó";
+            default: return d.name();
+        }
+    }
+
     private void updateMeta() {
-        binding.tvMeta.setText("Do kho: " + difficultyEngine.current().name());
+        binding.tvMeta.setText("Độ khó: " + difficultyLabel(difficultyEngine.current()));
         binding.tvScore.setText(correct + "/" + total);
     }
 
     private void showState(String text) {
         binding.tvState.setText(text);
-        binding.tvState.setVisibility(android.view.View.VISIBLE);
+        binding.tvState.setVisibility(View.VISIBLE);
     }
 
     private void hideState() {
-        binding.tvState.setVisibility(android.view.View.GONE);
+        binding.tvState.setVisibility(View.GONE);
     }
 
     private int dpToPx(int dp) {

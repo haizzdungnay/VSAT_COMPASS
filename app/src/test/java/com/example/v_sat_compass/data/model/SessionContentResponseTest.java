@@ -74,12 +74,20 @@ public class SessionContentResponseTest {
         QuestionAnswerKeyResponse response = gson.fromJson("{"
                         + "\"questionId\":4,"
                         + "\"correctOptionIds\":[10],"
-                        + "\"explanation\":\"Basic addition\""
+                        + "\"explanation\":\"Basic addition\","
+                        + "\"correctTrueFalse\":{\"a\":true,\"b\":false},"
+                        + "\"correctShortAnswer\":\"37.5\","
+                        + "\"correctMatching\":{\"1\":\"B\",\"2\":\"A\"}"
                         + "}",
                 QuestionAnswerKeyResponse.class);
 
         assertEquals(4L, response.getQuestionId());
         assertEquals(Long.valueOf(10L), response.getCorrectOptionIds().get(0));
         assertEquals("Basic addition", response.getExplanation());
+        assertEquals(Boolean.TRUE, response.getCorrectTrueFalse().get("a"));
+        assertEquals(Boolean.FALSE, response.getCorrectTrueFalse().get("b"));
+        assertEquals("37.5", response.getCorrectShortAnswer());
+        assertEquals("B", response.getCorrectMatching().get("1"));
+        assertEquals("A", response.getCorrectMatching().get("2"));
     }
 }

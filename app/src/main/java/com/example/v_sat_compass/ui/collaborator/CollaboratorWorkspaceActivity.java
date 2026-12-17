@@ -10,6 +10,7 @@ import androidx.fragment.app.Fragment;
 
 import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.databinding.ActivityCollaboratorWorkspaceBinding;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 /**
  * Không gian làm việc của Cộng tác viên (CTV).
@@ -25,6 +26,7 @@ public class CollaboratorWorkspaceActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityCollaboratorWorkspaceBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
         editorLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),

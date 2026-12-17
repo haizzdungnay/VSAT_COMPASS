@@ -8,30 +8,43 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
+import com.example.v_sat_compass.data.api.AdmissionApi;
+import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.engine.AdmissionPredictorEngine;
+import com.example.v_sat_compass.data.model.ApiResponse;
 import com.example.v_sat_compass.data.model.admission.AdmissionBenchmarkItem;
+import com.example.v_sat_compass.data.model.admission.AdmissionPredictionResponse;
 import com.example.v_sat_compass.data.model.admission.AdmissionPredictionResult;
 import com.example.v_sat_compass.data.model.admission.AdmissionPredictionResult.Tier;
+import com.example.v_sat_compass.data.model.admission.UniversityResponse;
 import com.example.v_sat_compass.databinding.ActivityAdmissionPredictorBinding;
+import com.example.v_sat_compass.util.NetworkUtils;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+
+import retrofit2.Call;
+import retrofit2.Callback;
+import retrofit2.Response;
 
 /**
  * Activity for predicting university admission matching based on V-SAT scores.
- * Categorizes opportunities into 3 color-coded tiers:
- * - SAFE (Green): Score >= cutoff + 15
- * - FIT (Yellow/Orange): Score in [cutoff - 10, cutoff + 15)
- * - RISK (Red): Score < cutoff - 10
+ * Queries backend AdmissionApi first when online, with graceful fallback to
+ * AdmissionPredictorEngine.getDefaultBenchmarks() when offline or unavailable.
  */
 public class AdmissionPredictorActivity extends AppCompatActivity {
 
     public static final String EXTRA_INITIAL_SCORE = "vsat_score";
 
     private ActivityAdmissionPredictorBinding binding;
+    private AdmissionApi admissionApi;
     private AdmissionPredictionAdapter adapter;
-    private List<AdmissionBenchmarkItem> benchmarks;
+    private List<AdmissionBenchmarkItem> fallbackBenchmarks;
     private List<AdmissionPredictionResult> allPredictions = new ArrayList<>();
     private Tier currentTierFilter = null; // null = all
 
@@ -40,25 +53,33 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityAdmissionPredictorBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
+        admissionApi = ApiClient.getClient().create(AdmissionApi.class);
+        fallbackBenchmarks = buildFallbackBenchmarks450();
+
+        setupUI();
+        initSpinners();
+        fetchMetadataFromApi();
+        performPrediction();
+    }
+
+    private List<AdmissionBenchmarkItem> buildFallbackBenchmarks450() {
         List<AdmissionBenchmarkItem> rawBenchmarks = AdmissionPredictorEngine.getDefaultBenchmarks();
-        benchmarks = new ArrayList<>();
+        List<AdmissionBenchmarkItem> list = new ArrayList<>();
         for (AdmissionBenchmarkItem b : rawBenchmarks) {
             double cutoff = b.getCutoffScore() != null ? b.getCutoffScore() : 0.0;
             // Quy đổi sang chuẩn 3 môn (thang 450: 150đ x 3)
             if (cutoff <= 150.0) {
                 cutoff = cutoff * 3.0;
             }
-            benchmarks.add(new AdmissionBenchmarkItem(
+            list.add(new AdmissionBenchmarkItem(
                     b.getId(), b.getUniversityCode(), b.getUniversityName(),
                     b.getRegion(), b.getMajorCode(), b.getMajorName(),
                     b.getSubjectCombo(), b.getYear(), cutoff, b.getNotes()
             ));
         }
-
-        setupUI();
-        initSpinners();
-        performPrediction();
+        return list;
     }
 
     private void setupUI() {
@@ -77,16 +98,21 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
             initialScore = getIntent().getDoubleExtra("initial_score", 315.0);
         }
 
-        // Tự quy đổi sang thang 450 tổng 3 môn nếu điểm đang ở thang 150 hoặc 10
-        if (initialScore > 0 && initialScore <= 10.0) {
-            initialScore = initialScore * 45.0;
-        } else if (initialScore > 10.0 && initialScore <= 150.0) {
-            initialScore = initialScore * 3.0;
+        if (Double.isNaN(initialScore) || Double.isInfinite(initialScore) || initialScore < 0.0) {
+            initialScore = 0.0;
+        } else if (initialScore > AdmissionPredictorEngine.MAX_TOTAL_THREE_SUBJECTS_SCORE) {
+            initialScore = AdmissionPredictorEngine.MAX_TOTAL_THREE_SUBJECTS_SCORE;
         }
-        if (initialScore > 450.0) {
-            initialScore = 450.0;
-        }
-        binding.etVsatScore.setText(String.format(Locale.getDefault(), "%.1f", initialScore));
+        binding.rbScale450.setChecked(true);
+        binding.etVsatScore.setText(String.format(Locale.US, "%.1f", initialScore));
+
+        binding.rgScoreScale.setOnCheckedChangeListener((group, checkedId) -> {
+            if (checkedId == binding.rbScale150.getId()) {
+                binding.etVsatScore.setHint("Ví dụ: 105.0 (thang 0–150)");
+            } else {
+                binding.etVsatScore.setHint("Ví dụ: 315.0 (thang 0–450)");
+            }
+        });
 
         binding.btnPredict.setOnClickListener(v -> performPrediction());
 
@@ -96,15 +122,75 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
     }
 
     private void initSpinners() {
-        String[] combos = {"Tất cả", "A00", "A01", "D01", "B00", "C00"};
-        ArrayAdapter<String> comboAdapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_dropdown_item, combos);
-        binding.spinnerSubjectCombo.setAdapter(comboAdapter);
+        setComboSpinnerItems(Arrays.asList("Tất cả", "A00", "A01", "D01", "B00", "C00"));
+        setUniversitySpinnerItems(Arrays.asList("Tất cả", "HUB", "UEL", "CTU", "UFM", "HCMUS", "SGU"));
+    }
 
-        String[] universities = {"Tất cả", "HUB", "UEL", "CTU", "UFM", "HCMUS", "SGU"};
+    private void setComboSpinnerItems(List<String> items) {
+        ArrayAdapter<String> comboAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_dropdown_item, items);
+        binding.spinnerSubjectCombo.setAdapter(comboAdapter);
+    }
+
+    private void setUniversitySpinnerItems(List<String> items) {
         ArrayAdapter<String> uniAdapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_dropdown_item, universities);
+                this, android.R.layout.simple_spinner_dropdown_item, items);
         binding.spinnerUniversity.setAdapter(uniAdapter);
+    }
+
+    private void fetchMetadataFromApi() {
+        if (!NetworkUtils.isOnline(this)) return;
+
+        admissionApi.getSubjectCombos().enqueue(new Callback<ApiResponse<List<String>>>() {
+            @Override
+            public void onResponse(Call<ApiResponse<List<String>>> call,
+                                   Response<ApiResponse<List<String>>> response) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                if (response.isSuccessful() && response.body() != null
+                        && response.body().isSuccess() && response.body().getData() != null
+                        && !response.body().getData().isEmpty()) {
+                    List<String> combos = new ArrayList<>();
+                    combos.add("Tất cả");
+                    for (String c : response.body().getData()) {
+                        if (c != null && !c.trim().isEmpty() && !combos.contains(c.trim())) {
+                            combos.add(c.trim());
+                        }
+                    }
+                    setComboSpinnerItems(combos);
+                }
+            }
+
+            @Override
+            public void onFailure(Call<ApiResponse<List<String>>> call, Throwable t) {
+                // Keep defaults
+            }
+        });
+
+        admissionApi.getUniversities().enqueue(new Callback<ApiResponse<List<UniversityResponse>>>() {
+            @Override
+            public void onResponse(Call<ApiResponse<List<UniversityResponse>>> call,
+                                   Response<ApiResponse<List<UniversityResponse>>> response) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                if (response.isSuccessful() && response.body() != null
+                        && response.body().isSuccess() && response.body().getData() != null
+                        && !response.body().getData().isEmpty()) {
+                    List<String> codes = new ArrayList<>();
+                    codes.add("Tất cả");
+                    for (UniversityResponse u : response.body().getData()) {
+                        if (u != null && u.getCode() != null && !u.getCode().trim().isEmpty()
+                                && !codes.contains(u.getCode().trim())) {
+                            codes.add(u.getCode().trim());
+                        }
+                    }
+                    setUniversitySpinnerItems(codes);
+                }
+            }
+
+            @Override
+            public void onFailure(Call<ApiResponse<List<UniversityResponse>>> call, Throwable t) {
+                // Keep defaults
+            }
+        });
     }
 
     private void toggleTierFilter(Tier tier) {
@@ -116,29 +202,40 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
         applyCurrentFilter();
     }
 
+    private AdmissionPredictorEngine.ScoreScale getSelectedScoreScale() {
+        return binding.rbScale150.isChecked()
+                ? AdmissionPredictorEngine.ScoreScale.SINGLE_SUBJECT_150
+                : AdmissionPredictorEngine.ScoreScale.TOTAL_THREE_SUBJECTS_450;
+    }
+
     private void performPrediction() {
         String scoreStr = binding.etVsatScore.getText() != null
-                ? binding.etVsatScore.getText().toString().trim()
+                ? binding.etVsatScore.getText().toString().trim().replace(',', '.')
                 : "";
 
-        double score = 300.0;
-        if (!scoreStr.isEmpty()) {
-            try {
-                score = Double.parseDouble(scoreStr);
-            } catch (NumberFormatException e) {
-                Toast.makeText(this, "Vui lòng nhập điểm số hợp lệ", Toast.LENGTH_SHORT).show();
-                return;
-            }
+        if (scoreStr.isEmpty()) {
+            binding.etVsatScore.setError("Vui lòng nhập điểm số");
+            Toast.makeText(this, "Vui lòng nhập điểm số hợp lệ", Toast.LENGTH_SHORT).show();
+            return;
         }
 
-        // Tự quy đổi sang thang 450 tổng 3 môn nếu điểm đang ở thang 150 hoặc 10
-        if (score > 0 && score <= 10.0) {
-            score = score * 45.0;
-        } else if (score > 10.0 && score <= 150.0) {
-            score = score * 3.0;
+        double rawScore;
+        try {
+            rawScore = Double.parseDouble(scoreStr);
+        } catch (NumberFormatException e) {
+            binding.etVsatScore.setError("Vui lòng nhập điểm số hợp lệ");
+            Toast.makeText(this, "Vui lòng nhập điểm số hợp lệ", Toast.LENGTH_SHORT).show();
+            return;
         }
-        if (score > 450.0) {
-            score = 450.0;
+
+        double score;
+        try {
+            score = AdmissionPredictorEngine.normalizeAndValidateScore(rawScore, getSelectedScoreScale());
+            binding.etVsatScore.setError(null);
+        } catch (IllegalArgumentException ex) {
+            binding.etVsatScore.setError(ex.getMessage());
+            Toast.makeText(this, ex.getMessage(), Toast.LENGTH_SHORT).show();
+            return;
         }
 
         String combo = binding.spinnerSubjectCombo.getSelectedItem() != null
@@ -151,7 +248,100 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
         String comboFilter = "Tất cả".equalsIgnoreCase(combo) ? null : combo;
         String uniFilter = "Tất cả".equalsIgnoreCase(uni) ? null : uni;
 
-        allPredictions = AdmissionPredictorEngine.predict(score, comboFilter, uniFilter, benchmarks);
+        if (!NetworkUtils.isOnline(this)) {
+            renderPredictions(AdmissionPredictorEngine.predict(score, comboFilter, uniFilter, fallbackBenchmarks));
+            return;
+        }
+
+        final double normalizedScore = score;
+        Map<String, Object> body = new HashMap<>();
+        body.put("totalScore", normalizedScore);
+        if (comboFilter != null) {
+            body.put("subjectCombo", comboFilter);
+        }
+
+        binding.btnPredict.setEnabled(false);
+        admissionApi.predict(body).enqueue(new Callback<ApiResponse<AdmissionPredictionResponse>>() {
+            @Override
+            public void onResponse(Call<ApiResponse<AdmissionPredictionResponse>> call,
+                                   Response<ApiResponse<AdmissionPredictionResponse>> response) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                binding.btnPredict.setEnabled(true);
+                if (response.isSuccessful() && response.body() != null
+                        && response.body().isSuccess() && response.body().getData() != null
+                        && !response.body().getData().getPredictions().isEmpty()) {
+                    List<AdmissionPredictionResult> mapped = mapServerPredictions(
+                            response.body().getData().getPredictions(), normalizedScore, uniFilter);
+                    renderPredictions(mapped);
+                } else {
+                    renderPredictions(AdmissionPredictorEngine.predict(
+                            normalizedScore, comboFilter, uniFilter, fallbackBenchmarks));
+                }
+            }
+
+            @Override
+            public void onFailure(Call<ApiResponse<AdmissionPredictionResponse>> call, Throwable t) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                binding.btnPredict.setEnabled(true);
+                renderPredictions(AdmissionPredictorEngine.predict(
+                        normalizedScore, comboFilter, uniFilter, fallbackBenchmarks));
+            }
+        });
+    }
+
+    private List<AdmissionPredictionResult> mapServerPredictions(
+            List<AdmissionPredictionResponse.PredictionItem> items,
+            double userScore,
+            String uniFilter
+    ) {
+        List<AdmissionPredictionResult> results = new ArrayList<>();
+        for (AdmissionPredictionResponse.PredictionItem p : items) {
+            if (p == null) continue;
+            if (uniFilter != null && !uniFilter.isEmpty()) {
+                if (p.getUniversityCode() == null || !p.getUniversityCode().equalsIgnoreCase(uniFilter)) {
+                    continue;
+                }
+            }
+            double cutoff = p.getCutoffScore() != null ? p.getCutoffScore() : 0.0;
+            // Normalize 150-scale server benchmark cutoffs if user score is 450-scale
+            double adjustedCutoff = cutoff;
+            double delta;
+            Tier tier;
+            if (cutoff > 0 && cutoff <= 150.0) {
+                adjustedCutoff = cutoff * 3.0;
+                delta = userScore - adjustedCutoff;
+                tier = AdmissionPredictorEngine.classify(userScore, adjustedCutoff);
+            } else {
+                delta = p.getDelta() != null ? p.getDelta() : (userScore - adjustedCutoff);
+                tier = parseTier(p.getClassification(), userScore, adjustedCutoff);
+            }
+
+            AdmissionBenchmarkItem benchmark = new AdmissionBenchmarkItem(
+                    p.getBenchmarkId(),
+                    p.getUniversityCode(),
+                    p.getUniversityName(),
+                    p.getRegion(),
+                    p.getMajorCode(),
+                    p.getMajorName(),
+                    p.getSubjectCombo(),
+                    p.getYear(),
+                    adjustedCutoff,
+                    p.getNotes()
+            );
+            results.add(new AdmissionPredictionResult(benchmark, userScore, delta, tier));
+        }
+        return results;
+    }
+
+    private Tier parseTier(String classification, double score, double cutoff) {
+        if ("SAFE".equalsIgnoreCase(classification)) return Tier.SAFE;
+        if ("FIT".equalsIgnoreCase(classification)) return Tier.FIT;
+        if ("RISK".equalsIgnoreCase(classification)) return Tier.RISK;
+        return AdmissionPredictorEngine.classify(score, cutoff);
+    }
+
+    private void renderPredictions(List<AdmissionPredictionResult> predictions) {
+        allPredictions = predictions != null ? predictions : new ArrayList<>();
 
         int safeCount = 0;
         int fitCount = 0;

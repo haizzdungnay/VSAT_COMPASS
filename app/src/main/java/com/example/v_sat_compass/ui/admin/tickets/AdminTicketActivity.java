@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat;
 import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.model.Ticket;
 import com.example.v_sat_compass.data.repository.TicketRepository;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
@@ -29,7 +30,9 @@ public class AdminTicketActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(buildView());
+        LinearLayout rootView = buildView();
+        setContentView(rootView);
+        UiInsetsHelper.applyEdgeToEdge(this, rootView);
         loadTickets();
     }
 
@@ -44,7 +47,7 @@ public class AdminTicketActivity extends AppCompatActivity {
         root.addView(header);
 
         TextView title = new TextView(this);
-        title.setText("Ticket bao loi");
+        title.setText("Ticket báo lỗi");
         title.setTextSize(22);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         title.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
@@ -52,7 +55,7 @@ public class AdminTicketActivity extends AppCompatActivity {
         header.addView(title);
 
         MaterialButton close = new MaterialButton(this);
-        close.setText("Dong");
+        close.setText("Đóng");
         close.setOnClickListener(v -> finish());
         header.addView(close);
 
@@ -63,13 +66,13 @@ public class AdminTicketActivity extends AppCompatActivity {
         filterLp.topMargin = dp(12);
         filters.setLayoutParams(filterLp);
         root.addView(filters);
-        addFilter(filters, "Tat ca", null);
-        addFilter(filters, "Open", "OPEN");
+        addFilter(filters, "Tất cả", null);
+        addFilter(filters, "Đang mở", "OPEN");
         addFilter(filters, "Đang xử lý", "IN_PROGRESS");
-        addFilter(filters, "Closed", "CLOSED");
+        addFilter(filters, "Đã đóng", "CLOSED");
 
         tvEmpty = new TextView(this);
-        tvEmpty.setText("Chua co ticket");
+        tvEmpty.setText("Chưa có ticket nào");
         tvEmpty.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
         tvEmpty.setTextSize(15);
         LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
@@ -107,11 +110,13 @@ public class AdminTicketActivity extends AppCompatActivity {
         ticketRepository.listTickets(activeStatus, new TicketRepository.TicketsCallback() {
             @Override
             public void onSuccess(List<Ticket> tickets) {
+                if (isFinishing() || isDestroyed()) return;
                 renderTickets(tickets);
             }
 
             @Override
             public void onError(String message) {
+                if (isFinishing() || isDestroyed()) return;
                 Toast.makeText(AdminTicketActivity.this, message, Toast.LENGTH_SHORT).show();
                 renderTickets(java.util.Collections.emptyList());
             }
@@ -131,7 +136,9 @@ public class AdminTicketActivity extends AppCompatActivity {
     private MaterialCardView buildTicketCard(Ticket ticket) {
         MaterialCardView card = new MaterialCardView(this);
         card.setRadius(dp(8));
-        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.white));
+        card.setStrokeWidth(dp(1));
+        card.setStrokeColor(ContextCompat.getColor(this, R.color.stroke_default));
+        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         cardLp.bottomMargin = dp(10);
@@ -144,10 +151,10 @@ public class AdminTicketActivity extends AppCompatActivity {
 
         TextView title = label("#" + ticket.getId() + " · " + safe(ticket.getStatus()), 15, true, R.color.primary);
         content.addView(title);
-        content.addView(label("Question: " + (ticket.getQuestionId() != null ? ticket.getQuestionId() : "N/A"), 13, false, R.color.text_secondary));
+        content.addView(label("Câu hỏi: " + (ticket.getQuestionId() != null ? ticket.getQuestionId() : "N/A"), 13, false, R.color.text_secondary));
         content.addView(label(ticket.getMessage(), 14, false, R.color.text_primary));
         if (ticket.getResolverNote() != null && !ticket.getResolverNote().isEmpty()) {
-            content.addView(label("Ghi chu: " + ticket.getResolverNote(), 13, false, R.color.text_secondary));
+            content.addView(label("Ghi chú: " + ticket.getResolverNote(), 13, false, R.color.text_secondary));
         }
 
         MaterialButton update = new MaterialButton(this);
@@ -165,7 +172,7 @@ public class AdminTicketActivity extends AppCompatActivity {
         }
         final int[] selected = {checked};
         EditText note = new EditText(this);
-        note.setHint("Ghi chu xu ly");
+        note.setHint("Ghi chú xử lý");
         note.setText(ticket.getResolverNote() != null ? ticket.getResolverNote() : "");
         note.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         note.setMinLines(2);
@@ -186,12 +193,14 @@ public class AdminTicketActivity extends AppCompatActivity {
         ticketRepository.updateTicket(ticket.getId(), status, note, new TicketRepository.TicketCallback() {
             @Override
             public void onSuccess(Ticket ticket) {
+                if (isFinishing() || isDestroyed()) return;
                 Toast.makeText(AdminTicketActivity.this, "Đã cập nhật ticket", Toast.LENGTH_SHORT).show();
                 loadTickets();
             }
 
             @Override
             public void onError(String message) {
+                if (isFinishing() || isDestroyed()) return;
                 Toast.makeText(AdminTicketActivity.this, message, Toast.LENGTH_SHORT).show();
             }
         });

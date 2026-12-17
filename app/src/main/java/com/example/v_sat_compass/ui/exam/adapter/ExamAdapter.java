@@ -103,30 +103,36 @@ public class ExamAdapter extends RecyclerView.Adapter<ExamAdapter.ExamViewHolder
 
             String subjectName = exam.getSubjectName() != null ? exam.getSubjectName() : "";
             boolean isFree = isFreeExam(exam);
+            boolean isAccessible = exam.isAccessible();
+            android.content.Context ctx = binding.getRoot().getContext();
             if (isFree) {
                 String label = subjectName.isEmpty()
-                        ? binding.getRoot().getContext().getString(R.string.exam_badge_free)
-                        : subjectName + " · " + binding.getRoot().getContext().getString(R.string.exam_badge_free);
+                        ? ctx.getString(R.string.exam_badge_free)
+                        : subjectName + " · " + ctx.getString(R.string.exam_badge_free);
                 binding.tvSubjectName.setText(label);
-                binding.tvSubjectName.setTextColor(
-                        ContextCompat.getColor(binding.getRoot().getContext(), R.color.success));
+                binding.tvSubjectName.setTextColor(ContextCompat.getColor(ctx, R.color.success));
                 binding.ivPriceIcon.setImageResource(R.drawable.ic_check_circle);
-                binding.ivPriceIcon.setColorFilter(
-                        ContextCompat.getColor(binding.getRoot().getContext(), R.color.success));
+                binding.ivPriceIcon.setColorFilter(ContextCompat.getColor(ctx, R.color.success));
+            } else if (isAccessible) {
+                String ownedBadge = "Đã sở hữu";
+                String label = subjectName.isEmpty() ? ownedBadge : subjectName + " · " + ownedBadge;
+                binding.tvSubjectName.setText(label);
+                binding.tvSubjectName.setTextColor(ContextCompat.getColor(ctx, R.color.primary));
+                binding.ivPriceIcon.setImageResource(R.drawable.ic_check_circle);
+                binding.ivPriceIcon.setColorFilter(ContextCompat.getColor(ctx, R.color.primary));
             } else {
-                binding.tvSubjectName.setText(subjectName.isEmpty()
-                        ? exam.getPricingType() : subjectName);
-                binding.tvSubjectName.setTextColor(
-                        ContextCompat.getColor(binding.getRoot().getContext(), R.color.text_secondary));
+                String priceBadge = buildPaidBadge(exam);
+                String label = subjectName.isEmpty() ? priceBadge : subjectName + " · " + priceBadge;
+                binding.tvSubjectName.setText(label);
+                binding.tvSubjectName.setTextColor(ContextCompat.getColor(ctx, R.color.warning));
                 binding.ivPriceIcon.setImageResource(R.drawable.ic_bookmark);
-                binding.ivPriceIcon.setColorFilter(
-                        ContextCompat.getColor(binding.getRoot().getContext(), R.color.text_secondary));
+                binding.ivPriceIcon.setColorFilter(ContextCompat.getColor(ctx, R.color.warning));
             }
 
             Long examId = exam.getId();
             boolean isDownloaded = examId != null && downloadedExamIds.contains(examId);
             boolean isDownloading = examId != null && downloadingExamIds.contains(examId);
-            binding.btnDownloadExam.setVisibility(isFree ? View.VISIBLE : View.GONE);
+            binding.btnDownloadExam.setVisibility(isAccessible ? View.VISIBLE : View.GONE);
             binding.btnDownloadExam.setEnabled(!isDownloaded && !isDownloading);
             if (isDownloading) {
                 binding.btnDownloadExam.setText("Đang tải");
@@ -139,6 +145,15 @@ public class ExamAdapter extends RecyclerView.Adapter<ExamAdapter.ExamViewHolder
                 if (downloadListener != null) downloadListener.onDownloadExam(exam);
             });
 
+            if (isAccessible) {
+                binding.btnStartExam.setText("Làm bài");
+                binding.btnStartExam.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                        ContextCompat.getColor(ctx, R.color.primary)));
+            } else {
+                binding.btnStartExam.setText("Mở khóa");
+                binding.btnStartExam.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                        ContextCompat.getColor(ctx, R.color.warning)));
+            }
             binding.btnStartExam.setOnClickListener(v -> {
                 if (listener != null) listener.onStartExam(exam);
             });
@@ -148,12 +163,19 @@ public class ExamAdapter extends RecyclerView.Adapter<ExamAdapter.ExamViewHolder
             });
         }
 
-        private boolean isFreeExam(Exam exam) {
-            String pricingType = exam.getPricingType();
-            if (pricingType != null) {
-                return "FREE".equalsIgnoreCase(pricingType);
+        private String buildPaidBadge(Exam exam) {
+            Long price = exam.getPrice();
+            if (price != null && price > 0L) {
+                return "Trả phí • " + Exam.formatVnd(price);
             }
-            return exam.getPassingScore() <= 0;
+            if ("PACKAGE".equalsIgnoreCase(exam.getPricingType())) {
+                return "Gói luyện thi";
+            }
+            return "Trả phí";
+        }
+
+        private boolean isFreeExam(Exam exam) {
+            return exam.isFree();
         }
     }
 }

@@ -15,6 +15,7 @@ import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.model.OfflineExamBundle;
 import com.example.v_sat_compass.data.repository.OfflineExamRepository;
 import com.example.v_sat_compass.ui.exam.session.ExamSessionActivity;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
@@ -29,12 +30,16 @@ public class DownloadedExamsActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(buildView());
+        ScrollView rootView = buildView();
+        setContentView(rootView);
+        UiInsetsHelper.applyEdgeToEdge(this, rootView);
         loadDownloaded();
     }
 
     private ScrollView buildView() {
         ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setBackgroundColor(ContextCompat.getColor(this, R.color.background));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -46,7 +51,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         root.addView(header);
 
         TextView title = new TextView(this);
-        title.setText("De da tai");
+        title.setText("Đề đã tải");
         title.setTextSize(22);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         title.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
@@ -54,7 +59,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         header.addView(title);
 
         MaterialButton back = new MaterialButton(this);
-        back.setText("Dong");
+        back.setText("Đóng");
         back.setOnClickListener(v -> finish());
         header.addView(back);
 
@@ -81,7 +86,8 @@ public class DownloadedExamsActivity extends AppCompatActivity {
 
     private void loadDownloaded() {
         offlineExamRepository.listDownloaded(this, (exams, totalBytes) -> {
-        tvTotalSize.setText("Tổng dung lượng: " + formatBytes(totalBytes));
+            if (isFinishing() || isDestroyed()) return;
+            tvTotalSize.setText("Tổng dung lượng: " + formatBytes(totalBytes));
             renderRows(exams);
         });
     }
@@ -90,7 +96,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         listContainer.removeAllViews();
         if (exams == null || exams.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("Chua co de nao duoc tai");
+            empty.setText("Chưa có đề nào được tải");
             empty.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
             empty.setTextSize(15);
             listContainer.addView(empty);
@@ -105,8 +111,8 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         MaterialCardView card = new MaterialCardView(this);
         card.setRadius(dp(8));
         card.setStrokeWidth(dp(1));
-        card.setStrokeColor(0xFFE0E0E0);
-        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.white));
+        card.setStrokeColor(ContextCompat.getColor(this, R.color.stroke_default));
+        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -119,7 +125,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         card.addView(row);
 
         TextView title = new TextView(this);
-        title.setText(exam.title != null ? exam.title : "De offline");
+        title.setText(exam.title != null ? exam.title : "Đề ngoại tuyến");
         title.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
         title.setTextSize(16);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -141,7 +147,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         row.addView(actions);
 
         MaterialButton start = new MaterialButton(this);
-        start.setText("Lam bai");
+        start.setText("Làm bài");
         start.setOnClickListener(v -> openExam(exam.examId));
         actions.addView(start);
 
@@ -150,6 +156,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         delete.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
                 ContextCompat.getColor(this, R.color.error)));
         delete.setOnClickListener(v -> offlineExamRepository.delete(this, exam.examId, () -> {
+            if (isFinishing() || isDestroyed()) return;
             Toast.makeText(this, "Đã xóa đề offline", Toast.LENGTH_SHORT).show();
             loadDownloaded();
         }));
@@ -165,7 +172,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
     private void openExam(long examId) {
         OfflineExamBundle bundle = offlineExamRepository.loadBundle(this, examId);
         if (bundle == null) {
-            Toast.makeText(this, "Khong doc duoc de offline", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Không đọc được đề offline", Toast.LENGTH_SHORT).show();
             return;
         }
         Intent intent = new Intent(this, ExamSessionActivity.class);

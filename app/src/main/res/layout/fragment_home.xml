@@ -4,8 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
-    android:fillViewport="true"
-    android:fitsSystemWindows="true">
+    android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -33,7 +32,7 @@
                     android:layout_height="36dp"
                     android:layout_alignParentStart="true"
                     android:layout_centerVertical="true"
-                    android:src="@android:drawable/ic_menu_myplaces"
+                    android:src="@drawable/ic_avatar_placeholder"
                     app:civ_border_color="@color/text_primary"
                     app:civ_border_width="1.5dp" />
 
@@ -77,24 +76,22 @@
                     android:paddingBottom="20dp"
                     android:paddingHorizontal="16dp">
 
-                    <!-- Arc gauge visual (approximated with arc progress) -->
+                    <!-- Circular score ring -->
                     <FrameLayout
-                        android:layout_width="180dp"
-                        android:layout_height="100dp">
+                        android:layout_width="136dp"
+                        android:layout_height="136dp">
 
                         <ProgressBar
                             android:id="@+id/progressScore"
                             style="?android:attr/progressBarStyleHorizontal"
-                            android:layout_width="180dp"
-                            android:layout_height="180dp"
-                            android:layout_marginTop="-80dp"
+                            android:layout_width="136dp"
+                            android:layout_height="136dp"
                             android:indeterminate="false"
-                            android:max="1200"
-                            android:progress="850"
-                            android:progressDrawable="@drawable/circular_progress_white"
-                            android:rotation="180" />
+                            android:max="150"
+                            android:progress="0"
+                            android:progressDrawable="@drawable/circular_progress_white" />
 
-                        <!-- Score text centered in arc -->
+                        <!-- Score text centered in ring -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
@@ -104,25 +101,25 @@
                             <LinearLayout
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:gravity="center_vertical"
+                                android:gravity="bottom"
                                 android:orientation="horizontal">
 
                                 <TextView
                                     android:id="@+id/tvScoreValue"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="850"
+                                    android:text="0"
                                     android:textColor="@color/white"
-                                    android:textSize="40sp"
+                                    android:textSize="36sp"
                                     android:textStyle="bold" />
 
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="/1200"
+                                    android:text="/150"
                                     android:textColor="#CCFFFFFF"
-                                    android:textSize="16sp"
-                                    android:layout_marginBottom="6dp" />
+                                    android:textSize="15sp"
+                                    android:layout_marginBottom="5dp" />
                             </LinearLayout>
                         </LinearLayout>
                     </FrameLayout>
@@ -182,8 +179,10 @@
                     android:layout_weight="1"
                     android:layout_marginEnd="6dp"
                     app:cardCornerRadius="12dp"
-                    app:cardElevation="2dp"
-                    app:cardBackgroundColor="@color/white">
+                    app:cardElevation="1dp"
+                    app:strokeWidth="1dp"
+                    app:strokeColor="@color/divider"
+                    app:cardBackgroundColor="@color/card_background">
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -213,8 +212,10 @@
                     android:layout_weight="1"
                     android:layout_marginHorizontal="6dp"
                     app:cardCornerRadius="12dp"
-                    app:cardElevation="2dp"
-                    app:cardBackgroundColor="@color/white">
+                    app:cardElevation="1dp"
+                    app:strokeWidth="1dp"
+                    app:strokeColor="@color/divider"
+                    app:cardBackgroundColor="@color/card_background">
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -244,8 +245,10 @@
                     android:layout_weight="1"
                     android:layout_marginStart="6dp"
                     app:cardCornerRadius="12dp"
-                    app:cardElevation="2dp"
-                    app:cardBackgroundColor="@color/white">
+                    app:cardElevation="1dp"
+                    app:strokeWidth="1dp"
+                    app:strokeColor="@color/divider"
+                    app:cardBackgroundColor="@color/card_background">
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -287,8 +290,10 @@
                 android:layout_marginTop="8dp"
                 android:layout_marginBottom="20dp"
                 app:cardCornerRadius="12dp"
-                app:cardElevation="2dp"
-                app:cardBackgroundColor="@color/white">
+                app:cardElevation="1dp"
+                app:strokeWidth="1dp"
+                app:strokeColor="@color/divider"
+                app:cardBackgroundColor="@color/card_background">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -316,7 +321,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Progress"
+                            android:text="Tiến độ"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
 
@@ -335,7 +340,7 @@
                                 android:layout_weight="1"
                                 android:max="100"
                                 android:progress="60"
-                                android:progressDrawable="@drawable/progress_purple" />
+                                android:progressDrawable="@drawable/progress_primary" />
 
                             <TextView
                                 android:id="@+id/tvPracticeProgress"

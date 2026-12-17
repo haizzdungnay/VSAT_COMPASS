@@ -10,7 +10,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:elevation="3dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -23,6 +23,7 @@
             android:minWidth="48dp"
             android:minHeight="48dp"
             android:src="@drawable/ic_back"
+            android:tint="@color/text_primary"
             android:contentDescription="@string/cd_back" />
 
         <TextView
@@ -44,7 +45,7 @@
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:scrollbars="none">
 
         <LinearLayout
@@ -109,7 +110,7 @@
         android:id="@+id/layoutStats"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:gravity="center"
         android:orientation="horizontal"
         android:paddingHorizontal="16dp"
@@ -142,7 +143,7 @@
         <View
             android:layout_width="1dp"
             android:layout_height="36dp"
-            android:background="#E0E0E0" />
+            android:background="@color/divider" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -171,7 +172,7 @@
         <View
             android:layout_width="1dp"
             android:layout_height="36dp"
-            android:background="#E0E0E0" />
+            android:background="@color/divider" />
 
         <LinearLayout
             android:layout_width="0dp"

@@ -40,6 +40,10 @@ public class AudioPlayLimiter {
         return count != null ? count : 0;
     }
 
+    public void setPlayCount(long questionGroupId, int count) {
+        playCounts.put(questionGroupId, Math.max(0, count));
+    }
+
     public int getRemainingPlays(long questionGroupId) {
         int max = getMaxPlays(questionGroupId);
         int played = getPlayCount(questionGroupId);
@@ -66,6 +70,21 @@ public class AudioPlayLimiter {
     public boolean validateSeekPosition(long currentPositionMs, long targetPositionMs) {
         // Disallow seeking: only contiguous playback allowed
         return false;
+    }
+
+    /**
+     * Determines whether an existing MediaPlayer instance may be resumed without consuming
+     * an additional play quota. Resuming is strictly allowed ONLY when playback was explicitly
+     * paused mid-stream for the same question group; completed or stopped streams must never
+     * bypass {@link #canPlay(long)}.
+     */
+    public boolean canResumePausedPlayback(
+            boolean hasActivePlayer,
+            boolean isPaused,
+            Long currentGroupId,
+            long requestedGroupId
+    ) {
+        return hasActivePlayer && isPaused && currentGroupId != null && currentGroupId.equals(requestedGroupId);
     }
 
     public void reset() {

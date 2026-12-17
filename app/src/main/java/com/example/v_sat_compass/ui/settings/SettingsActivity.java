@@ -15,12 +15,14 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
 import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.notification.NotificationHelper;
 import com.example.v_sat_compass.notification.ReminderScheduler;
 import com.example.v_sat_compass.util.NotificationPreferences;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.switchmaterial.SwitchMaterial;
@@ -44,14 +46,20 @@ public class SettingsActivity extends AppCompatActivity {
     private MaterialButton btnSave;
 
     private ActivityResultLauncher<String> requestPostNotifications;
+    private boolean permissionDeniedByUser = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestPostNotifications = registerForActivityResult(
                 new ActivityResultContracts.RequestPermission(),
-                granted -> refreshBannerAndControls());
-        setContentView(buildView());
+                granted -> {
+                    permissionDeniedByUser = !granted;
+                    refreshBannerAndControls();
+                });
+        LinearLayout root = buildView();
+        setContentView(root);
+        UiInsetsHelper.applyEdgeToEdge(this, root);
         bindFromPrefs();
         refreshBannerAndControls();
     }
@@ -77,7 +85,7 @@ public class SettingsActivity extends AppCompatActivity {
         header.addView(title);
 
         MaterialButton close = new MaterialButton(this);
-        close.setText(R.string.detail_btn_cancel);
+        close.setText(R.string.btn_close);
         close.setOnClickListener(v -> finish());
         header.addView(close);
 
@@ -96,6 +104,7 @@ public class SettingsActivity extends AppCompatActivity {
         // Master switch
         sectionReminder.addView(buildSwitchRow(
                 R.string.settings_reminder_enabled,
+                R.id.switchReminderEnabled,
                 (button, checked) -> {
                     if (checked && !NotificationHelper.hasPostPermission(this)) {
                         requestPostNotificationsIfNeeded();
@@ -103,20 +112,18 @@ public class SettingsActivity extends AppCompatActivity {
                     refreshBannerAndControls();
                 }
         ));
-        switchEnabled = (SwitchMaterial) sectionReminder.getChildAt(sectionReminder.getChildCount() - 1)
-                .findViewById(R.id.rowSwitch);
+        switchEnabled = sectionReminder.findViewById(R.id.switchReminderEnabled);
 
         // Time picker row
         sectionReminder.addView(buildTimeRow());
-        tvTimeValue = (TextView) sectionReminder.getChildAt(sectionReminder.getChildCount() - 1)
-                .findViewById(R.id.tvTimeValue);
+        tvTimeValue = sectionReminder.findViewById(R.id.tvTimeValue);
 
         // Streak copy switch
         sectionReminder.addView(buildSwitchRow(
                 R.string.settings_streak_reminder,
+                R.id.switchStreakReminder,
                 null));
-        switchStreak = (SwitchMaterial) sectionReminder.getChildAt(sectionReminder.getChildCount() - 1)
-                .findViewById(R.id.rowSwitch);
+        switchStreak = sectionReminder.findViewById(R.id.switchStreakReminder);
 
         // Save button
         btnSave = new MaterialButton(this);
@@ -145,9 +152,13 @@ public class SettingsActivity extends AppCompatActivity {
         return tv;
     }
 
-    private MaterialCardView buildSwitchRow(int titleRes, CompoundButton.OnCheckedChangeListener listener) {
+    private MaterialCardView buildSwitchRow(
+            int titleRes,
+            int switchId,
+            CompoundButton.OnCheckedChangeListener listener
+    ) {
         MaterialCardView card = new MaterialCardView(this);
-        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.white));
+        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
         card.setRadius(dp(10));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -168,7 +179,7 @@ public class SettingsActivity extends AppCompatActivity {
         row.addView(title);
 
         SwitchMaterial sw = new SwitchMaterial(this);
-        sw.setId(R.id.rowSwitch);
+        sw.setId(switchId);
         row.addView(sw);
         if (listener != null) {
             sw.setOnCheckedChangeListener(listener);
@@ -178,7 +189,7 @@ public class SettingsActivity extends AppCompatActivity {
 
     private MaterialCardView buildTimeRow() {
         MaterialCardView card = new MaterialCardView(this);
-        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.white));
+        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
         card.setRadius(dp(10));
         card.setClickable(true);
         card.setFocusable(true);
@@ -238,19 +249,24 @@ public class SettingsActivity extends AppCompatActivity {
         boolean permGranted = NotificationHelper.hasPostPermission(this);
         boolean enabled = switchEnabled != null && switchEnabled.isChecked();
 
-        if (enabled && !permGranted) {
-            tvStatusBanner.setText(R.string.settings_permission_rationale);
-            tvStatusBanner.setTextColor(ContextCompat.getColor(this, R.color.error));
-            tvStatusBanner.setVisibility(View.VISIBLE);
-        } else if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
-            tvStatusBanner.setText(R.string.settings_permission_denied);
-            tvStatusBanner.setTextColor(ContextCompat.getColor(this, R.color.error));
-            tvStatusBanner.setVisibility(View.VISIBLE);
-        } else {
+        if (!enabled || permGranted) {
             tvStatusBanner.setVisibility(View.GONE);
+            return;
         }
+
+        boolean shouldShowRationale = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ActivityCompat.shouldShowRequestPermissionRationale(
+                        this, Manifest.permission.POST_NOTIFICATIONS);
+
+        if (permissionDeniedByUser) {
+            tvStatusBanner.setText(R.string.settings_permission_denied);
+        } else if (shouldShowRationale) {
+            tvStatusBanner.setText(R.string.settings_permission_rationale);
+        } else {
+            tvStatusBanner.setText(R.string.settings_permission_rationale);
+        }
+        tvStatusBanner.setTextColor(ContextCompat.getColor(this, R.color.error));
+        tvStatusBanner.setVisibility(View.VISIBLE);
     }
 
     private void requestPostNotificationsIfNeeded() {

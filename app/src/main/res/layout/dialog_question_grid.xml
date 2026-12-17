@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:background="@color/white"
+    android:background="@color/card_background"
     android:padding="20dp">
 
     <!-- Title -->
@@ -34,7 +34,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:text="Đã làm: 0/50"
+            android:text="Đã làm: 0/25"
             android:textColor="@color/text_primary"
             android:textSize="14sp"
             android:textStyle="bold" />

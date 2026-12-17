@@ -1,7 +1,10 @@
 package com.example.v_sat_compass.data.repository;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.Log;
+
+import androidx.annotation.Keep;
 
 import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.api.ExamApi;
@@ -10,23 +13,30 @@ import com.example.v_sat_compass.data.model.ClientSubmitRequest;
 import com.example.v_sat_compass.data.model.ExamSession;
 import com.example.v_sat_compass.sync.OfflineExamSyncWorker;
 import com.example.v_sat_compass.util.NetworkUtils;
+import com.example.v_sat_compass.util.SecurePreferencesHelper;
 import com.google.gson.Gson;
+import com.google.gson.annotations.SerializedName;
 import com.google.gson.reflect.TypeToken;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FileReader;
 import java.io.IOException;
-import java.io.OutputStreamWriter;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 import retrofit2.Response;
 
@@ -40,7 +50,38 @@ public class OfflineExamSyncRepository {
     private static final String DEAD_LETTER_QUEUE_FILE = "offline_exam_dead_letter_queue.json";
     private static final String DEAD_LETTER_QUEUE_FILE_TMP = "offline_exam_dead_letter_queue.json.tmp";
 
+    private static final byte[] QUEUE_MAGIC_HEADER = new byte[]{'V', 'S', 'A', 'T', 'Q', '1'};
+    private static final int GCM_IV_LENGTH_BYTES = 12;
+    private static final int GCM_TAG_BITS = 128;
+    private static final int AES_KEY_SIZE_BYTES = 32;
+    private static final String PREF_OFFLINE_SYNC_AES_KEY = "offline_sync_aes_key_v1";
+
+    public interface KeyProvider {
+        byte[] getKeyBytes(Context context);
+    }
+
+    private static final class KeystorePrefsKeyProvider implements KeyProvider {
+        @Override
+        public synchronized byte[] getKeyBytes(Context context) {
+            SharedPreferences prefs = SecurePreferencesHelper.getPrefs(context);
+            String encoded = prefs.getString(PREF_OFFLINE_SYNC_AES_KEY, null);
+            if (encoded != null && !encoded.isEmpty()) {
+                byte[] decoded = Base64.getDecoder().decode(encoded);
+                if (decoded.length == 16 || decoded.length == 32) {
+                    return decoded;
+                }
+            }
+            byte[] newKey = new byte[AES_KEY_SIZE_BYTES];
+            new SecureRandom().nextBytes(newKey);
+            prefs.edit()
+                    .putString(PREF_OFFLINE_SYNC_AES_KEY, Base64.getEncoder().encodeToString(newKey))
+                    .apply();
+            return newKey;
+        }
+    }
+
     private final ExamApi examApi;
+    private final KeyProvider keyProvider;
     private final Gson gson = new Gson();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final ExecutorService syncExecutor = Executors.newSingleThreadExecutor();
@@ -48,11 +89,16 @@ public class OfflineExamSyncRepository {
     private final Object syncLock = new Object();
 
     public OfflineExamSyncRepository() {
-        this(ApiClient.getClient().create(ExamApi.class));
+        this(ApiClient.getClient().create(ExamApi.class), new KeystorePrefsKeyProvider());
     }
 
     public OfflineExamSyncRepository(ExamApi examApi) {
+        this(examApi, new KeystorePrefsKeyProvider());
+    }
+
+    OfflineExamSyncRepository(ExamApi examApi, KeyProvider keyProvider) {
         this.examApi = examApi;
+        this.keyProvider = keyProvider != null ? keyProvider : new KeystorePrefsKeyProvider();
     }
 
     public static synchronized OfflineExamSyncRepository getInstance() {
@@ -232,11 +278,12 @@ public class OfflineExamSyncRepository {
     public List<QueueItem> loadDeadLetterSync(Context context) {
         File file = new File(context.getFilesDir(), DEAD_LETTER_QUEUE_FILE);
         if (!file.exists()) return new ArrayList<>();
-        try (FileReader reader = new FileReader(file)) {
+        try {
+            String json = readQueuePayloadJson(context, file);
             Type type = new TypeToken<List<QueueItem>>() {}.getType();
-            List<QueueItem> queue = gson.fromJson(reader, type);
+            List<QueueItem> queue = gson.fromJson(json, type);
             return queue != null ? queue : new ArrayList<>();
-        } catch (IOException | com.google.gson.JsonSyntaxException e) {
+        } catch (IOException | GeneralSecurityException | com.google.gson.JsonSyntaxException e) {
             Log.w(TAG, "loadDeadLetterSync failed", e);
             return new ArrayList<>();
         }
@@ -245,12 +292,9 @@ public class OfflineExamSyncRepository {
     private boolean saveDeadLetterSync(Context context, List<QueueItem> queue) {
         File tmp = new File(context.getFilesDir(), DEAD_LETTER_QUEUE_FILE_TMP);
         File target = new File(context.getFilesDir(), DEAD_LETTER_QUEUE_FILE);
-        try (FileOutputStream fos = new FileOutputStream(tmp);
-             OutputStreamWriter writer = new OutputStreamWriter(fos, StandardCharsets.UTF_8)) {
-            gson.toJson(queue, writer);
-            writer.flush();
-            fos.getFD().sync();
-        } catch (IOException e) {
+        try {
+            writeEncryptedQueueFile(context, tmp, gson.toJson(queue));
+        } catch (IOException | GeneralSecurityException e) {
             Log.e(TAG, "saveDeadLetterSync write failed", e);
             return false;
         }
@@ -300,11 +344,12 @@ public class OfflineExamSyncRepository {
     List<QueueItem> loadQueueSync(Context context) {
         File file = new File(context.getFilesDir(), QUEUE_FILE);
         if (!file.exists()) return new ArrayList<>();
-        try (FileReader reader = new FileReader(file)) {
+        try {
+            String json = readQueuePayloadJson(context, file);
             Type type = new TypeToken<List<QueueItem>>() {}.getType();
-            List<QueueItem> queue = gson.fromJson(reader, type);
+            List<QueueItem> queue = gson.fromJson(json, type);
             return queue != null ? queue : new ArrayList<>();
-        } catch (IOException | com.google.gson.JsonSyntaxException e) {
+        } catch (IOException | GeneralSecurityException | com.google.gson.JsonSyntaxException e) {
             Log.e(TAG, "loadQueueSync failed, quarantining corrupt queue file", e);
             quarantineCorruptQueueFile(context, file);
             return new ArrayList<>();
@@ -327,12 +372,9 @@ public class OfflineExamSyncRepository {
     private boolean saveQueueSync(Context context, List<QueueItem> queue) {
         File tmp = new File(context.getFilesDir(), QUEUE_FILE_TMP);
         File target = new File(context.getFilesDir(), QUEUE_FILE);
-        try (FileOutputStream fos = new FileOutputStream(tmp);
-             OutputStreamWriter writer = new OutputStreamWriter(fos, StandardCharsets.UTF_8)) {
-            gson.toJson(queue, writer);
-            writer.flush();
-            fos.getFD().sync();
-        } catch (IOException e) {
+        try {
+            writeEncryptedQueueFile(context, tmp, gson.toJson(queue));
+        } catch (IOException | GeneralSecurityException e) {
             Log.e(TAG, "saveQueueSync write failed", e);
             return false;
         }
@@ -354,6 +396,62 @@ public class OfflineExamSyncRepository {
             Log.e(TAG, "saveQueueSync move failed", e);
             return false;
         }
+    }
+
+    private void writeEncryptedQueueFile(Context context, File target, String json)
+            throws IOException, GeneralSecurityException {
+        byte[] plainBytes = json.getBytes(StandardCharsets.UTF_8);
+        byte[] iv = new byte[GCM_IV_LENGTH_BYTES];
+        new SecureRandom().nextBytes(iv);
+
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE,
+                new SecretKeySpec(keyProvider.getKeyBytes(context), "AES"),
+                new GCMParameterSpec(GCM_TAG_BITS, iv));
+        byte[] cipherBytes = cipher.doFinal(plainBytes);
+
+        try (FileOutputStream fos = new FileOutputStream(target)) {
+            fos.write(QUEUE_MAGIC_HEADER);
+            fos.write(iv);
+            fos.write(cipherBytes);
+            fos.flush();
+            fos.getFD().sync();
+        }
+    }
+
+    private String readQueuePayloadJson(Context context, File file)
+            throws IOException, GeneralSecurityException {
+        byte[] raw = java.nio.file.Files.readAllBytes(file.toPath());
+        if (hasMagicHeader(raw)) {
+            if (raw.length <= QUEUE_MAGIC_HEADER.length + GCM_IV_LENGTH_BYTES) {
+                throw new GeneralSecurityException("Truncated encrypted queue file");
+            }
+            int ivStart = QUEUE_MAGIC_HEADER.length;
+            int cipherStart = ivStart + GCM_IV_LENGTH_BYTES;
+            byte[] iv = Arrays.copyOfRange(raw, ivStart, cipherStart);
+            byte[] cipherBytes = Arrays.copyOfRange(raw, cipherStart, raw.length);
+
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE,
+                    new SecretKeySpec(keyProvider.getKeyBytes(context), "AES"),
+                    new GCMParameterSpec(GCM_TAG_BITS, iv));
+            byte[] plain = cipher.doFinal(cipherBytes);
+            return new String(plain, StandardCharsets.UTF_8);
+        }
+        // Backward-compatible read for legacy unencrypted JSON files (migrated on next save)
+        return new String(raw, StandardCharsets.UTF_8);
+    }
+
+    private static boolean hasMagicHeader(byte[] raw) {
+        if (raw == null || raw.length < QUEUE_MAGIC_HEADER.length) {
+            return false;
+        }
+        for (int i = 0; i < QUEUE_MAGIC_HEADER.length; i++) {
+            if (raw[i] != QUEUE_MAGIC_HEADER[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static QueueItem item(
@@ -395,23 +493,39 @@ public class OfflineExamSyncRepository {
         return answer;
     }
 
+    @Keep
     public static class QueueItem {
+        @SerializedName("localAttemptId")
         String localAttemptId;
+        @SerializedName("remoteSessionId")
         Long remoteSessionId;
+        @SerializedName("examId")
         long examId;
+        @SerializedName("score")
         Double score;
+        @SerializedName("correctCount")
         Integer correctCount;
+        @SerializedName("totalQuestions")
         int totalQuestions;
+        @SerializedName("timeSpentSeconds")
         int timeSpentSeconds;
+        @SerializedName("resetAttempts")
         int resetAttempts;
+        @SerializedName("answers")
         List<Answer> answers;
     }
 
+    @Keep
     public static class Answer {
+        @SerializedName("questionId")
         long questionId;
+        @SerializedName("selectedOptionId")
         Long selectedOptionId;
+        @SerializedName("questionOrder")
         Integer questionOrder;
+        @SerializedName("bookmarked")
         boolean bookmarked;
+        @SerializedName("answerPayload")
         Map<String, Object> answerPayload;
     }
 

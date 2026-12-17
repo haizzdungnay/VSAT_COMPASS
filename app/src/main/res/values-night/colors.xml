@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand colors (WCAG AA 4.82:1 contrast with white button text + high legibility on dark surfaces) -->
+    <color name="primary">#FF3B6FD4</color>
+    <color name="primary_dark">#FF1B3A6B</color>
+    <color name="primary_light">#FF6E9CEB</color>
+    <color name="accent">#FF2DD4BF</color>
+
+    <!-- Restrained deep navy header colors for dark mode -->
+    <color name="gradient_start">#FF182C4D</color>
+    <color name="gradient_end">#FF1F3861</color>
+
+    <!-- Text colors -->
+    <color name="text_primary">#FFF1F5F9</color>
+    <color name="text_secondary">#FFA8B3C7</color>
+    <color name="text_hint">#FF8592A6</color>
+
+    <!-- Calm Charcoal-Slate Backgrounds (no purple-black) -->
+    <color name="background">#FF0F141D</color>
+    <color name="bg_default">#FF0F141D</color>
+    <color name="card_background">#FF18202E</color>
+    <color name="bg_card">#FF18202E</color>
+    <color name="surface">#FF18202E</color>
+    <color name="surface_subtle">#FF141B27</color>
+    <color name="surface_passage">#FF1C2536</color>
+    <color name="surface_explanation">#FF19263A</color>
+    <color name="surface_ai">#FF142926</color>
+    <color name="bg_login">#FF0F141D</color>
+    <color name="text_login_hero">#FFF1F5F9</color>
+    <color name="divider">#FF283447</color>
+    <color name="stroke_default">#FF334155</color>
+    <color name="surface_legend">#FF2C2414</color>
+    <color name="stroke_legend">#FF6B5326</color>
+
+    <!-- Status colors -->
+    <color name="error">#FFF87171</color>
+    <color name="success">#FF4ADE80</color>
+    <color name="warning">#FFFBBF24</color>
+    <color name="info">#FF38BDF8</color>
+    <color name="teal_accent">#FF2DD4BF</color>
+
+    <!-- Exam answer states -->
+    <color name="answer_answered">#FF4ADE80</color>
+    <color name="answer_unanswered">#FF64748B</color>
+    <color name="answer_current">#FF6E9CEB</color>
+    <color name="answer_bookmarked">#FFFBBF24</color>
+    <color name="answer_selected">#FF1D3252</color>
+    <color name="answer_correct">#FF143524</color>
+    <color name="answer_wrong">#FF3F1D22</color>
+    <color name="answer_neutral_bg">#FF1E2838</color>
+
+    <!-- Bottom Nav -->
+    <color name="nav_selected">#FF6E9CEB</color>
+    <color name="nav_unselected">#FF8A97AB</color>
+
+    <!-- Question format & admission tier badges -->
+    <color name="badge_tf_bg">#FF143330</color>
+    <color name="badge_tf_text">#FF5EEAD4</color>
+    <color name="badge_sc_bg">#FF1B2E4B</color>
+    <color name="badge_sc_text">#FFA8C7FA</color>
+    <color name="badge_match_bg">#FF3B2814</color>
+    <color name="badge_match_text">#FFFCD34D</color>
+    <color name="badge_sa_bg">#FF143524</color>
+    <color name="badge_sa_text">#FF86EFAC</color>
+    <color name="chip_choice_bg">#FF162C42</color>
+    <color name="chip_choice_text">#FF7DD3FC</color>
+    <color name="tier_safe_bg">#FF143326</color>
+    <color name="tier_fit_bg">#FF382B14</color>
+    <color name="tier_risk_bg">#FF3B1B1E</color>
+
+    <!-- Suggestion item colors -->
+    <color name="math_icon_bg">#FF1B2E4B</color>
+    <color name="math_icon_tint">#FFA8C7FA</color>
+    <color name="english_icon_bg">#FF3B1B1E</color>
+    <color name="english_icon_tint">#FFFCA5A5</color>
+
+    <!-- High-contrast Profile/Timer badges & danger button (WCAG AA/AAA Dark Mode) -->
+    <color name="badge_warning_bg">#FFFBBF24</color>
+    <color name="badge_warning_text">#FF1C1917</color>
+    <color name="badge_success_bg">#FF14532D</color>
+    <color name="badge_success_text">#FFDCFCE7</color>
+    <color name="badge_role_bg">#FF1D3252</color>
+    <color name="badge_role_text">#FFDBEAFE</color>
+    <color name="btn_danger_bg">#FFDC2626</color>
+</resources>

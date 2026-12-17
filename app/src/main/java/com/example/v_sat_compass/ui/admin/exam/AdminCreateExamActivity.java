@@ -16,6 +16,7 @@ import com.example.v_sat_compass.data.model.SubjectResponse;
 import com.example.v_sat_compass.data.model.admin.AdminExamCreateRequest;
 import com.example.v_sat_compass.data.repository.Resource;
 import com.example.v_sat_compass.databinding.ActivityAdminCreateExamBinding;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -51,6 +52,7 @@ public class AdminCreateExamActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityAdminCreateExamBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
         viewModel = new ViewModelProvider(this).get(AdminExamViewModel.class);
 

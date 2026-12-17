@@ -9,8 +9,12 @@ import static org.junit.Assert.assertTrue;
 import com.example.v_sat_compass.data.model.ApiResponse;
 import com.example.v_sat_compass.data.model.ExamSession;
 import com.example.v_sat_compass.data.model.Question;
+import com.example.v_sat_compass.data.model.session.AudioPlayResponse;
 import com.example.v_sat_compass.data.model.session.SessionAnswerKeysResponse;
 import com.example.v_sat_compass.data.model.session.SessionQuestionContentResponse;
+
+import java.util.Collections;
+import java.util.Map;
 
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -127,6 +131,30 @@ public class ExamApiContractTest {
         assertEquals(Long.valueOf(41L), session.getVariantId());
         assertEquals("101", session.getVariantCode());
         assertNull(session.getScore());
+    }
+
+    @Test
+    public void audioPlaysEndpoints_getAndRecordMatchBackendContract() throws Exception {
+        enqueueData("{\"g:12\":1}");
+        Response<ApiResponse<Map<String, Integer>>> getResp = api.getAudioPlayCounts(7L).execute();
+        RecordedRequest getReq = server.takeRequest();
+        assertTrue(getResp.isSuccessful());
+        assertEquals("GET", getReq.getMethod());
+        assertEquals("/api/v1/sessions/7/audio-plays", getReq.getPath());
+        assertEquals(Integer.valueOf(1), getResp.body().getData().get("g:12"));
+
+        enqueueData("{\"audioKey\":\"g:12\",\"playCount\":2,\"maxPlays\":2,\"allowed\":true,"
+                + "\"audioUrl\":\"https://cdn.vsatcompass.vn/audio/12.mp3\",\"expiresInSeconds\":300}");
+        Response<ApiResponse<AudioPlayResponse>> postResp = api.recordAudioPlay(
+                7L, Collections.singletonMap("audioKey", "g:12")).execute();
+        RecordedRequest postReq = server.takeRequest();
+        assertTrue(postResp.isSuccessful());
+        assertEquals("POST", postReq.getMethod());
+        assertEquals("/api/v1/sessions/7/audio-plays", postReq.getPath());
+        assertTrue(postReq.getBody().readUtf8().contains("\"audioKey\":\"g:12\""));
+        assertEquals(2, postResp.body().getData().getPlayCount());
+        assertEquals(2, postResp.body().getData().getMaxPlays());
+        assertEquals("https://cdn.vsatcompass.vn/audio/12.mp3", postResp.body().getData().getAudioUrl());
     }
 
     private void enqueueData(String dataJson) {

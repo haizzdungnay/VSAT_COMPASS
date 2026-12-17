@@ -76,17 +76,24 @@ public class ExamFragment extends Fragment {
         binding.chipEnglish.setOnClickListener(v -> selectChip("Tiếng Anh"));
         binding.chipPhysics.setOnClickListener(v -> selectChip("Vật lí"));
         binding.chipChemistry.setOnClickListener(v -> selectChip("Hóa học"));
+        binding.chipBiology.setOnClickListener(v -> selectChip("Sinh học"));
+        binding.chipHistory.setOnClickListener(v -> selectChip("Lịch sử"));
+        binding.chipGeography.setOnClickListener(v -> selectChip("Địa lí"));
+        binding.chipLiterature.setOnClickListener(v -> selectChip("Ngữ văn"));
     }
 
     private void selectChip(String subject) {
         selectedSubject = subject;
 
-        // Reset all chips to unselected style
         updateChipStyle(binding.chipAll, subject == null);
         updateChipStyle(binding.chipMath, "Toán".equals(subject));
         updateChipStyle(binding.chipEnglish, "Tiếng Anh".equals(subject));
         updateChipStyle(binding.chipPhysics, "Vật lí".equals(subject));
         updateChipStyle(binding.chipChemistry, "Hóa học".equals(subject));
+        updateChipStyle(binding.chipBiology, "Sinh học".equals(subject));
+        updateChipStyle(binding.chipHistory, "Lịch sử".equals(subject));
+        updateChipStyle(binding.chipGeography, "Địa lí".equals(subject));
+        updateChipStyle(binding.chipLiterature, "Ngữ văn".equals(subject));
 
         applyFilters();
     }
@@ -117,13 +124,23 @@ public class ExamFragment extends Fragment {
         });
     }
 
+    private boolean matchesSubject(String examSubject, String filter) {
+        if (filter == null) return true;
+        if (examSubject == null) return false;
+        String normExam = examSubject.toLowerCase(java.util.Locale.ROOT)
+                .replace("lý", "lí")
+                .replace("hoá", "hóa");
+        String normFilter = filter.toLowerCase(java.util.Locale.ROOT)
+                .replace("lý", "lí")
+                .replace("hoá", "hóa");
+        return normExam.contains(normFilter);
+    }
+
     private void applyFilters() {
         List<Exam> filtered = new ArrayList<>();
         for (Exam exam : allExams) {
-            // Subject filter
-            boolean subjectMatch = selectedSubject == null ||
-                    (exam.getSubjectName() != null &&
-                            exam.getSubjectName().toLowerCase().contains(selectedSubject.toLowerCase()));
+            if (exam == null || exam.getTotalQuestions() <= 0) continue;
+            boolean subjectMatch = matchesSubject(exam.getSubjectName(), selectedSubject);
 
             // Search filter
             boolean searchMatch = searchQuery.isEmpty() ||
@@ -200,13 +217,24 @@ public class ExamFragment extends Fragment {
         intent.putExtra("exam_title", exam.getTitle());
         intent.putExtra("exam_description", exam.getDescription());
         intent.putExtra("exam_subject", exam.getSubjectName());
+        intent.putExtra("exam_difficulty", exam.getDifficulty());
         intent.putExtra("total_questions", exam.getTotalQuestions());
         intent.putExtra("duration_minutes", exam.getDurationMinutes());
+        intent.putExtra("exam_pricing_type", exam.getPricingType());
+        if (exam.getPrice() != null) {
+            intent.putExtra("exam_price", exam.getPrice());
+        }
+        if (exam.getHasAccess() != null) {
+            intent.putExtra("exam_has_access", exam.getHasAccess());
+        }
+        if (exam.getExamMode() != null) {
+            intent.putExtra("exam_mode", exam.getExamMode());
+        }
         startActivity(intent);
     }
 
     private void downloadExam(Exam exam) {
-        if (exam == null || exam.getId() == null || !isFreeExam(exam)) {
+        if (exam == null || exam.getId() == null || !exam.isAccessible()) {
             return;
         }
         long examId = exam.getId();
@@ -217,7 +245,7 @@ public class ExamFragment extends Fragment {
                 if (binding == null) return;
                 adapter.setDownloading(examId, false);
                 refreshDownloadedStates();
-                Toast.makeText(requireContext(), "Da tai de offline", Toast.LENGTH_SHORT).show();
+                Toast.makeText(requireContext(), R.string.exam_downloaded_success, Toast.LENGTH_SHORT).show();
             }
 
             @Override
@@ -241,11 +269,6 @@ public class ExamFragment extends Fragment {
             if (binding == null) return;
             adapter.setDownloadedExamIds(new java.util.HashSet<>(ids));
         });
-    }
-
-    private boolean isFreeExam(Exam exam) {
-        String pricingType = exam.getPricingType();
-        return pricingType == null || "FREE".equalsIgnoreCase(pricingType);
     }
 
     @Override

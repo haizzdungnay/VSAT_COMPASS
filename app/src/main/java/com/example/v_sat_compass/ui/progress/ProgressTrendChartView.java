@@ -7,11 +7,16 @@ import android.graphics.Paint;
 import android.util.AttributeSet;
 import android.view.View;
 
+import androidx.core.content.ContextCompat;
+
+import com.example.v_sat_compass.R;
+import com.example.v_sat_compass.data.model.ScoreConstants;
+
 import java.util.ArrayList;
 import java.util.List;
 
 public class ProgressTrendChartView extends View {
-    private static final int MAX_SCORE = 1200;
+    private static final int MAX_SCORE = ScoreConstants.VSAT_MAX_SCORE;
 
     private final Paint axisPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -42,16 +47,16 @@ public class ProgressTrendChartView extends View {
     }
 
     private void init() {
-        axisPaint.setColor(Color.rgb(117, 117, 117));
+        axisPaint.setColor(ContextCompat.getColor(getContext(), R.color.text_secondary));
         axisPaint.setStrokeWidth(dp(1));
-        gridPaint.setColor(Color.rgb(230, 230, 238));
+        gridPaint.setColor(ContextCompat.getColor(getContext(), R.color.divider));
         gridPaint.setStrokeWidth(dp(1));
-        linePaint.setColor(Color.rgb(74, 58, 186));
+        linePaint.setColor(ContextCompat.getColor(getContext(), R.color.primary));
         linePaint.setStrokeWidth(dp(3));
         linePaint.setStyle(Paint.Style.STROKE);
-        pointPaint.setColor(Color.rgb(39, 174, 96));
+        pointPaint.setColor(ContextCompat.getColor(getContext(), R.color.success));
         pointPaint.setStyle(Paint.Style.FILL);
-        textPaint.setColor(Color.rgb(117, 117, 117));
+        textPaint.setColor(ContextCompat.getColor(getContext(), R.color.text_secondary));
         textPaint.setTextSize(dp(11));
     }
 
@@ -67,7 +72,7 @@ public class ProgressTrendChartView extends View {
 
         drawGrid(canvas, left, right, top, bottom);
         if (scores.size() < 2) {
-            canvas.drawText("Need 2 exams", left + dp(8), (top + bottom) / 2f, textPaint);
+            canvas.drawText("Cần ít nhất 2 bài thi", left + dp(8), (top + bottom) / 2f, textPaint);
             return;
         }
 
@@ -93,8 +98,8 @@ public class ProgressTrendChartView extends View {
             canvas.drawText(String.valueOf(label), dp(2), y + dp(4), textPaint);
         }
         canvas.drawLine(left, top, left, bottom, axisPaint);
-        canvas.drawText("old", left, bottom + dp(20), textPaint);
-        canvas.drawText("new", right - dp(24), bottom + dp(20), textPaint);
+        canvas.drawText("Cũ", left, bottom + dp(20), textPaint);
+        canvas.drawText("Mới", right - dp(24), bottom + dp(20), textPaint);
     }
 
     private int clampScore(int score) {

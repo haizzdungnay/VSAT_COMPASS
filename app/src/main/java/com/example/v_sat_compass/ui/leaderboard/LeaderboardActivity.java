@@ -5,6 +5,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -15,6 +16,7 @@ import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.model.LeaderboardEntry;
 import com.example.v_sat_compass.data.model.LeaderboardMe;
 import com.example.v_sat_compass.data.repository.LeaderboardRepository;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 import com.example.v_sat_compass.util.UserRoleHelper;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -45,22 +47,33 @@ public class LeaderboardActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(buildView());
+        View rootView = buildView();
+        setContentView(rootView);
+        UiInsetsHelper.applyEdgeToEdge(this, rootView);
         wireOptInListener();
         loadMyStatus();
         loadTop();
     }
 
-    private LinearLayout buildView() {
+    private View buildView() {
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setBackgroundColor(ContextCompat.getColor(this, R.color.background));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(ContextCompat.getColor(this, R.color.background));
         root.setPadding(dp(16), dp(16), dp(16), dp(16));
+        scrollView.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 
         // Header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        headerLp.bottomMargin = dp(12);
+        header.setLayoutParams(headerLp);
         root.addView(header);
 
         TextView title = new TextView(this);
@@ -72,7 +85,7 @@ public class LeaderboardActivity extends AppCompatActivity {
         header.addView(title);
 
         MaterialButton close = new MaterialButton(this);
-        close.setText(R.string.detail_btn_cancel);
+        close.setText(R.string.btn_close);
         close.setOnClickListener(v -> finish());
         header.addView(close);
 
@@ -101,12 +114,12 @@ public class LeaderboardActivity extends AppCompatActivity {
         listContainer.setLayoutParams(listLp);
         root.addView(listContainer);
 
-        return root;
+        return scrollView;
     }
 
     private View buildOptInCard() {
         MaterialCardView card = new MaterialCardView(this);
-        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.white));
+        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
         card.setRadius(dp(10));
         card.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -160,6 +173,7 @@ public class LeaderboardActivity extends AppCompatActivity {
             repository.setOptIn(checked, new LeaderboardRepository.MeCallback() {
                 @Override
                 public void onSuccess(LeaderboardMe me) {
+                    if (isFinishing() || isDestroyed()) return;
                     button.setEnabled(true);
                     applyMe(me, /* refreshList= */ true);
                     Toast.makeText(LeaderboardActivity.this,
@@ -168,6 +182,7 @@ public class LeaderboardActivity extends AppCompatActivity {
 
                 @Override
                 public void onError(String message) {
+                    if (isFinishing() || isDestroyed()) return;
                     button.setEnabled(true);
                     // Revert toggle
                     syncingFromServer = true;
@@ -183,6 +198,7 @@ public class LeaderboardActivity extends AppCompatActivity {
         repository.getMe(new LeaderboardRepository.MeCallback() {
             @Override
             public void onSuccess(LeaderboardMe me) {
+                if (isFinishing() || isDestroyed()) return;
                 applyMe(me, /* refreshList= */ false);
             }
 
@@ -212,11 +228,13 @@ public class LeaderboardActivity extends AppCompatActivity {
         repository.getTop(DEFAULT_LIMIT, new LeaderboardRepository.EntriesCallback() {
             @Override
             public void onSuccess(List<LeaderboardEntry> entries) {
+                if (isFinishing() || isDestroyed()) return;
                 renderEntries(entries);
             }
 
             @Override
             public void onError(String message) {
+                if (isFinishing() || isDestroyed()) return;
                 Toast.makeText(LeaderboardActivity.this,
                         R.string.leaderboard_load_error, Toast.LENGTH_SHORT).show();
                 renderEntries(java.util.Collections.emptyList());
@@ -237,7 +255,7 @@ public class LeaderboardActivity extends AppCompatActivity {
 
     private MaterialCardView buildEntryCard(LeaderboardEntry entry, long currentUserId) {
         MaterialCardView card = new MaterialCardView(this);
-        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.white));
+        card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
         card.setRadius(dp(10));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -278,7 +296,7 @@ public class LeaderboardActivity extends AppCompatActivity {
         col.addView(name);
 
         TextView meta = new TextView(this);
-        meta.setText(String.format(Locale.US, "%d bai", entry.getExamCount()));
+        meta.setText(getString(R.string.leaderboard_exams_format, entry.getExamCount()));
         meta.setTextSize(12);
         meta.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
         col.addView(meta);

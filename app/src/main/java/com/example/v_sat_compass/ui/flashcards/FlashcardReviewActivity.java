@@ -6,11 +6,13 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.model.Flashcard;
 import com.example.v_sat_compass.data.repository.FlashcardRepository;
 import com.example.v_sat_compass.data.repository.FlashcardScheduler;
 import com.example.v_sat_compass.data.repository.GamificationRepository;
 import com.example.v_sat_compass.databinding.ActivityFlashcardReviewBinding;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,6 +28,7 @@ public class FlashcardReviewActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityFlashcardReviewBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
         binding.tvBack.setOnClickListener(v -> finish());
         binding.cardFlashcard.setOnClickListener(v -> flipCard());
@@ -56,7 +59,7 @@ public class FlashcardReviewActivity extends AppCompatActivity {
         showingBack = false;
         Flashcard card = dueCards.get(currentIndex);
         binding.tvDeck.setText(card.getSubject() + " / " + card.getDeck());
-        binding.tvSideLabel.setText("FRONT");
+        binding.tvSideLabel.setText(R.string.flashcard_side_front);
         binding.tvCardText.setText(card.getFront());
     }
 
@@ -64,7 +67,7 @@ public class FlashcardReviewActivity extends AppCompatActivity {
         if (currentIndex >= dueCards.size()) return;
         showingBack = !showingBack;
         Flashcard card = dueCards.get(currentIndex);
-        binding.tvSideLabel.setText(showingBack ? "BACK" : "FRONT");
+        binding.tvSideLabel.setText(showingBack ? R.string.flashcard_side_back : R.string.flashcard_side_front);
         binding.tvCardText.setText(showingBack ? card.getBack() : card.getFront());
     }
 
@@ -74,7 +77,7 @@ public class FlashcardReviewActivity extends AppCompatActivity {
         FlashcardRepository.getInstance().review(this, card, rating, () -> {
             GamificationRepository.getInstance().recordFlashcardReviewed(this);
             if (rating == FlashcardScheduler.Rating.AGAIN) {
-                Toast.makeText(this, "Again: returns in about 10 minutes", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, R.string.flashcard_again_toast, Toast.LENGTH_SHORT).show();
             }
             currentIndex += 1;
             renderCurrent();

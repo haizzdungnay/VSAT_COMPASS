@@ -14,18 +14,21 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@color/white"
+            android:background="@color/surface"
             android:elevation="2dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:padding="16dp">
 
-            <ImageView
-                android:id="@+id/btnBack"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:src="@drawable/ic_back"
-                android:contentDescription="Back" />
+        <ImageView
+            android:id="@+id/btnBack"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:padding="12dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_back"
+            android:tint="@color/text_primary"
+            android:contentDescription="@string/cd_back" />
 
             <TextView
                 android:layout_width="0dp"
@@ -38,8 +41,8 @@
                 android:textStyle="bold" />
 
             <View
-                android:layout_width="24dp"
-                android:layout_height="24dp" />
+                android:layout_width="48dp"
+                android:layout_height="48dp" />
         </LinearLayout>
 
         <!-- Score circle + stats -->
@@ -75,7 +78,7 @@
                         android:id="@+id/tvScore"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="820"
+                        android:text="120"
                         android:textColor="@color/primary"
                         android:textSize="36sp"
                         android:textStyle="bold" />
@@ -84,7 +87,7 @@
                         android:id="@+id/tvScoreMax"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="/1200"
+                        android:text="/150"
                         android:textColor="@color/text_secondary"
                         android:textSize="14sp" />
 
@@ -178,6 +181,7 @@
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="16dp"
             android:layout_marginTop="8dp"
+            app:cardBackgroundColor="@color/card_background"
             app:cardCornerRadius="12dp"
             app:cardElevation="1dp">
 
@@ -219,7 +223,7 @@
                     android:layout_marginTop="6dp"
                     android:max="100"
                     android:progress="90"
-                    android:progressDrawable="@drawable/progress_purple" />
+                    android:progressDrawable="@drawable/progress_primary" />
 
                 <!-- Lí -->
                 <LinearLayout
@@ -253,7 +257,7 @@
                     android:layout_marginTop="6dp"
                     android:max="100"
                     android:progress="70"
-                    android:progressDrawable="@drawable/progress_purple" />
+                    android:progressDrawable="@drawable/progress_primary" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -273,6 +277,7 @@
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="16dp"
             android:layout_marginTop="8dp"
+            app:cardBackgroundColor="@color/card_background"
             app:cardCornerRadius="12dp"
             app:cardElevation="1dp">
 
@@ -340,7 +345,7 @@
                     android:layout_marginTop="4dp"
                     android:max="100"
                     android:progress="60"
-                    android:progressDrawable="@drawable/progress_purple" />
+                    android:progressDrawable="@drawable/progress_primary" />
 
                 <!-- Topic 3 -->
                 <LinearLayout
@@ -370,7 +375,7 @@
                     android:layout_marginTop="4dp"
                     android:max="100"
                     android:progress="65"
-                    android:progressDrawable="@drawable/progress_purple" />
+                    android:progressDrawable="@drawable/progress_primary" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -447,7 +452,7 @@
             android:text="Dự đoán trúng tuyển ĐH (V-SAT)"
             android:textAllCaps="false"
             android:textSize="16sp"
-            android:backgroundTint="#0D9488"
+            android:backgroundTint="@color/teal_accent"
             app:cornerRadius="12dp" />
 
         <com.google.android.material.button.MaterialButton

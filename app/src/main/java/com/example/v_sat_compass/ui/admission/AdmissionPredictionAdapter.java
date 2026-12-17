@@ -1,6 +1,6 @@
 package com.example.v_sat_compass.ui.admission;
 
-import android.graphics.Color;
+import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.v_sat_compass.R;
@@ -87,29 +88,33 @@ public class AdmissionPredictionAdapter extends RecyclerView.Adapter<AdmissionPr
             String deltaStr = (delta >= 0 ? "+" : "") + String.format(Locale.getDefault(), "%.1f", delta);
             tvDelta.setText(deltaStr);
 
+            Context ctx = itemView.getContext();
             Tier tier = item.getTier();
             if (tier == Tier.SAFE) {
+                int c = ContextCompat.getColor(ctx, R.color.success);
                 tvTierBadge.setText("SAFE - An toàn");
-                tvTierBadge.setTextColor(Color.parseColor("#27AE60"));
-                tvDelta.setTextColor(Color.parseColor("#27AE60"));
+                tvTierBadge.setTextColor(c);
+                tvDelta.setTextColor(c);
                 GradientDrawable gd = new GradientDrawable();
-                gd.setColor(Color.parseColor("#E8F8F5"));
+                gd.setColor(ContextCompat.getColor(ctx, R.color.tier_safe_bg));
                 gd.setCornerRadius(12f);
                 tvTierBadge.setBackground(gd);
             } else if (tier == Tier.FIT) {
+                int c = ContextCompat.getColor(ctx, R.color.warning);
                 tvTierBadge.setText("FIT - Vừa sức");
-                tvTierBadge.setTextColor(Color.parseColor("#F39C12"));
-                tvDelta.setTextColor(Color.parseColor("#F39C12"));
+                tvTierBadge.setTextColor(c);
+                tvDelta.setTextColor(c);
                 GradientDrawable gd = new GradientDrawable();
-                gd.setColor(Color.parseColor("#FEF9E7"));
+                gd.setColor(ContextCompat.getColor(ctx, R.color.tier_fit_bg));
                 gd.setCornerRadius(12f);
                 tvTierBadge.setBackground(gd);
             } else {
+                int c = ContextCompat.getColor(ctx, R.color.error);
                 tvTierBadge.setText("RISK - Rủi ro");
-                tvTierBadge.setTextColor(Color.parseColor("#E74C3C"));
-                tvDelta.setTextColor(Color.parseColor("#E74C3C"));
+                tvTierBadge.setTextColor(c);
+                tvDelta.setTextColor(c);
                 GradientDrawable gd = new GradientDrawable();
-                gd.setColor(Color.parseColor("#FDEDEC"));
+                gd.setColor(ContextCompat.getColor(ctx, R.color.tier_risk_bg));
                 gd.setCornerRadius(12f);
                 tvTierBadge.setBackground(gd);
             }

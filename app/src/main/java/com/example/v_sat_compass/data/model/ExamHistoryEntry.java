@@ -28,7 +28,7 @@ public class ExamHistoryEntry {
     private int correctCount;
 
     @SerializedName("score")
-    private int score;          // V-SAT 1200 thang điểm
+    private int score;          // V-SAT thang điểm 150 / môn
 
     @SerializedName("time_spent_seconds")
     private long timeSpentSeconds;
@@ -51,7 +51,7 @@ public class ExamHistoryEntry {
         this.subject = subject != null ? subject : "Chung";
         this.totalQuestions = totalQuestions;
         this.correctCount = correctCount;
-        this.score = (int) (scorePercent * ScoreConstants.PERCENT_TO_VSAT);
+        this.score = ScoreConstants.toVsatScore(scorePercent);
         this.timeSpentSeconds = timeSpentSeconds;
         this.submittedAtMillis = System.currentTimeMillis();
         this.selectedAnswersJson = selectedAnswersJson != null ? selectedAnswersJson : "{}";

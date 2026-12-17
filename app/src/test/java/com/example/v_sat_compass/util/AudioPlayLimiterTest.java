@@ -121,4 +121,25 @@ public class AudioPlayLimiterTest {
         byte[] corrupted = new byte[]{ 'B', 'A', 'D', '!', 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34 };
         OfflineExamRepository.decryptMediaBytes(corrupted);
     }
+
+    @Test
+    public void testResumeOnlyAllowedWhenExplicitlyPausedForSameGroup_preventsUnlimitedReplayAfterCompletion() {
+        long groupId = 77L;
+        // Play 1 starts, then paused mid-playback -> allowed to resume without consuming play 2
+        assertTrue(limiter.recordPlay(groupId));
+        assertTrue(limiter.canResumePausedPlayback(true, true, groupId, groupId));
+
+        // Different group cannot resume groupId's player
+        assertFalse(limiter.canResumePausedPlayback(true, true, groupId, 88L));
+
+        // After completion, isPaused=false and player is released/null -> MUST NOT resume
+        assertFalse(limiter.canResumePausedPlayback(true, false, groupId, groupId));
+        assertFalse(limiter.canResumePausedPlayback(false, true, groupId, groupId));
+        assertFalse(limiter.canResumePausedPlayback(false, false, null, groupId));
+
+        // Play 2 consumes final play; play 3 must be rejected and cannot bypass via resume
+        assertTrue(limiter.recordPlay(groupId));
+        assertFalse(limiter.canPlay(groupId));
+        assertFalse(limiter.canResumePausedPlayback(false, false, null, groupId));
+    }
 }

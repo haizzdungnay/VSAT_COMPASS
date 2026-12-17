@@ -2,15 +2,20 @@ package com.example.v_sat_compass.ui.exam.session;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Color;
+import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.CountDownTimer;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
@@ -27,31 +32,40 @@ import com.example.v_sat_compass.data.model.Exam;
 import com.example.v_sat_compass.data.model.ExamHistoryEntry;
 import com.example.v_sat_compass.data.model.ExamSession;
 import com.example.v_sat_compass.data.model.Question;
+import com.example.v_sat_compass.data.model.QuestionGroup;
+import com.example.v_sat_compass.data.model.proctoring.ProctoringViolationType;
+import com.example.v_sat_compass.data.model.session.AudioPlayResponse;
 import com.example.v_sat_compass.data.model.session.QuestionOptionContentResponse;
 import com.example.v_sat_compass.data.model.session.SessionQuestionContentResponse;
-import com.example.v_sat_compass.data.model.proctoring.ProctoringViolationType;
 import com.example.v_sat_compass.data.repository.ExamHistoryRepository;
 import com.example.v_sat_compass.data.repository.GamificationRepository;
 import com.example.v_sat_compass.data.repository.OfflineExamRepository;
 import com.example.v_sat_compass.data.repository.OfflineExamSyncRepository;
 import com.example.v_sat_compass.data.repository.SessionContentRepository;
-import com.example.v_sat_compass.data.model.QuestionGroup;
 import com.example.v_sat_compass.databinding.ActivityExamSessionBinding;
 import com.example.v_sat_compass.util.AudioPlayLimiter;
+import com.example.v_sat_compass.util.AvatarLoader;
+import com.example.v_sat_compass.util.KaTeXHelper;
 import com.example.v_sat_compass.util.ProctoringMonitor;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 import com.example.v_sat_compass.util.UserRoleHelper;
 import com.google.android.material.card.MaterialCardView;
 import com.google.gson.Gson;
-import android.media.MediaPlayer;
+import com.google.gson.reflect.TypeToken;
 
+import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import okhttp3.ResponseBody;
+import org.json.JSONObject;
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
@@ -61,6 +75,23 @@ public class ExamSessionActivity extends AppCompatActivity {
     private static final String PREF_SESSION_PREFIX = "session_id_";
     private static final String PREF_QUESTION_IDS_PREFIX = "question_ids_";
     private static final String PREF_QUESTIONS_PREFIX = "questions_";
+    private static final String PREF_ANSWER_PAYLOADS_PREFIX = "answer_payloads_";
+
+    private static final String STATE_REMAINING_TIME_MS = "state_remaining_time_ms";
+    private static final String STATE_SESSION_START_MS = "state_session_start_ms";
+    private static final String STATE_CURRENT_INDEX = "state_current_index";
+    private static final String STATE_SESSION_ID = "state_session_id";
+    private static final String STATE_HAS_REMOTE_SESSION = "state_has_remote_session";
+    private static final String STATE_OFFLINE_DOWNLOADED = "state_offline_downloaded";
+    private static final String STATE_VARIANT_CODE = "state_variant_code";
+    private static final String STATE_TOTAL_QUESTIONS = "state_total_questions";
+    private static final String STATE_QUESTION_IDS_JSON = "state_question_ids_json";
+    private static final String STATE_SELECTED_ANSWERS_JSON = "state_selected_answers_json";
+    private static final String STATE_SHORT_ANSWERS_JSON = "state_short_answers_json";
+    private static final String STATE_TF_ANSWERS_JSON = "state_tf_answers_json";
+    private static final String STATE_MATCHING_ANSWERS_JSON = "state_matching_answers_json";
+    private static final String STATE_BOOKMARKS_JSON = "state_bookmarks_json";
+    private static final String STATE_QUESTION_TIMES_JSON = "state_question_times_json";
 
     /**
      * Build a per-user pref key so cached backend session/question snapshots
@@ -102,13 +133,25 @@ public class ExamSessionActivity extends AppCompatActivity {
 
     private CountDownTimer timer;
     private long sessionStartMillis;
+    private long remainingTimeMillis = -1L;
+    private final Map<Long, Integer> questionTimeSpentSeconds = new HashMap<>();
+    private Long activeQuestionId;
+    private long activeQuestionEnteredAtMillis;
     private AudioPlayLimiter audioPlayLimiter;
     private MediaPlayer audioPlayer;
     private Long currentAudioGroupId = null;
     private boolean isAudioPlaying = false;
+    private boolean isAudioPaused = false;
+    private boolean audioRequestInFlight = false;
     private boolean lockTaskStarted = false;
     private long lockTaskStartTimestamp = 0L;
     private boolean sessionSubmitted = false;
+    private boolean submissionInProgress = false;
+
+    private static final long SHORT_ANSWER_DEBOUNCE_MS = 500L;
+    private final Handler shortAnswerDebounceHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingShortAnswerSyncRunnable;
+    private final ShortAnswerSyncHelper shortAnswerSyncHelper = new ShortAnswerSyncHelper();
 
     // Colors for option cards
     private int colorDefault;
@@ -124,15 +167,23 @@ public class ExamSessionActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityExamSessionBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                confirmExit();
+            }
+        });
 
         examApi = ApiClient.getClient().create(ExamApi.class);
         sessionContentRepository = new SessionContentRepository();
         offlineExamRepository = OfflineExamRepository.getInstance();
         audioPlayLimiter = new AudioPlayLimiter();
 
-        colorDefault = Color.WHITE;
+        colorDefault = ContextCompat.getColor(this, R.color.card_background);
         colorSelected = ContextCompat.getColor(this, R.color.answer_selected);
-        strokeDefault = ContextCompat.getColor(this, R.color.text_hint);
+        strokeDefault = ContextCompat.getColor(this, R.color.stroke_default);
         strokeSelected = ContextCompat.getColor(this, R.color.primary);
 
         examId = getIntent().getLongExtra("exam_id", 0);
@@ -143,7 +194,7 @@ public class ExamSessionActivity extends AppCompatActivity {
 
         String examMode = getIntent().getStringExtra("exam_mode");
         boolean isScheduledMock = "SCHEDULED_MOCK".equalsIgnoreCase(examMode)
-                || (examTitle != null && examTitle.toUpperCase().contains("SCHEDULED_MOCK"));
+                || (examTitle != null && examTitle.toUpperCase(Locale.ROOT).contains("SCHEDULED_MOCK"));
         proctoringMonitor = new ProctoringMonitor(isScheduledMock);
         if ((isScheduledMock || !com.example.v_sat_compass.BuildConfig.DEBUG) && getWindow() != null) {
             getWindow().setFlags(
@@ -160,9 +211,101 @@ public class ExamSessionActivity extends AppCompatActivity {
         binding.btnPrevious.setOnClickListener(v -> navigateQuestion(-1));
         binding.btnNext.setOnClickListener(v -> navigateQuestion(1));
         binding.btnGrid.setOnClickListener(v -> showQuestionGrid());
-        binding.btnBookmark.setOnClickListener(v -> toggleBookmark());
+        binding.btnBookmarkContainer.setOnClickListener(v -> toggleBookmark());
 
-        startSession();
+        if (savedInstanceState != null && restoreSessionState(savedInstanceState)) {
+            updateSyncStatus(hasRemoteSession);
+            if (hasRemoteSession && sessionId != null) {
+                syncAudioPlayCountsFromServer();
+            }
+            loadQuestion(currentIndex);
+            startTimer(remainingTimeMillis > 0L ? remainingTimeMillis : durationMinutes * 60 * 1000L);
+        } else {
+            startSession();
+        }
+    }
+
+    private boolean restoreSessionState(Bundle state) {
+        Gson gson = new Gson();
+        String qIdsJson = state.getString(STATE_QUESTION_IDS_JSON);
+        if (qIdsJson == null || qIdsJson.isEmpty()) return false;
+        try {
+            Type longListType = new TypeToken<ArrayList<Long>>() {}.getType();
+            List<Long> restoredIds = gson.fromJson(qIdsJson, longListType);
+            if (restoredIds == null || restoredIds.isEmpty()) return false;
+            questionIds.clear();
+            questionIds.addAll(restoredIds);
+
+            remainingTimeMillis = state.getLong(STATE_REMAINING_TIME_MS, durationMinutes * 60 * 1000L);
+            sessionStartMillis = state.getLong(STATE_SESSION_START_MS, System.currentTimeMillis());
+            currentIndex = Math.max(0, Math.min(questionIds.size() - 1, state.getInt(STATE_CURRENT_INDEX, 0)));
+            long restoredSessionId = state.getLong(STATE_SESSION_ID, -1L);
+            sessionId = restoredSessionId > 0L ? restoredSessionId : null;
+            hasRemoteSession = state.getBoolean(STATE_HAS_REMOTE_SESSION, false);
+            offlineDownloadedSession = state.getBoolean(STATE_OFFLINE_DOWNLOADED, false);
+            variantCode = state.getString(STATE_VARIANT_CODE);
+            totalQuestions = state.getInt(STATE_TOTAL_QUESTIONS, questionIds.size());
+
+            String selJson = state.getString(STATE_SELECTED_ANSWERS_JSON);
+            if (selJson != null) {
+                Map<Long, Long> map = gson.fromJson(selJson, new TypeToken<HashMap<Long, Long>>() {}.getType());
+                if (map != null) selectedAnswers.putAll(map);
+            }
+            String shortJson = state.getString(STATE_SHORT_ANSWERS_JSON);
+            if (shortJson != null) {
+                Map<Long, String> map = gson.fromJson(shortJson, new TypeToken<HashMap<Long, String>>() {}.getType());
+                if (map != null) shortAnswers.putAll(map);
+            }
+            shortAnswerSyncHelper.sanitizeRestoredState(shortAnswers, selectedAnswers);
+            String tfJson = state.getString(STATE_TF_ANSWERS_JSON);
+            if (tfJson != null) {
+                Map<Long, Map<String, Boolean>> map = gson.fromJson(
+                        tfJson, new TypeToken<HashMap<Long, HashMap<String, Boolean>>>() {}.getType());
+                if (map != null) trueFalseAnswers.putAll(map);
+            }
+            String matchJson = state.getString(STATE_MATCHING_ANSWERS_JSON);
+            if (matchJson != null) {
+                Map<Long, Map<String, String>> map = gson.fromJson(
+                        matchJson, new TypeToken<HashMap<Long, HashMap<String, String>>>() {}.getType());
+                if (map != null) matchingAnswers.putAll(map);
+            }
+            String bmJson = state.getString(STATE_BOOKMARKS_JSON);
+            if (bmJson != null) {
+                Set<Long> set = gson.fromJson(bmJson, new TypeToken<HashSet<Long>>() {}.getType());
+                if (set != null) bookmarkedQuestions.addAll(set);
+            }
+            String timesJson = state.getString(STATE_QUESTION_TIMES_JSON);
+            if (timesJson != null) {
+                Map<Long, Integer> map = gson.fromJson(timesJson, new TypeToken<HashMap<Long, Integer>>() {}.getType());
+                if (map != null) questionTimeSpentSeconds.putAll(map);
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        flushAllDirtyShortAnswers();
+        flushActiveQuestionTime();
+        Gson gson = new Gson();
+        outState.putLong(STATE_REMAINING_TIME_MS, remainingTimeMillis);
+        outState.putLong(STATE_SESSION_START_MS, sessionStartMillis);
+        outState.putInt(STATE_CURRENT_INDEX, currentIndex);
+        outState.putLong(STATE_SESSION_ID, sessionId != null ? sessionId : -1L);
+        outState.putBoolean(STATE_HAS_REMOTE_SESSION, hasRemoteSession);
+        outState.putBoolean(STATE_OFFLINE_DOWNLOADED, offlineDownloadedSession);
+        outState.putString(STATE_VARIANT_CODE, variantCode);
+        outState.putInt(STATE_TOTAL_QUESTIONS, totalQuestions);
+        outState.putString(STATE_QUESTION_IDS_JSON, gson.toJson(questionIds));
+        outState.putString(STATE_SELECTED_ANSWERS_JSON, gson.toJson(selectedAnswers));
+        outState.putString(STATE_SHORT_ANSWERS_JSON, gson.toJson(shortAnswers));
+        outState.putString(STATE_TF_ANSWERS_JSON, gson.toJson(trueFalseAnswers));
+        outState.putString(STATE_MATCHING_ANSWERS_JSON, gson.toJson(matchingAnswers));
+        outState.putString(STATE_BOOKMARKS_JSON, gson.toJson(bookmarkedQuestions));
+        outState.putString(STATE_QUESTION_TIMES_JSON, gson.toJson(questionTimeSpentSeconds));
     }
 
     private void startSession() {
@@ -190,6 +333,7 @@ public class ExamSessionActivity extends AppCompatActivity {
         examApi.startSession(body).enqueue(new Callback<ApiResponse<ExamSession>>() {
             @Override
             public void onResponse(Call<ApiResponse<ExamSession>> call, Response<ApiResponse<ExamSession>> response) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
                 if (response.isSuccessful() && response.body() != null
                         && response.body().isSuccess() && response.body().getData() != null) {
                     ExamSession session = response.body().getData();
@@ -197,6 +341,7 @@ public class ExamSessionActivity extends AppCompatActivity {
                     variantCode = session.getVariantCode();
                     hasRemoteSession = true;
                     updateSyncStatus(true);
+                    syncAudioPlayCountsFromServer();
                     questionIds.clear();
                     questionIds.addAll(session.getOrderedQuestionIds());
                     if (questionIds.isEmpty()) {
@@ -207,13 +352,15 @@ public class ExamSessionActivity extends AppCompatActivity {
                     loadQuestion(0);
                     startTimer();
                 } else {
-                    Toast.makeText(ExamSessionActivity.this, "Không thể bắt đầu bài thi", Toast.LENGTH_SHORT).show();
+                    String errMsg = extractApiErrorMessage(response, "Không thể bắt đầu bài thi");
+                    Toast.makeText(ExamSessionActivity.this, errMsg, Toast.LENGTH_LONG).show();
                     finish();
                 }
             }
 
             @Override
             public void onFailure(Call<ApiResponse<ExamSession>> call, Throwable t) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
                 startLocalSession();
             }
         });
@@ -227,6 +374,7 @@ public class ExamSessionActivity extends AppCompatActivity {
             @Override
             public void onResponse(Call<ApiResponse<ExamSession>> call,
                                    Response<ApiResponse<ExamSession>> response) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
                 if (response.isSuccessful() && response.body() != null
                         && response.body().isSuccess() && response.body().getData() != null) {
                     ExamSession session = response.body().getData();
@@ -234,6 +382,7 @@ public class ExamSessionActivity extends AppCompatActivity {
                     variantCode = session.getVariantCode();
                     hasRemoteSession = true;
                     updateSyncStatus(true);
+                    syncAudioPlayCountsFromServer();
                     questionIds.clear();
                     // Backend v0.10.2 returns orderedQuestionIds for content fetch order.
                     questionIds.addAll(session.getOrderedQuestionIds());
@@ -248,20 +397,23 @@ public class ExamSessionActivity extends AppCompatActivity {
                     loadQuestion(0);
                     startTimer();
                 } else {
-                    String bodyMsg = response.body() != null ? response.body().getMessage() : "null";
+                    String fallback = response.code() == 403
+                            ? "Đề thi này yêu cầu mở khóa trước khi làm bài"
+                            : getString(R.string.exam_start_backend_error);
+                    String errMsg = extractApiErrorMessage(response, fallback);
                     android.util.Log.w("ExamSession",
                             "startBackendContentSession failed code=" + response.code()
-                                    + " bodyMsg=" + bodyMsg);
-                    Toast.makeText(ExamSessionActivity.this,
-                            "Khong the bat dau bai thi backend", Toast.LENGTH_SHORT).show();
+                                    + " errMsg=" + errMsg);
+                    Toast.makeText(ExamSessionActivity.this, errMsg, Toast.LENGTH_LONG).show();
                     finish();
                 }
             }
 
             @Override
             public void onFailure(Call<ApiResponse<ExamSession>> call, Throwable t) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
                 Toast.makeText(ExamSessionActivity.this,
-                        "Khong the bat dau bai thi backend", Toast.LENGTH_SHORT).show();
+                        getString(R.string.exam_start_backend_error), Toast.LENGTH_SHORT).show();
                 finish();
             }
         });
@@ -290,6 +442,7 @@ public class ExamSessionActivity extends AppCompatActivity {
         examApi.startSession(body).enqueue(new Callback<ApiResponse<ExamSession>>() {
             @Override
             public void onResponse(Call<ApiResponse<ExamSession>> call, Response<ApiResponse<ExamSession>> response) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
                 if (response.isSuccessful() && response.body() != null
                         && response.body().isSuccess() && response.body().getData() != null) {
                     ExamSession remoteSession = response.body().getData();
@@ -304,6 +457,7 @@ public class ExamSessionActivity extends AppCompatActivity {
 
             @Override
             public void onFailure(Call<ApiResponse<ExamSession>> call, Throwable t) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
                 // Keep local-only exam flow when backend is unavailable.
                 updateSyncStatus(false);
             }
@@ -313,14 +467,70 @@ public class ExamSessionActivity extends AppCompatActivity {
     private void updateSyncStatus(boolean onlineSyncEnabled) {
         if (onlineSyncEnabled) {
             String statusText = (variantCode != null && !variantCode.trim().isEmpty())
-                    ? "Sync: online enabled  •  Mã đề " + variantCode.trim()
-                    : "Sync: online enabled";
+                    ? getString(R.string.sync_status_online_variant, variantCode.trim())
+                    : getString(R.string.sync_status_online);
             binding.tvSyncStatus.setText(statusText);
             binding.tvSyncStatus.setTextColor(ContextCompat.getColor(this, R.color.primary));
         } else {
-            binding.tvSyncStatus.setText("Sync: local-only");
+            binding.tvSyncStatus.setText(R.string.sync_status_offline);
             binding.tvSyncStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
         }
+    }
+
+    private void syncAudioPlayCountsFromServer() {
+        if (!hasRemoteSession || sessionId == null || offlineDownloadedSession) return;
+        examApi.getAudioPlayCounts(sessionId).enqueue(new Callback<ApiResponse<Map<String, Integer>>>() {
+            @Override
+            public void onResponse(Call<ApiResponse<Map<String, Integer>>> call,
+                                   Response<ApiResponse<Map<String, Integer>>> response) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                if (response.isSuccessful() && response.body() != null
+                        && response.body().isSuccess() && response.body().getData() != null) {
+                    Map<String, Integer> counts = response.body().getData();
+                    for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+                        String key = entry.getKey();
+                        Integer count = entry.getValue();
+                        if (key != null && key.startsWith("g:") && count != null) {
+                            try {
+                                long gId = Long.parseLong(key.substring(2));
+                                audioPlayLimiter.setPlayCount(gId, count);
+                            } catch (NumberFormatException ignored) {}
+                        }
+                    }
+                    if (currentAudioGroupId != null) {
+                        QuestionGroup activeGroup = currentBackendQuestion != null
+                                ? currentBackendQuestion.getQuestionGroup()
+                                : (currentQuestion != null ? currentQuestion.getQuestionGroup() : null);
+                        if (activeGroup != null) {
+                            updateAudioPlayerUI(currentAudioGroupId, activeGroup);
+                        }
+                    }
+                }
+            }
+
+            @Override
+            public void onFailure(Call<ApiResponse<Map<String, Integer>>> call, Throwable t) {
+                // Keep local counts on transient failure
+            }
+        });
+    }
+
+    private void flushActiveQuestionTime() {
+        if (activeQuestionId != null && activeQuestionEnteredAtMillis > 0L) {
+            long deltaMs = System.currentTimeMillis() - activeQuestionEnteredAtMillis;
+            if (deltaMs >= 1000L) {
+                int deltaSec = (int) (deltaMs / 1000L);
+                int prev = questionTimeSpentSeconds.getOrDefault(activeQuestionId, 0);
+                questionTimeSpentSeconds.put(activeQuestionId, prev + deltaSec);
+                activeQuestionEnteredAtMillis = System.currentTimeMillis();
+            }
+        }
+    }
+
+    private void enterQuestionTimer(Long questionId) {
+        flushActiveQuestionTime();
+        activeQuestionId = questionId;
+        activeQuestionEnteredAtMillis = System.currentTimeMillis();
     }
 
     private void loadExamDetailFromLocal() {
@@ -347,12 +557,12 @@ public class ExamSessionActivity extends AppCompatActivity {
     }
 
     private void loadExamDetailFromDownloadedAsync(boolean startTimerAfterLoad) {
-        binding.tvQuestionText.setText("Dang tai de offline...");
+        binding.tvQuestionText.setText(R.string.exam_loading_offline);
         binding.llOptions.removeAllViews();
         offlineExamRepository.loadQuestionIds(this, examId, downloadedQuestionIds -> {
             if (binding == null || isFinishing() || isDestroyed()) return;
             if (downloadedQuestionIds == null || downloadedQuestionIds.isEmpty()) {
-                showEmptyExamAndExit("De offline khong co cau hoi nao.");
+                showEmptyExamAndExit(getString(R.string.exam_empty_offline));
                 return;
             }
             questionIds.clear();
@@ -375,6 +585,7 @@ public class ExamSessionActivity extends AppCompatActivity {
 
         currentIndex = index;
         Long questionId = questionIds.get(index);
+        enterQuestionTimer(questionId);
 
         binding.tvQuestionNumber.setText("Câu " + (index + 1) + "/" + totalQuestions);
         int progressPercent = (int) (((index + 1) * 100.0) / totalQuestions);
@@ -413,12 +624,18 @@ public class ExamSessionActivity extends AppCompatActivity {
             return;
         }
 
+        final int expectedIndex = index;
         examApi.getSessionQuestion(sessionId, questionId).enqueue(new Callback<ApiResponse<Question>>() {
             @Override
             public void onResponse(Call<ApiResponse<Question>> call, Response<ApiResponse<Question>> response) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
                 if (response.isSuccessful() && response.body() != null && response.body().isSuccess()) {
-                    currentQuestion = response.body().getData();
-                    questionCache.put(questionId, currentQuestion); // cache for scoring
+                    Question loaded = response.body().getData();
+                    if (loaded != null) {
+                        questionCache.put(questionId, loaded); // cache for scoring
+                    }
+                    if (currentIndex != expectedIndex) return;
+                    currentQuestion = loaded;
                     displayQuestion(currentQuestion);
                     updateBookmarkIcon();
                 }
@@ -426,6 +643,8 @@ public class ExamSessionActivity extends AppCompatActivity {
 
             @Override
             public void onFailure(Call<ApiResponse<Question>> call, Throwable t) {
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                if (currentIndex != expectedIndex) return;
                 Question localQuestion = LocalExamDataSource.getInstance().getQuestion(ExamSessionActivity.this, questionId);
                 if (localQuestion != null) {
                     currentQuestion = localQuestion;
@@ -442,7 +661,7 @@ public class ExamSessionActivity extends AppCompatActivity {
     private void loadDownloadedQuestionAsync(int requestedIndex, Long questionId) {
         int generation = ++offlineQuestionLoadGeneration;
         currentQuestion = null;
-        binding.tvQuestionText.setText("Dang tai cau hoi offline...");
+        binding.tvQuestionText.setText(R.string.exam_loading_question_offline);
         binding.llOptions.removeAllViews();
         offlineExamRepository.loadQuestion(this, examId, questionId, localQuestion -> {
             if (binding == null || generation != offlineQuestionLoadGeneration
@@ -457,7 +676,7 @@ public class ExamSessionActivity extends AppCompatActivity {
                 displayQuestion(currentQuestion);
                 updateBookmarkIcon();
             } else {
-                Toast.makeText(this, "Khong tim thay cau hoi offline", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, R.string.exam_not_found_question_offline, Toast.LENGTH_SHORT).show();
             }
         });
     }
@@ -486,8 +705,8 @@ public class ExamSessionActivity extends AppCompatActivity {
     private void loadBackendQuestion(Long questionId) {
         currentQuestion = null;
         if (sessionId == null) {
-            Toast.makeText(this, "Khong co backend session", Toast.LENGTH_SHORT).show();
-            binding.tvQuestionText.setText("(Khong co backend session)");
+            Toast.makeText(this, R.string.exam_no_backend_session, Toast.LENGTH_SHORT).show();
+            binding.tvQuestionText.setText(R.string.exam_no_backend_session);
             return;
         }
 
@@ -500,28 +719,39 @@ public class ExamSessionActivity extends AppCompatActivity {
 
         android.util.Log.d("ExamSession",
                 "loadBackendQuestion sessionId=" + sessionId + " questionId=" + questionId);
+        final int expectedIndex = currentIndex;
         sessionContentRepository.getQuestion(sessionId, questionId,
                 new SessionContentRepository.RepositoryCallback<SessionQuestionContentResponse>() {
                     @Override
                     public void onSuccess(SessionQuestionContentResponse data) {
+                        if (data != null) {
+                            backendQuestionCache.put(questionId, data);
+                        }
+                        if (binding == null || isFinishing() || isDestroyed()) return;
+                        if (currentIndex != expectedIndex || currentIndex < 0
+                                || currentIndex >= questionIds.size()
+                                || !questionId.equals(questionIds.get(currentIndex))) {
+                            return;
+                        }
                         currentBackendQuestion = data;
-                        backendQuestionCache.put(questionId, data);
                         displayBackendQuestion(data);
                         updateBookmarkIcon();
                     }
 
                     @Override
                     public void onError(SessionContentRepository.SessionContentError error) {
+                        if (binding == null || isFinishing() || isDestroyed()) return;
+                        if (currentIndex != expectedIndex) return;
                         String message = error != null && error.getMessage() != null
                                 ? error.getMessage()
-                                : "Loi tai cau hoi backend";
+                                : getString(R.string.exam_load_question_error);
                         android.util.Log.w("ExamSession",
                                 "loadBackendQuestion failed q=" + questionId
                                         + " status=" + (error != null ? error.getStatusCode() : -1)
                                         + " code=" + (error != null ? error.getCode() : null)
                                         + " msg=" + message);
                         Toast.makeText(ExamSessionActivity.this, message, Toast.LENGTH_SHORT).show();
-                        binding.tvQuestionText.setText("(Loi tai cau hoi: " + message + ")");
+                        binding.tvQuestionText.setText("Lỗi tải câu hỏi: " + message);
                     }
                 });
     }
@@ -543,14 +773,14 @@ public class ExamSessionActivity extends AppCompatActivity {
         return "SINGLE_CHOICE";
     }
 
-    private View createFormatBadge(String title, int textColor, int bgColor) {
+    private View createFormatBadge(String title, int textColorRes, int bgColorRes) {
         TextView tv = new TextView(this);
         tv.setText(title);
         tv.setTextSize(12);
         tv.setTypeface(null, android.graphics.Typeface.BOLD);
-        tv.setTextColor(textColor);
+        tv.setTextColor(ContextCompat.getColor(this, textColorRes));
         android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
-        gd.setColor(bgColor);
+        gd.setColor(ContextCompat.getColor(this, bgColorRes));
         gd.setCornerRadius(dpToPx(6));
         tv.setBackground(gd);
         tv.setPadding(dpToPx(10), dpToPx(5), dpToPx(10), dpToPx(5));
@@ -564,7 +794,7 @@ public class ExamSessionActivity extends AppCompatActivity {
 
     private void renderTrueFalseWidget(Long questionId, List<Question.Option> opts) {
         binding.llOptions.addView(createFormatBadge(
-                "PHẦN 1: CÂU HỎI ĐÚNG / SAI (4 Ý)", 0xFF006064, 0xFFE0F7FA));
+                "PHẦN 1: CÂU HỎI ĐÚNG / SAI (4 Ý)", R.color.badge_tf_text, R.color.badge_tf_bg));
 
         Map<String, Boolean> currentTf = trueFalseAnswers.computeIfAbsent(questionId, k -> new HashMap<>());
         if (opts == null || opts.isEmpty()) return;
@@ -579,8 +809,8 @@ public class ExamSessionActivity extends AppCompatActivity {
             card.setRadius(dpToPx(8));
             card.setCardElevation(dpToPx(1));
             card.setStrokeWidth(dpToPx(1));
-            card.setStrokeColor(0xFFE0E0E0);
-            card.setCardBackgroundColor(Color.WHITE);
+            card.setStrokeColor(strokeDefault);
+            card.setCardBackgroundColor(colorDefault);
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -592,13 +822,10 @@ public class ExamSessionActivity extends AppCompatActivity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dpToPx(12), dpToPx(10), dpToPx(12), dpToPx(10));
 
-            TextView tvText = new TextView(this);
-            tvText.setText(label + ") " + (opt.getOptionText() != null ? opt.getOptionText() : ""));
-            tvText.setTextSize(13);
-            tvText.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-            LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            tvText.setLayoutParams(textLp);
-            row.addView(tvText);
+            String stmtText = label + ") " + (opt.getOptionText() != null ? opt.getOptionText() : "");
+            View contentView = KaTeXHelper.createOptionContentView(
+                    this, stmtText, 13, ContextCompat.getColor(this, R.color.text_primary), null);
+            row.addView(contentView);
 
             TextView btnDung = new TextView(this);
             btnDung.setText("Đúng");
@@ -606,14 +833,15 @@ public class ExamSessionActivity extends AppCompatActivity {
             btnDung.setGravity(Gravity.CENTER);
             btnDung.setTypeface(null, android.graphics.Typeface.BOLD);
             boolean isDung = Boolean.TRUE.equals(currentVal);
-            btnDung.setTextColor(isDung ? Color.WHITE : 0xFF2E7D32);
+            btnDung.setTextColor(ContextCompat.getColor(this, isDung ? R.color.white : R.color.success));
             android.graphics.drawable.GradientDrawable gdDung = new android.graphics.drawable.GradientDrawable();
-            gdDung.setColor(isDung ? 0xFF2E7D32 : 0xFFE8F5E9);
+            gdDung.setColor(ContextCompat.getColor(this, isDung ? R.color.success : R.color.answer_correct));
             gdDung.setCornerRadius(dpToPx(6));
             btnDung.setBackground(gdDung);
             btnDung.setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6));
             LinearLayout.LayoutParams dungLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            dungLp.leftMargin = dpToPx(6);
             dungLp.rightMargin = dpToPx(6);
             btnDung.setLayoutParams(dungLp);
             Long optId = opt.getId();
@@ -631,9 +859,9 @@ public class ExamSessionActivity extends AppCompatActivity {
             btnSai.setGravity(Gravity.CENTER);
             btnSai.setTypeface(null, android.graphics.Typeface.BOLD);
             boolean isSai = Boolean.FALSE.equals(currentVal);
-            btnSai.setTextColor(isSai ? Color.WHITE : 0xFFC62828);
+            btnSai.setTextColor(ContextCompat.getColor(this, isSai ? R.color.white : R.color.error));
             android.graphics.drawable.GradientDrawable gdSai = new android.graphics.drawable.GradientDrawable();
-            gdSai.setColor(isSai ? 0xFFC62828 : 0xFFFFEBEE);
+            gdSai.setColor(ContextCompat.getColor(this, isSai ? R.color.error : R.color.answer_wrong));
             gdSai.setCornerRadius(dpToPx(6));
             btnSai.setBackground(gdSai);
             btnSai.setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6));
@@ -652,7 +880,7 @@ public class ExamSessionActivity extends AppCompatActivity {
 
     private void renderBackendTrueFalseWidget(Long questionId, List<QuestionOptionContentResponse> opts) {
         binding.llOptions.addView(createFormatBadge(
-                "PHẦN 1: CÂU HỎI ĐÚNG / SAI (4 Ý)", 0xFF006064, 0xFFE0F7FA));
+                "PHẦN 1: CÂU HỎI ĐÚNG / SAI (4 Ý)", R.color.badge_tf_text, R.color.badge_tf_bg));
 
         Map<String, Boolean> currentTf = trueFalseAnswers.computeIfAbsent(questionId, k -> new HashMap<>());
         if (opts == null || opts.isEmpty()) return;
@@ -667,8 +895,8 @@ public class ExamSessionActivity extends AppCompatActivity {
             card.setRadius(dpToPx(8));
             card.setCardElevation(dpToPx(1));
             card.setStrokeWidth(dpToPx(1));
-            card.setStrokeColor(0xFFE0E0E0);
-            card.setCardBackgroundColor(Color.WHITE);
+            card.setStrokeColor(strokeDefault);
+            card.setCardBackgroundColor(colorDefault);
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -680,13 +908,10 @@ public class ExamSessionActivity extends AppCompatActivity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dpToPx(12), dpToPx(10), dpToPx(12), dpToPx(10));
 
-            TextView tvText = new TextView(this);
-            tvText.setText(label + ") " + (opt.getContent() != null ? opt.getContent() : ""));
-            tvText.setTextSize(13);
-            tvText.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-            LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            tvText.setLayoutParams(textLp);
-            row.addView(tvText);
+            String stmtText = label + ") " + (opt.getContent() != null ? opt.getContent() : "");
+            View contentView = KaTeXHelper.createOptionContentView(
+                    this, stmtText, 13, ContextCompat.getColor(this, R.color.text_primary), null);
+            row.addView(contentView);
 
             TextView btnDung = new TextView(this);
             btnDung.setText("Đúng");
@@ -694,14 +919,15 @@ public class ExamSessionActivity extends AppCompatActivity {
             btnDung.setGravity(Gravity.CENTER);
             btnDung.setTypeface(null, android.graphics.Typeface.BOLD);
             boolean isDung = Boolean.TRUE.equals(currentVal);
-            btnDung.setTextColor(isDung ? Color.WHITE : 0xFF2E7D32);
+            btnDung.setTextColor(ContextCompat.getColor(this, isDung ? R.color.white : R.color.success));
             android.graphics.drawable.GradientDrawable gdDung = new android.graphics.drawable.GradientDrawable();
-            gdDung.setColor(isDung ? 0xFF2E7D32 : 0xFFE8F5E9);
+            gdDung.setColor(ContextCompat.getColor(this, isDung ? R.color.success : R.color.answer_correct));
             gdDung.setCornerRadius(dpToPx(6));
             btnDung.setBackground(gdDung);
             btnDung.setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6));
             LinearLayout.LayoutParams dungLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            dungLp.leftMargin = dpToPx(6);
             dungLp.rightMargin = dpToPx(6);
             btnDung.setLayoutParams(dungLp);
             btnDung.setOnClickListener(v -> {
@@ -718,9 +944,9 @@ public class ExamSessionActivity extends AppCompatActivity {
             btnSai.setGravity(Gravity.CENTER);
             btnSai.setTypeface(null, android.graphics.Typeface.BOLD);
             boolean isSai = Boolean.FALSE.equals(currentVal);
-            btnSai.setTextColor(isSai ? Color.WHITE : 0xFFC62828);
+            btnSai.setTextColor(ContextCompat.getColor(this, isSai ? R.color.white : R.color.error));
             android.graphics.drawable.GradientDrawable gdSai = new android.graphics.drawable.GradientDrawable();
-            gdSai.setColor(isSai ? 0xFFC62828 : 0xFFFFEBEE);
+            gdSai.setColor(ContextCompat.getColor(this, isSai ? R.color.error : R.color.answer_wrong));
             gdSai.setCornerRadius(dpToPx(6));
             btnSai.setBackground(gdSai);
             btnSai.setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6));
@@ -743,7 +969,7 @@ public class ExamSessionActivity extends AppCompatActivity {
             List<Question.MatchingChoice> matchingChoices
     ) {
         binding.llOptions.addView(createFormatBadge(
-                "PHẦN 3: GHÉP HỢP (NỐI CẶP)", 0xFFE65100, 0xFFFFF3E0));
+                "PHẦN 3: GHÉP HỢP (NỐI CẶP)", R.color.badge_match_text, R.color.badge_match_bg));
 
         List<String> choiceKeys = resolveMatchingChoiceKeys(matchingChoices);
         renderMatchingChoicesLegend(matchingChoices);
@@ -760,8 +986,8 @@ public class ExamSessionActivity extends AppCompatActivity {
             card.setRadius(dpToPx(8));
             card.setCardElevation(dpToPx(1));
             card.setStrokeWidth(dpToPx(1));
-            card.setStrokeColor(0xFFE0E0E0);
-            card.setCardBackgroundColor(Color.WHITE);
+            card.setStrokeColor(strokeDefault);
+            card.setCardBackgroundColor(colorDefault);
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -772,11 +998,20 @@ public class ExamSessionActivity extends AppCompatActivity {
             container.setOrientation(LinearLayout.VERTICAL);
             container.setPadding(dpToPx(12), dpToPx(10), dpToPx(12), dpToPx(10));
 
-            TextView tvItem = new TextView(this);
-            tvItem.setText((i + 1) + ". " + (opt.getOptionText() != null ? opt.getOptionText() : ""));
-            tvItem.setTextSize(13);
-            tvItem.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-            container.addView(tvItem);
+            String itemText = (i + 1) + ". " + (opt.getOptionText() != null ? opt.getOptionText() : "");
+            if (KaTeXHelper.containsMath(itemText)) {
+                LinearLayout mathRow = new LinearLayout(this);
+                mathRow.setOrientation(LinearLayout.HORIZONTAL);
+                mathRow.addView(KaTeXHelper.createOptionContentView(
+                        this, itemText, 13, ContextCompat.getColor(this, R.color.text_primary), null));
+                container.addView(mathRow);
+            } else {
+                TextView tvItem = new TextView(this);
+                tvItem.setText(itemText);
+                tvItem.setTextSize(13);
+                tvItem.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+                container.addView(tvItem);
+            }
 
             LinearLayout chipsRow = new LinearLayout(this);
             chipsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -789,7 +1024,7 @@ public class ExamSessionActivity extends AppCompatActivity {
             TextView tvPrompt = new TextView(this);
             tvPrompt.setText("Ghép với: ");
             tvPrompt.setTextSize(11);
-            tvPrompt.setTextColor(0xFF757575);
+            tvPrompt.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
             chipsRow.addView(tvPrompt);
 
             Long optId = opt.getId();
@@ -800,9 +1035,9 @@ public class ExamSessionActivity extends AppCompatActivity {
                 btnChip.setTextSize(12);
                 btnChip.setGravity(Gravity.CENTER);
                 btnChip.setTypeface(null, android.graphics.Typeface.BOLD);
-                btnChip.setTextColor(isChosen ? Color.WHITE : 0xFF1565C0);
+                btnChip.setTextColor(ContextCompat.getColor(this, isChosen ? R.color.white : R.color.chip_choice_text));
                 android.graphics.drawable.GradientDrawable gdChip = new android.graphics.drawable.GradientDrawable();
-                gdChip.setColor(isChosen ? 0xFF1565C0 : 0xFFE3F2FD);
+                gdChip.setColor(ContextCompat.getColor(this, isChosen ? R.color.primary : R.color.chip_choice_bg));
                 gdChip.setCornerRadius(dpToPx(6));
                 btnChip.setBackground(gdChip);
                 btnChip.setPadding(dpToPx(12), dpToPx(4), dpToPx(12), dpToPx(4));
@@ -833,7 +1068,7 @@ public class ExamSessionActivity extends AppCompatActivity {
             List<SessionQuestionContentResponse.MatchingChoiceDto> matchingChoices
     ) {
         binding.llOptions.addView(createFormatBadge(
-                "PHẦN 3: GHÉP HỢP (NỐI CẶP)", 0xFFE65100, 0xFFFFF3E0));
+                "PHẦN 3: GHÉP HỢP (NỐI CẶP)", R.color.badge_match_text, R.color.badge_match_bg));
 
         List<String> choiceKeys = resolveBackendMatchingChoiceKeys(matchingChoices);
         renderBackendMatchingChoicesLegend(matchingChoices);
@@ -850,8 +1085,8 @@ public class ExamSessionActivity extends AppCompatActivity {
             card.setRadius(dpToPx(8));
             card.setCardElevation(dpToPx(1));
             card.setStrokeWidth(dpToPx(1));
-            card.setStrokeColor(0xFFE0E0E0);
-            card.setCardBackgroundColor(Color.WHITE);
+            card.setStrokeColor(strokeDefault);
+            card.setCardBackgroundColor(colorDefault);
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -862,11 +1097,20 @@ public class ExamSessionActivity extends AppCompatActivity {
             container.setOrientation(LinearLayout.VERTICAL);
             container.setPadding(dpToPx(12), dpToPx(10), dpToPx(12), dpToPx(10));
 
-            TextView tvItem = new TextView(this);
-            tvItem.setText((i + 1) + ". " + (opt.getContent() != null ? opt.getContent() : ""));
-            tvItem.setTextSize(13);
-            tvItem.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-            container.addView(tvItem);
+            String itemText = (i + 1) + ". " + (opt.getContent() != null ? opt.getContent() : "");
+            if (KaTeXHelper.containsMath(itemText)) {
+                LinearLayout mathRow = new LinearLayout(this);
+                mathRow.setOrientation(LinearLayout.HORIZONTAL);
+                mathRow.addView(KaTeXHelper.createOptionContentView(
+                        this, itemText, 13, ContextCompat.getColor(this, R.color.text_primary), null));
+                container.addView(mathRow);
+            } else {
+                TextView tvItem = new TextView(this);
+                tvItem.setText(itemText);
+                tvItem.setTextSize(13);
+                tvItem.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+                container.addView(tvItem);
+            }
 
             LinearLayout chipsRow = new LinearLayout(this);
             chipsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -879,7 +1123,7 @@ public class ExamSessionActivity extends AppCompatActivity {
             TextView tvPrompt = new TextView(this);
             tvPrompt.setText("Ghép với: ");
             tvPrompt.setTextSize(11);
-            tvPrompt.setTextColor(0xFF757575);
+            tvPrompt.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
             chipsRow.addView(tvPrompt);
 
             for (String ch : choiceKeys) {
@@ -889,9 +1133,9 @@ public class ExamSessionActivity extends AppCompatActivity {
                 btnChip.setTextSize(12);
                 btnChip.setGravity(Gravity.CENTER);
                 btnChip.setTypeface(null, android.graphics.Typeface.BOLD);
-                btnChip.setTextColor(isChosen ? Color.WHITE : 0xFF1565C0);
+                btnChip.setTextColor(ContextCompat.getColor(this, isChosen ? R.color.white : R.color.chip_choice_text));
                 android.graphics.drawable.GradientDrawable gdChip = new android.graphics.drawable.GradientDrawable();
-                gdChip.setColor(isChosen ? 0xFF1565C0 : 0xFFE3F2FD);
+                gdChip.setColor(ContextCompat.getColor(this, isChosen ? R.color.primary : R.color.chip_choice_bg));
                 gdChip.setCornerRadius(dpToPx(6));
                 btnChip.setBackground(gdChip);
                 btnChip.setPadding(dpToPx(12), dpToPx(4), dpToPx(12), dpToPx(4));
@@ -988,8 +1232,8 @@ public class ExamSessionActivity extends AppCompatActivity {
         legendCard.setRadius(dpToPx(8));
         legendCard.setCardElevation(0);
         legendCard.setStrokeWidth(dpToPx(1));
-        legendCard.setStrokeColor(0xFFFFE0B2);
-        legendCard.setCardBackgroundColor(0xFFFFF8E1);
+        legendCard.setStrokeColor(ContextCompat.getColor(this, R.color.stroke_legend));
+        legendCard.setCardBackgroundColor(ContextCompat.getColor(this, R.color.surface_legend));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         cardLp.bottomMargin = dpToPx(10);
@@ -998,7 +1242,7 @@ public class ExamSessionActivity extends AppCompatActivity {
         TextView tvLegend = new TextView(this);
         tvLegend.setText(android.text.TextUtils.join("\n", lines));
         tvLegend.setTextSize(13);
-        tvLegend.setTextColor(0xFF424242);
+        tvLegend.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
         tvLegend.setPadding(dpToPx(12), dpToPx(10), dpToPx(12), dpToPx(10));
         legendCard.addView(tvLegend);
         binding.llOptions.addView(legendCard);
@@ -1006,14 +1250,14 @@ public class ExamSessionActivity extends AppCompatActivity {
 
     private void renderShortAnswerWidget(Long questionId) {
         binding.llOptions.addView(createFormatBadge(
-                "PHẦN 4: ĐIỀN SỐ / TRẢ LỜI NGẮN", 0xFF1B5E20, 0xFFE8F5E9));
+                "PHẦN 4: ĐIỀN SỐ / TRẢ LỜI NGẮN", R.color.badge_sa_text, R.color.badge_sa_bg));
 
         MaterialCardView card = new MaterialCardView(this);
         card.setRadius(dpToPx(10));
         card.setCardElevation(dpToPx(1));
         card.setStrokeWidth(dpToPx(1));
-        card.setStrokeColor(0xFFE0E0E0);
-        card.setCardBackgroundColor(Color.WHITE);
+        card.setStrokeColor(strokeDefault);
+        card.setCardBackgroundColor(colorDefault);
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1032,14 +1276,16 @@ public class ExamSessionActivity extends AppCompatActivity {
         container.addView(tvTitle);
 
         android.widget.EditText etAnswer = new android.widget.EditText(this);
-        etAnswer.setHint("Ví dụ: 37 hoặc 7.44...");
+        etAnswer.setHint("Ví dụ: 37 hoặc 7.44…");
         etAnswer.setTextSize(15);
+        etAnswer.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        etAnswer.setHintTextColor(ContextCompat.getColor(this, R.color.text_hint));
         etAnswer.setSingleLine(true);
         etAnswer.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
-        gd.setColor(0xFFF9F9FB);
+        gd.setColor(ContextCompat.getColor(this, R.color.surface_subtle));
         gd.setCornerRadius(dpToPx(8));
-        gd.setStroke(dpToPx(1), 0xFFCCCCCC);
+        gd.setStroke(dpToPx(1), strokeDefault);
         etAnswer.setBackground(gd);
         etAnswer.setPadding(dpToPx(12), dpToPx(10), dpToPx(12), dpToPx(10));
         String currentVal = shortAnswers.get(questionId);
@@ -1055,14 +1301,9 @@ public class ExamSessionActivity extends AppCompatActivity {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(android.text.Editable s) {
-                String val = s != null ? s.toString().trim() : "";
-                if (!val.isEmpty()) {
-                    shortAnswers.put(questionId, val);
-                    selectedAnswers.put(questionId, null);
-                } else {
-                    shortAnswers.remove(questionId);
-                    selectedAnswers.remove(questionId);
-                }
+                String raw = s != null ? s.toString() : "";
+                shortAnswerSyncHelper.onTextChanged(questionId, raw, shortAnswers, selectedAnswers);
+                scheduleDebouncedShortAnswerSync(questionId);
             }
         });
         container.addView(etAnswer);
@@ -1072,19 +1313,18 @@ public class ExamSessionActivity extends AppCompatActivity {
         btnSave.setText(currentVal != null && !currentVal.isEmpty() ? "Cập nhật đáp án" : "Lưu đáp án");
         btnSave.setCornerRadius(dpToPx(8));
         btnSave.setBackgroundColor(ContextCompat.getColor(this, R.color.primary));
-        btnSave.setTextColor(Color.WHITE);
+        btnSave.setTextColor(ContextCompat.getColor(this, R.color.white));
         btnSave.setOnClickListener(v -> {
-            String textVal = etAnswer.getText() != null ? etAnswer.getText().toString().trim() : "";
+            cancelPendingShortAnswerDebounce();
+            String raw = etAnswer.getText() != null ? etAnswer.getText().toString() : "";
+            String textVal = shortAnswerSyncHelper.onTextChanged(questionId, raw, shortAnswers, selectedAnswers);
+            flushDirtyShortAnswer(questionId, null);
             if (!textVal.isEmpty()) {
-                shortAnswers.put(questionId, textVal);
-                selectedAnswers.put(questionId, null);
-                Map<String, Object> saPayload = new HashMap<>();
-                saPayload.put("value", textVal);
-                submitAnswer(questionId, null, saPayload);
+                btnSave.setText("Cập nhật đáp án");
                 Toast.makeText(this, "Đã lưu đáp án: " + textVal, Toast.LENGTH_SHORT).show();
             } else {
-                shortAnswers.remove(questionId);
-                selectedAnswers.remove(questionId);
+                btnSave.setText("Lưu đáp án");
+                Toast.makeText(this, "Đã xóa đáp án", Toast.LENGTH_SHORT).show();
             }
         });
         container.addView(btnSave);
@@ -1095,7 +1335,7 @@ public class ExamSessionActivity extends AppCompatActivity {
 
     private void renderSingleChoiceWidget(Long questionId, List<Question.Option> opts, Long alreadySelected) {
         binding.llOptions.addView(createFormatBadge(
-                "PHẦN 2: TRẮC NGHIỆM 4 LỰA CHỌN", 0xFF283593, 0xFFE8EAF6));
+                "PHẦN 2: TRẮC NGHIỆM 4 LỰA CHỌN", R.color.badge_sc_text, R.color.badge_sc_bg));
 
         for (int i = 0; i < opts.size(); i += 2) {
             LinearLayout row = new LinearLayout(this);
@@ -1135,7 +1375,7 @@ public class ExamSessionActivity extends AppCompatActivity {
 
     private void renderBackendSingleChoiceWidget(Long questionId, List<QuestionOptionContentResponse> opts, Long alreadySelected) {
         binding.llOptions.addView(createFormatBadge(
-                "PHẦN 2: TRẮC NGHIỆM 4 LỰA CHỌN", 0xFF283593, 0xFFE8EAF6));
+                "PHẦN 2: TRẮC NGHIỆM 4 LỰA CHỌN", R.color.badge_sc_text, R.color.badge_sc_bg));
 
         for (int i = 0; i < opts.size(); i += 2) {
             LinearLayout row = new LinearLayout(this);
@@ -1183,7 +1423,8 @@ public class ExamSessionActivity extends AppCompatActivity {
 
     private void bindPassageWidget(com.example.v_sat_compass.data.model.QuestionGroup group) {
         bindAudioPlayer(group);
-        if (group != null && (group.getTitle() != null || group.getPassageText() != null)) {
+        boolean hasPassageImage = group != null && group.getImageUrl() != null && !group.getImageUrl().trim().isEmpty();
+        if (group != null && (group.getTitle() != null || group.getPassageText() != null || hasPassageImage)) {
             binding.cardPassage.setVisibility(View.VISIBLE);
             String title = group.getTitle() != null && !group.getTitle().trim().isEmpty()
                     ? group.getTitle()
@@ -1191,15 +1432,23 @@ public class ExamSessionActivity extends AppCompatActivity {
             binding.tvPassageTitle.setText(title);
             String text = group.getPassageText() != null ? group.getPassageText() : "";
             com.example.v_sat_compass.util.KaTeXHelper.renderOrText(binding.wvPassageMath, binding.tvPassageText, text);
+            AvatarLoader.loadMediaImage(this, binding.ivPassageImage, group.getImageUrl());
         } else {
             binding.cardPassage.setVisibility(View.GONE);
+            binding.ivPassageImage.setVisibility(View.GONE);
         }
     }
 
     private void bindAudioPlayer(QuestionGroup group) {
-        if (group != null && group.getAudioUrl() != null && !group.getAudioUrl().trim().isEmpty()) {
+        boolean hasAudio = group != null && (
+                (group.getAudioUrl() != null && !group.getAudioUrl().trim().isEmpty())
+                        || group.isAudioProtected()
+        );
+        if (hasAudio) {
             binding.layoutAudioPlayer.setVisibility(View.VISIBLE);
-            long groupId = group.getId() != null ? group.getId() : (long) Math.abs(group.getAudioUrl().hashCode());
+            long groupId = group.getId() != null
+                    ? group.getId()
+                    : (long) Math.abs((group.getAudioUrl() != null ? group.getAudioUrl() : "protected").hashCode());
             int maxPlays = group.getMaxPlays() != null ? group.getMaxPlays() : AudioPlayLimiter.DEFAULT_MAX_PLAYS;
             if (audioPlayLimiter != null) {
                 audioPlayLimiter.setGroupMaxPlays(groupId, maxPlays);
@@ -1208,120 +1457,248 @@ public class ExamSessionActivity extends AppCompatActivity {
             if (currentAudioGroupId != null && !currentAudioGroupId.equals(groupId)) {
                 stopAudioPlayback();
             }
-            currentAudioGroupId = groupId;
-            updateAudioPlayerUI(groupId, group.getAudioUrl());
+            if (audioPlayer != null && (isAudioPlaying || isAudioPaused)) {
+                currentAudioGroupId = groupId;
+            }
+            updateAudioPlayerUI(groupId, group);
         } else {
             binding.layoutAudioPlayer.setVisibility(View.GONE);
-            if (currentAudioGroupId != null) {
+            if (currentAudioGroupId != null || audioPlayer != null) {
                 stopAudioPlayback();
-                currentAudioGroupId = null;
             }
         }
     }
 
-    private void updateAudioPlayerUI(long groupId, String audioUrl) {
+    private void updateAudioPlayerUI(long groupId, QuestionGroup group) {
         int remaining = audioPlayLimiter != null ? audioPlayLimiter.getRemainingPlays(groupId) : 0;
         int max = audioPlayLimiter != null ? audioPlayLimiter.getMaxPlays(groupId) : AudioPlayLimiter.DEFAULT_MAX_PLAYS;
         binding.tvAudioRemainingPlays.setText("Lượt nghe còn lại: " + remaining + "/" + max);
 
-        if (remaining <= 0 && !isAudioPlaying) {
+        boolean canResume = audioPlayLimiter != null
+                && audioPlayLimiter.canResumePausedPlayback(audioPlayer != null, isAudioPaused, currentAudioGroupId, groupId);
+
+        if (audioRequestInFlight) {
+            binding.btnAudioPlayPause.setEnabled(false);
+            binding.btnAudioPlayPause.setText("Đang tải…");
+        } else if (isAudioPlaying) {
+            binding.btnAudioPlayPause.setEnabled(true);
+            binding.btnAudioPlayPause.setText("Tạm dừng");
+        } else if (canResume) {
+            binding.btnAudioPlayPause.setEnabled(true);
+            binding.btnAudioPlayPause.setText("Tiếp tục");
+        } else if (remaining <= 0) {
             binding.btnAudioPlayPause.setEnabled(false);
             binding.btnAudioPlayPause.setText("Hết lượt nghe");
         } else {
             binding.btnAudioPlayPause.setEnabled(true);
-            binding.btnAudioPlayPause.setText(isAudioPlaying ? "Tạm dừng" : "Nghe Audio");
+            binding.btnAudioPlayPause.setText("Nghe Audio");
         }
 
-        binding.btnAudioPlayPause.setOnClickListener(v -> handleAudioPlayPause(groupId, audioUrl));
+        binding.btnAudioPlayPause.setOnClickListener(v -> handleAudioPlayPause(groupId, group));
     }
 
     private void stopAudioPlayback() {
+        isAudioPlaying = false;
+        isAudioPaused = false;
         if (audioPlayer != null) {
             try {
                 if (audioPlayer.isPlaying()) {
                     audioPlayer.stop();
                 }
-                audioPlayer.reset();
             } catch (Exception ignored) {}
-            isAudioPlaying = false;
-            if (binding.btnAudioPlayPause != null) {
-                binding.btnAudioPlayPause.setText("Nghe Audio");
-            }
+            try {
+                audioPlayer.release();
+            } catch (Exception ignored) {}
+            audioPlayer = null;
+        }
+        currentAudioGroupId = null;
+        if (binding != null && binding.btnAudioPlayPause != null) {
+            binding.btnAudioPlayPause.setText("Nghe Audio");
         }
     }
 
-    private void handleAudioPlayPause(long groupId, String audioUrl) {
+    private void handleAudioPlayPause(long groupId, QuestionGroup group) {
+        if (audioRequestInFlight) return;
+        String fallbackAudioUrl = group != null ? group.getAudioUrl() : null;
+
         if (isAudioPlaying) {
             if (audioPlayer != null) {
                 try {
                     audioPlayer.pause();
-                } catch (Exception ignored) {}
+                    isAudioPaused = true;
+                } catch (Exception ignored) {
+                    stopAudioPlayback();
+                }
             }
             isAudioPlaying = false;
-            binding.btnAudioPlayPause.setText("Tiếp tục");
-        } else {
-            if (audioPlayer != null && currentAudioGroupId != null && currentAudioGroupId.equals(groupId)) {
-                try {
-                    audioPlayer.start();
-                    isAudioPlaying = true;
-                    binding.btnAudioPlayPause.setText("Tạm dừng");
-                    return;
-                } catch (Exception ignored) {}
-            }
+            binding.btnAudioPlayPause.setText(isAudioPaused ? "Tiếp tục" : "Nghe Audio");
+            return;
+        }
 
-            if (audioPlayLimiter != null && !audioPlayLimiter.canPlay(groupId)) {
-                binding.btnAudioPlayPause.setEnabled(false);
-                binding.btnAudioPlayPause.setText("Hết lượt nghe");
+        if (audioPlayLimiter != null && audioPlayLimiter.canResumePausedPlayback(
+                audioPlayer != null, isAudioPaused, currentAudioGroupId, groupId)) {
+            try {
+                audioPlayer.start();
+                isAudioPlaying = true;
+                isAudioPaused = false;
+                binding.btnAudioPlayPause.setText("Tạm dừng");
                 return;
+            } catch (Exception ignored) {
+                stopAudioPlayback();
             }
+        }
 
+        if (audioPlayLimiter != null && !audioPlayLimiter.canPlay(groupId)) {
+            binding.btnAudioPlayPause.setEnabled(false);
+            binding.btnAudioPlayPause.setText("Hết lượt nghe");
+            return;
+        }
+
+        // Preserve offline AES-GCM decrypted audio playback first
+        java.io.File localAudio = OfflineExamRepository.getInstance().getDecryptedAudioFile(this, examId, groupId);
+        if (localAudio != null && localAudio.exists()) {
             if (audioPlayLimiter != null) {
                 audioPlayLimiter.recordPlay(groupId);
             }
-            int remaining = audioPlayLimiter != null ? audioPlayLimiter.getRemainingPlays(groupId) : 0;
-            int max = audioPlayLimiter != null ? audioPlayLimiter.getMaxPlays(groupId) : AudioPlayLimiter.DEFAULT_MAX_PLAYS;
-            binding.tvAudioRemainingPlays.setText("Lượt nghe còn lại: " + remaining + "/" + max);
+            updateAudioPlayerUI(groupId, group);
+            startAudioPlayerWithSource(groupId, group, localAudio.getAbsolutePath());
+            return;
+        }
 
-            if (audioPlayer != null) {
-                try {
-                    audioPlayer.release();
-                } catch (Exception ignored) {}
-            }
-            audioPlayer = new MediaPlayer();
-            try {
-                long targetGroupId = currentAudioGroupId != null ? currentAudioGroupId : groupId;
-                java.io.File localAudio = OfflineExamRepository.getInstance().getDecryptedAudioFile(this, examId, targetGroupId);
-                if (localAudio != null && localAudio.exists()) {
-                    audioPlayer.setDataSource(localAudio.getAbsolutePath());
-                } else {
-                    audioPlayer.setDataSource(OfflineExamRepository.resolveAudioUrl(audioUrl));
-                }
-                audioPlayer.setOnPreparedListener(mp -> {
-                    mp.start();
-                    isAudioPlaying = true;
-                    binding.btnAudioPlayPause.setText("Tạm dừng");
-                });
-                audioPlayer.setOnCompletionListener(mp -> {
-                    isAudioPlaying = false;
-                    int rem = audioPlayLimiter != null ? audioPlayLimiter.getRemainingPlays(groupId) : 0;
-                    int m = audioPlayLimiter != null ? audioPlayLimiter.getMaxPlays(groupId) : AudioPlayLimiter.DEFAULT_MAX_PLAYS;
-                    binding.tvAudioRemainingPlays.setText("Lượt nghe còn lại: " + rem + "/" + m);
-                    if (rem <= 0) {
-                        binding.btnAudioPlayPause.setEnabled(false);
-                        binding.btnAudioPlayPause.setText("Hết lượt nghe");
+        // Online remote session: sync play limit & fetch presigned/protected streamUrl from server
+        if (hasRemoteSession && sessionId != null && !offlineDownloadedSession && group != null && group.getId() != null) {
+            audioRequestInFlight = true;
+            updateAudioPlayerUI(groupId, group);
+            Map<String, String> body = Collections.singletonMap("audioKey", "g:" + group.getId());
+            examApi.recordAudioPlay(sessionId, body).enqueue(new Callback<ApiResponse<AudioPlayResponse>>() {
+                @Override
+                public void onResponse(Call<ApiResponse<AudioPlayResponse>> call,
+                                       Response<ApiResponse<AudioPlayResponse>> response) {
+                    audioRequestInFlight = false;
+                    if (binding == null || isFinishing() || isDestroyed()) return;
+                    if (response.isSuccessful() && response.body() != null
+                            && response.body().isSuccess() && response.body().getData() != null) {
+                        AudioPlayResponse data = response.body().getData();
+                        if (audioPlayLimiter != null) {
+                            if (data.getMaxPlays() > 0) {
+                                audioPlayLimiter.setGroupMaxPlays(groupId, data.getMaxPlays());
+                            }
+                            audioPlayLimiter.setPlayCount(groupId, data.getPlayCount());
+                        }
+                        String streamUrl = data.getAudioUrl() != null && !data.getAudioUrl().trim().isEmpty()
+                                ? data.getAudioUrl()
+                                : fallbackAudioUrl;
+                        updateAudioPlayerUI(groupId, group);
+                        if (streamUrl != null && !streamUrl.trim().isEmpty()) {
+                            startAudioPlayerWithSource(groupId, group, OfflineExamRepository.resolveAudioUrl(streamUrl));
+                        } else {
+                            Toast.makeText(ExamSessionActivity.this,
+                                    "Không có đường dẫn âm thanh cho phần nghe này", Toast.LENGTH_SHORT).show();
+                        }
+                    } else if (response.code() == 409) {
+                        if (audioPlayLimiter != null) {
+                            audioPlayLimiter.setPlayCount(groupId, audioPlayLimiter.getMaxPlays(groupId));
+                        }
+                        updateAudioPlayerUI(groupId, group);
+                        Toast.makeText(ExamSessionActivity.this,
+                                "Đã hết số lượt nghe tối đa cho phần nghe này", Toast.LENGTH_SHORT).show();
                     } else {
-                        binding.btnAudioPlayPause.setEnabled(true);
-                        binding.btnAudioPlayPause.setText("Nghe lại");
+                        updateAudioPlayerUI(groupId, group);
+                        Toast.makeText(ExamSessionActivity.this,
+                                "Không thể tải âm thanh từ máy chủ", Toast.LENGTH_SHORT).show();
                     }
-                });
-                audioPlayer.setOnErrorListener((mp, what, extra) -> {
-                    isAudioPlaying = false;
-                    binding.btnAudioPlayPause.setText("Lỗi phát audio");
-                    return true;
-                });
-                audioPlayer.prepareAsync();
-            } catch (Exception e) {
+                }
+
+                @Override
+                public void onFailure(Call<ApiResponse<AudioPlayResponse>> call, Throwable t) {
+                    audioRequestInFlight = false;
+                    if (binding == null || isFinishing() || isDestroyed()) return;
+                    if (fallbackAudioUrl != null && !fallbackAudioUrl.trim().isEmpty()
+                            && (group == null || !group.isAudioProtected())) {
+                        if (audioPlayLimiter != null) {
+                            audioPlayLimiter.recordPlay(groupId);
+                        }
+                        updateAudioPlayerUI(groupId, group);
+                        startAudioPlayerWithSource(groupId, group, OfflineExamRepository.resolveAudioUrl(fallbackAudioUrl));
+                    } else {
+                        updateAudioPlayerUI(groupId, group);
+                        Toast.makeText(ExamSessionActivity.this,
+                                "Lỗi mạng khi tải phần nghe", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+            return;
+        }
+
+        // Local/unprotected fallback
+        if (fallbackAudioUrl == null || fallbackAudioUrl.trim().isEmpty()) {
+            Toast.makeText(this, "Không tìm thấy tệp âm thanh cho câu hỏi này", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (audioPlayLimiter != null) {
+            audioPlayLimiter.recordPlay(groupId);
+        }
+        updateAudioPlayerUI(groupId, group);
+        startAudioPlayerWithSource(groupId, group, OfflineExamRepository.resolveAudioUrl(fallbackAudioUrl));
+    }
+
+    private void startAudioPlayerWithSource(long groupId, QuestionGroup group, String dataSource) {
+        stopAudioPlayback();
+        audioPlayer = new MediaPlayer();
+        currentAudioGroupId = groupId;
+        try {
+            audioPlayer.setDataSource(dataSource);
+            audioPlayer.setOnPreparedListener(mp -> {
+                if (binding == null || isFinishing() || isDestroyed() || mp != audioPlayer) {
+                    try { mp.release(); } catch (Exception ignored) {}
+                    return;
+                }
+                mp.start();
+                isAudioPlaying = true;
+                isAudioPaused = false;
+                binding.btnAudioPlayPause.setText("Tạm dừng");
+            });
+            audioPlayer.setOnCompletionListener(mp -> {
                 isAudioPlaying = false;
+                isAudioPaused = false;
+                try {
+                    mp.release();
+                } catch (Exception ignored) {}
+                if (audioPlayer == mp) {
+                    audioPlayer = null;
+                }
+                currentAudioGroupId = null;
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                int rem = audioPlayLimiter != null ? audioPlayLimiter.getRemainingPlays(groupId) : 0;
+                int m = audioPlayLimiter != null ? audioPlayLimiter.getMaxPlays(groupId) : AudioPlayLimiter.DEFAULT_MAX_PLAYS;
+                binding.tvAudioRemainingPlays.setText("Lượt nghe còn lại: " + rem + "/" + m);
+                if (rem <= 0) {
+                    binding.btnAudioPlayPause.setEnabled(false);
+                    binding.btnAudioPlayPause.setText("Hết lượt nghe");
+                } else {
+                    binding.btnAudioPlayPause.setEnabled(true);
+                    binding.btnAudioPlayPause.setText("Nghe lại");
+                }
+            });
+            audioPlayer.setOnErrorListener((mp, what, extra) -> {
+                isAudioPlaying = false;
+                isAudioPaused = false;
+                try {
+                    mp.release();
+                } catch (Exception ignored) {}
+                if (audioPlayer == mp) {
+                    audioPlayer = null;
+                }
+                currentAudioGroupId = null;
+                if (binding != null && !isFinishing() && !isDestroyed()) {
+                    binding.btnAudioPlayPause.setText("Lỗi phát audio");
+                }
+                return true;
+            });
+            audioPlayer.prepareAsync();
+        } catch (Exception e) {
+            stopAudioPlayback();
+            if (binding != null && !isFinishing() && !isDestroyed()) {
                 binding.btnAudioPlayPause.setText("Lỗi phát audio");
             }
         }
@@ -1330,15 +1707,17 @@ public class ExamSessionActivity extends AppCompatActivity {
     private void displayQuestion(Question question) {
         bindPassageWidget(question != null ? question.getQuestionGroup() : null);
         if (question == null) {
-            binding.tvQuestionText.setText("(Khong the tai cau hoi)");
+            binding.tvQuestionText.setText("Không thể tải câu hỏi");
+            binding.ivQuestionImage.setVisibility(View.GONE);
             binding.llOptions.removeAllViews();
             return;
         }
         String content = question.getQuestionText();
         if (content == null || content.trim().isEmpty()) {
-            content = "(Cau hoi chua co noi dung)";
+            content = "(Câu hỏi chưa có nội dung)";
         }
-            setQuestionTextWithMath("Câu " + (currentIndex + 1) + ": " + content);
+        setQuestionTextWithMath("Câu " + (currentIndex + 1) + ": " + content);
+        AvatarLoader.loadMediaImage(this, binding.ivQuestionImage, question.getImageUrl());
         binding.llOptions.removeAllViews();
 
         List<Question.Option> opts = question.getOptions();
@@ -1367,7 +1746,7 @@ public class ExamSessionActivity extends AppCompatActivity {
         card.setRadius(dpToPx(10));
         card.setCardElevation(isSelected ? dpToPx(3) : dpToPx(1));
         card.setStrokeWidth(dpToPx(isSelected ? 2 : 1));
-        card.setStrokeColor(isSelected ? strokeSelected : 0xFFDDDDDD);
+        card.setStrokeColor(isSelected ? strokeSelected : strokeDefault);
         card.setCardBackgroundColor(isSelected ? colorSelected : colorDefault);
         card.setTag(option.getId());
 
@@ -1391,17 +1770,11 @@ public class ExamSessionActivity extends AppCompatActivity {
         labelLp.rightMargin = dpToPx(8);
         tvLabel.setLayoutParams(labelLp);
 
-        // Option text
-        TextView tvText = new TextView(this);
-        tvText.setText(option.getOptionText());
-        tvText.setTextSize(14);
-        tvText.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tvText.setLayoutParams(textLp);
+        View contentView = KaTeXHelper.createOptionContentView(
+                this, option.getOptionText(), 14, ContextCompat.getColor(this, R.color.text_primary), card);
 
         inner.addView(tvLabel);
-        inner.addView(tvText);
+        inner.addView(wrapOptionContentWithImage(contentView, option.getImageUrl()));
 
         // Checkmark if selected
         if (isSelected) {
@@ -1422,7 +1795,6 @@ public class ExamSessionActivity extends AppCompatActivity {
 
         card.setOnClickListener(v -> {
             selectedAnswers.put(questionId, option.getId());
-            // Refresh display to show new selection
             displayQuestion(currentQuestion);
             submitAnswer(questionId, option.getId());
         });
@@ -1433,15 +1805,17 @@ public class ExamSessionActivity extends AppCompatActivity {
     private void displayBackendQuestion(SessionQuestionContentResponse question) {
         bindPassageWidget(question != null ? question.getQuestionGroup() : null);
         if (question == null) {
-            binding.tvQuestionText.setText("(Khong the tai noi dung cau hoi tu backend)");
+            binding.tvQuestionText.setText("Không thể tải nội dung câu hỏi từ máy chủ");
+            binding.ivQuestionImage.setVisibility(View.GONE);
             binding.llOptions.removeAllViews();
             return;
         }
         String content = question.getContent();
         if (content == null || content.trim().isEmpty()) {
-            content = "(Cau hoi chua co noi dung)";
+            content = "(Câu hỏi chưa có nội dung)";
         }
-            setQuestionTextWithMath("Câu " + (currentIndex + 1) + ": " + content);
+        setQuestionTextWithMath("Câu " + (currentIndex + 1) + ": " + content);
+        AvatarLoader.loadMediaImage(this, binding.ivQuestionImage, question.getImageUrl());
         binding.llOptions.removeAllViews();
 
         List<QuestionOptionContentResponse> opts = question.getOptions();
@@ -1473,7 +1847,7 @@ public class ExamSessionActivity extends AppCompatActivity {
         card.setRadius(dpToPx(10));
         card.setCardElevation(isSelected ? dpToPx(3) : dpToPx(1));
         card.setStrokeWidth(dpToPx(isSelected ? 2 : 1));
-        card.setStrokeColor(isSelected ? strokeSelected : 0xFFDDDDDD);
+        card.setStrokeColor(isSelected ? strokeSelected : strokeDefault);
         card.setCardBackgroundColor(isSelected ? colorSelected : colorDefault);
         card.setTag(optionId);
 
@@ -1495,21 +1869,16 @@ public class ExamSessionActivity extends AppCompatActivity {
         labelLp.rightMargin = dpToPx(8);
         tvLabel.setLayoutParams(labelLp);
 
-        TextView tvText = new TextView(this);
-        tvText.setText(option.getContent());
-        tvText.setTextSize(14);
-        tvText.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tvText.setLayoutParams(textLp);
+        View contentView = KaTeXHelper.createOptionContentView(
+                this, option.getContent(), 14, ContextCompat.getColor(this, R.color.text_primary), card);
 
         inner.addView(tvLabel);
-        inner.addView(tvText);
+        inner.addView(wrapOptionContentWithImage(contentView, option.getImageUrl()));
 
         if (isSelected) {
             TextView tvCheck = new TextView(this);
-            tvCheck.setText("OK");
-            tvCheck.setTextSize(12);
+            tvCheck.setText("✓");
+            tvCheck.setTextSize(16);
             tvCheck.setTextColor(ContextCompat.getColor(this, R.color.primary));
             tvCheck.setTypeface(null, android.graphics.Typeface.BOLD);
             LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
@@ -1534,18 +1903,124 @@ public class ExamSessionActivity extends AppCompatActivity {
         return (int) (dp * getResources().getDisplayMetrics().density);
     }
 
+    private View wrapOptionContentWithImage(View contentView, String imageUrl) {
+        if (imageUrl == null || imageUrl.trim().isEmpty()) {
+            return contentView;
+        }
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        contentView.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        col.addView(contentView);
+
+        ImageView iv = new ImageView(this);
+        iv.setAdjustViewBounds(true);
+        iv.setMaxHeight(dpToPx(160));
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        imgLp.topMargin = dpToPx(6);
+        iv.setLayoutParams(imgLp);
+        AvatarLoader.loadMediaImage(this, iv, imageUrl);
+        col.addView(iv);
+        return col;
+    }
+
+    private void scheduleDebouncedShortAnswerSync(Long questionId) {
+        cancelPendingShortAnswerDebounce();
+        if (questionId == null) return;
+        pendingShortAnswerSyncRunnable = () -> {
+            pendingShortAnswerSyncRunnable = null;
+            if (isFinishing() || isDestroyed()) return;
+            flushDirtyShortAnswer(questionId, null);
+        };
+        shortAnswerDebounceHandler.postDelayed(pendingShortAnswerSyncRunnable, SHORT_ANSWER_DEBOUNCE_MS);
+    }
+
+    private void cancelPendingShortAnswerDebounce() {
+        if (pendingShortAnswerSyncRunnable != null) {
+            shortAnswerDebounceHandler.removeCallbacks(pendingShortAnswerSyncRunnable);
+            pendingShortAnswerSyncRunnable = null;
+        }
+    }
+
+    private void flushDirtyShortAnswer(Long questionId, Runnable onDone) {
+        if (questionId == null || !shortAnswerSyncHelper.isDirty(questionId)) {
+            if (onDone != null) onDone.run();
+            return;
+        }
+        String raw = shortAnswers.get(questionId);
+        String trimmed = raw != null ? raw.trim() : "";
+        shortAnswerSyncHelper.markSynced(questionId, trimmed, shortAnswers);
+        Map<String, Object> payload = ShortAnswerSyncHelper.buildPayload(trimmed);
+        submitAnswer(questionId, null, payload, success -> {
+            if (!success) {
+                shortAnswerSyncHelper.markDirty(questionId);
+            }
+            if (onDone != null) onDone.run();
+        });
+    }
+
+    private void flushAllDirtyShortAnswers() {
+        flushAllDirtyShortAnswersThen(null);
+    }
+
+    private void flushAllDirtyShortAnswersThen(Runnable onAllFinished) {
+        cancelPendingShortAnswerDebounce();
+        Map<Long, String> dirty = shortAnswerSyncHelper.collectDirtyEntries(shortAnswers);
+        if (dirty.isEmpty() || !hasRemoteSession || sessionId == null || (clientSideProcessing && !backendExamContent)) {
+            for (Map.Entry<Long, String> entry : dirty.entrySet()) {
+                shortAnswerSyncHelper.markSynced(entry.getKey(), entry.getValue(), shortAnswers);
+            }
+            if (onAllFinished != null) onAllFinished.run();
+            return;
+        }
+        AtomicInteger remaining = new AtomicInteger(dirty.size());
+        for (Map.Entry<Long, String> entry : dirty.entrySet()) {
+            Long qId = entry.getKey();
+            String val = entry.getValue();
+            shortAnswerSyncHelper.markSynced(qId, val, shortAnswers);
+            submitAnswer(qId, null, ShortAnswerSyncHelper.buildPayload(val), success -> {
+                if (!success) {
+                    shortAnswerSyncHelper.markDirty(qId);
+                }
+                if (remaining.decrementAndGet() == 0 && onAllFinished != null) {
+                    onAllFinished.run();
+                }
+            });
+        }
+    }
+
+    private interface SubmitAnswerCallback {
+        void onComplete(boolean success);
+    }
+
     private void submitAnswer(Long questionId, Long optionId) {
-        submitAnswer(questionId, optionId, null);
+        submitAnswer(questionId, optionId, null, null);
     }
 
     private void submitAnswer(Long questionId, Long optionId, Map<String, Object> payload) {
+        submitAnswer(questionId, optionId, payload, null);
+    }
+
+    private void submitAnswer(
+            Long questionId,
+            Long optionId,
+            Map<String, Object> payload,
+            SubmitAnswerCallback completionCallback
+    ) {
+        flushActiveQuestionTime();
         if (clientSideProcessing && !backendExamContent) {
+            if (completionCallback != null) completionCallback.onComplete(true);
             return;
         }
         if (!hasRemoteSession || sessionId == null) {
+            if (completionCallback != null) completionCallback.onComplete(true);
             return;
         }
 
+        int spentSeconds = questionTimeSpentSeconds.getOrDefault(questionId, 0);
         Map<String, Object> body = new HashMap<>();
         body.put("questionId", questionId);
         if (optionId != null) {
@@ -1555,30 +2030,32 @@ public class ExamSessionActivity extends AppCompatActivity {
             body.put("answerPayload", payload);
         }
         body.put("isBookmarked", bookmarkedQuestions.contains(questionId));
-        body.put("timeSpentSeconds", 0);
+        body.put("timeSpentSeconds", Math.max(0, spentSeconds));
 
         examApi.submitAnswer(sessionId, body).enqueue(new Callback<ApiResponse<Void>>() {
             @Override
             public void onResponse(Call<ApiResponse<Void>> call, Response<ApiResponse<Void>> response) {
-                if (backendExamContent
-                        && (!response.isSuccessful() || response.body() == null
-                        || !response.body().isSuccess())) {
+                boolean ok = response.isSuccessful() && response.body() != null && response.body().isSuccess();
+                if (!ok && backendExamContent && !isFinishing() && !isDestroyed()) {
                     Toast.makeText(ExamSessionActivity.this,
-                            "Khong luu duoc cau tra loi", Toast.LENGTH_SHORT).show();
+                            R.string.exam_save_answer_error, Toast.LENGTH_SHORT).show();
                 }
+                if (completionCallback != null) completionCallback.onComplete(ok);
             }
 
             @Override
             public void onFailure(Call<ApiResponse<Void>> call, Throwable t) {
-                if (backendExamContent) {
+                if (backendExamContent && !isFinishing() && !isDestroyed()) {
                     Toast.makeText(ExamSessionActivity.this,
-                            "Khong luu duoc cau tra loi", Toast.LENGTH_SHORT).show();
+                            R.string.exam_save_answer_error, Toast.LENGTH_SHORT).show();
                 }
+                if (completionCallback != null) completionCallback.onComplete(false);
             }
         });
     }
 
     private void navigateQuestion(int direction) {
+        flushAllDirtyShortAnswers();
         int newIndex = currentIndex + direction;
         if (newIndex >= 0 && newIndex < totalQuestions) {
             loadQuestion(newIndex);
@@ -1588,6 +2065,7 @@ public class ExamSessionActivity extends AppCompatActivity {
     }
 
     private void confirmSubmit() {
+        flushAllDirtyShortAnswers();
         int answered = selectedAnswers.size();
         int unanswered = totalQuestions - answered;
         String msg = "Bạn đã làm " + answered + "/" + totalQuestions + " câu.";
@@ -1603,14 +2081,22 @@ public class ExamSessionActivity extends AppCompatActivity {
     }
 
     private void submitExam() {
-        sessionSubmitted = true;
-        safeStopLockTask();
-        if (timer != null) timer.cancel();
+        if (submissionInProgress || sessionSubmitted) return;
+        submissionInProgress = true;
+        flushActiveQuestionTime();
+        if (timer != null) {
+            timer.cancel();
+            timer = null;
+        }
 
         if (backendExamContent && hasRemoteSession) {
-            submitBackendExam();
+            flushAllDirtyShortAnswersThen(this::submitBackendExam);
             return;
         }
+
+        flushAllDirtyShortAnswers();
+        sessionSubmitted = true;
+        safeStopLockTask();
 
         if (clientSideProcessing) {
             submitClientSessionToServerOrQueue();
@@ -1625,46 +2111,108 @@ public class ExamSessionActivity extends AppCompatActivity {
         examApi.submitSession(sessionId).enqueue(new Callback<ApiResponse<ExamSession>>() {
             @Override
             public void onResponse(Call<ApiResponse<ExamSession>> call, Response<ApiResponse<ExamSession>> response) {
+                if (isFinishing() || isDestroyed()) return;
                 if (response.isSuccessful() && response.body() != null
                         && response.body().isSuccess() && response.body().getData() != null) {
                     openResultWithServerScore(response.body().getData(), false);
                 } else {
-                    Toast.makeText(ExamSessionActivity.this, "Lỗi nộp bài. Vui lòng thử lại.", Toast.LENGTH_SHORT).show();
+                    restoreExamAfterSubmitFailure(extractApiErrorMessage(response, "Lỗi nộp bài. Vui lòng thử lại."));
                 }
             }
 
             @Override
             public void onFailure(Call<ApiResponse<ExamSession>> call, Throwable t) {
+                if (isFinishing() || isDestroyed()) return;
                 enqueueOfflineAndOpenPendingResult();
             }
         });
     }
 
     private void submitBackendExam() {
+        if (isFinishing() || isDestroyed()) return;
         if (sessionId == null) {
-            Toast.makeText(this, "Khong co backend session", Toast.LENGTH_SHORT).show();
+            restoreExamAfterSubmitFailure(getString(R.string.exam_no_backend_session));
             return;
         }
 
         examApi.submitSession(sessionId).enqueue(new Callback<ApiResponse<ExamSession>>() {
             @Override
             public void onResponse(Call<ApiResponse<ExamSession>> call, Response<ApiResponse<ExamSession>> response) {
+                if (isFinishing() || isDestroyed()) return;
                 if (response.isSuccessful() && response.body() != null
                         && response.body().isSuccess() && response.body().getData() != null) {
+                    sessionSubmitted = true;
+                    safeStopLockTask();
                     persistBackendReviewSnapshot();
                     openResultWithServerScore(response.body().getData(), true);
                 } else {
-                    Toast.makeText(ExamSessionActivity.this,
-                            "Loi nop bai backend. Vui long thu lai.", Toast.LENGTH_SHORT).show();
+                    restoreExamAfterSubmitFailure(extractApiErrorMessage(response, getString(R.string.exam_submit_error)));
                 }
             }
 
             @Override
             public void onFailure(Call<ApiResponse<ExamSession>> call, Throwable t) {
-                Toast.makeText(ExamSessionActivity.this,
-                        "Loi nop bai backend. Vui long thu lai.", Toast.LENGTH_SHORT).show();
+                if (isFinishing() || isDestroyed()) return;
+                restoreExamAfterSubmitFailure(getString(R.string.exam_submit_error));
             }
         });
+    }
+
+    private void restoreExamAfterSubmitFailure(String errorMessage) {
+        submissionInProgress = false;
+        sessionSubmitted = false;
+        if (remainingTimeMillis > 0L) {
+            startTimer(remainingTimeMillis);
+        }
+        if (isProctoringActive() && !lockTaskStarted) {
+            try {
+                startLockTask();
+                lockTaskStarted = true;
+                lockTaskStartTimestamp = System.currentTimeMillis();
+            } catch (Exception ignored) {}
+        }
+        Toast.makeText(ExamSessionActivity.this, errorMessage, Toast.LENGTH_LONG).show();
+    }
+
+    private static String extractApiErrorMessage(Response<?> response, String fallback) {
+        if (response != null) {
+            if (response.body() instanceof ApiResponse) {
+                ApiResponse<?> body = (ApiResponse<?>) response.body();
+                if (body.getError() != null && body.getError().getMessage() != null
+                        && !body.getError().getMessage().trim().isEmpty()) {
+                    return body.getError().getMessage().trim();
+                }
+                if (body.getMessage() != null && !body.getMessage().trim().isEmpty()) {
+                    return body.getMessage().trim();
+                }
+            }
+            try {
+                ResponseBody errBody = response.errorBody();
+                if (errBody != null) {
+                    String raw = errBody.string();
+                    JSONObject json = new JSONObject(raw);
+                    JSONObject errObj = json.optJSONObject("error");
+                    if (errObj != null) {
+                        String msg = errObj.optString("message", "").trim();
+                        if (!msg.isEmpty()) return msg;
+                    }
+                    String msg = json.optString("message", "").trim();
+                    if (!msg.isEmpty()) return msg;
+                }
+            } catch (Exception ignored) {}
+        }
+        return fallback;
+    }
+
+    private String buildAllAnswerPayloadsJson() {
+        Map<Long, Map<String, Object>> allPayloads = new HashMap<>();
+        for (Long qId : questionIds) {
+            Map<String, Object> payload = buildAnswerPayload(qId);
+            if (payload != null && !payload.isEmpty()) {
+                allPayloads.put(qId, payload);
+            }
+        }
+        return new Gson().toJson(allPayloads);
     }
 
     private void persistBackendReviewSnapshot() {
@@ -1683,6 +2231,7 @@ public class ExamSessionActivity extends AppCompatActivity {
                 .putLong(perUserKey(PREF_SESSION_PREFIX, examId), sessionId)
                 .putString(perUserKey(PREF_QUESTION_IDS_PREFIX, examId), new Gson().toJson(questionIds))
                 .putString(perUserKey(PREF_QUESTIONS_PREFIX, examId), new Gson().toJson(orderedQuestions))
+                .putString(perUserKey(PREF_ANSWER_PAYLOADS_PREFIX, examId), buildAllAnswerPayloadsJson())
                 .apply();
     }
 
@@ -1696,6 +2245,7 @@ public class ExamSessionActivity extends AppCompatActivity {
             examApi.submitClientResult(sessionId, resultBody).enqueue(new Callback<ApiResponse<ExamSession>>() {
                 @Override
                 public void onResponse(Call<ApiResponse<ExamSession>> call, Response<ApiResponse<ExamSession>> response) {
+                    if (isFinishing() || isDestroyed()) return;
                     if (response.isSuccessful() && response.body() != null
                             && response.body().isSuccess() && response.body().getData() != null) {
                         openResultWithServerScore(response.body().getData(), false);
@@ -1706,6 +2256,7 @@ public class ExamSessionActivity extends AppCompatActivity {
 
                 @Override
                 public void onFailure(Call<ApiResponse<ExamSession>> call, Throwable t) {
+                    if (isFinishing() || isDestroyed()) return;
                     enqueueOfflineAndOpenPendingResult();
                 }
             });
@@ -1717,6 +2268,11 @@ public class ExamSessionActivity extends AppCompatActivity {
 
     private void openResultWithServerScore(ExamSession result, boolean backendMode) {
         String answersJson = new Gson().toJson(selectedAnswers);
+        String payloadsJson = buildAllAnswerPayloadsJson();
+        getSharedPreferences(BACKEND_REVIEW_PREFS, MODE_PRIVATE)
+                .edit()
+                .putString(perUserKey(PREF_ANSWER_PAYLOADS_PREFIX, examId), payloadsJson)
+                .apply();
         int resultTotal = result.getTotalQuestions() > 0 ? result.getTotalQuestions() : totalQuestions;
         int resultTime = result.getTimeSpentSeconds() > 0 ? result.getTimeSpentSeconds() : getElapsedSeconds();
         boolean scoreReleased = result.isScoreReleased();
@@ -1742,6 +2298,12 @@ public class ExamSessionActivity extends AppCompatActivity {
         Intent intent = new Intent(ExamSessionActivity.this, ExamResultActivity.class);
         intent.putExtra("session_id", resolvedSessionId > 0L ? resolvedSessionId : System.currentTimeMillis());
         intent.putExtra("score", result.getScorePercentage());
+        if (result.getRawScore() != null) {
+            intent.putExtra("raw_score", result.getRawScore());
+        }
+        if (result.getMaxRawScore() != null) {
+            intent.putExtra("max_raw_score", result.getMaxRawScore());
+        }
         intent.putExtra("correct", result.getCorrectAnswers());
         intent.putExtra("total", resultTotal);
         intent.putExtra("time_spent", resultTime);
@@ -1749,6 +2311,7 @@ public class ExamSessionActivity extends AppCompatActivity {
         intent.putExtra("exam_title", examTitle);
         intent.putExtra("exam_subject", examSubject != null ? examSubject : "");
         intent.putExtra("selected_answers_json", answersJson);
+        intent.putExtra(ExamReviewActivity.EXTRA_ANSWER_PAYLOADS_JSON, payloadsJson);
         intent.putExtra("history_save_failed", historySaveFailed[0]);
         intent.putExtra("score_pending", false);
         intent.putExtra("score_released", scoreReleased);
@@ -1765,6 +2328,11 @@ public class ExamSessionActivity extends AppCompatActivity {
         int total = totalQuestions <= 0 ? Math.max(questionIds.size(), 1) : totalQuestions;
         int timeSpentSeconds = getElapsedSeconds();
         String answersJson = new Gson().toJson(selectedAnswers);
+        String payloadsJson = buildAllAnswerPayloadsJson();
+        getSharedPreferences(BACKEND_REVIEW_PREFS, MODE_PRIVATE)
+                .edit()
+                .putString(perUserKey(PREF_ANSWER_PAYLOADS_PREFIX, examId), payloadsJson)
+                .apply();
 
         OfflineExamSyncRepository.getInstance().enqueueResult(
                 this,
@@ -1785,6 +2353,7 @@ public class ExamSessionActivity extends AppCompatActivity {
         intent.putExtra("exam_title", examTitle);
         intent.putExtra("exam_subject", examSubject != null ? examSubject : "");
         intent.putExtra("selected_answers_json", answersJson);
+        intent.putExtra(ExamReviewActivity.EXTRA_ANSWER_PAYLOADS_JSON, payloadsJson);
         startActivity(intent);
         finish();
     }
@@ -1842,10 +2411,21 @@ public class ExamSessionActivity extends AppCompatActivity {
     }
 
     private void startTimer() {
-        long millis = durationMinutes * 60 * 1000L;
-        timer = new CountDownTimer(millis, 1000) {
+        long initialMillis = remainingTimeMillis > 0L
+                ? remainingTimeMillis
+                : durationMinutes * 60 * 1000L;
+        startTimer(initialMillis);
+    }
+
+    private void startTimer(long millis) {
+        if (timer != null) {
+            timer.cancel();
+        }
+        remainingTimeMillis = Math.max(0L, millis);
+        timer = new CountDownTimer(remainingTimeMillis, 1000) {
             @Override
             public void onTick(long ms) {
+                remainingTimeMillis = ms;
                 int minutes = (int) (ms / 60000);
                 int seconds = (int) ((ms % 60000) / 1000);
                 binding.tvTimer.setText(String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds));
@@ -1853,11 +2433,13 @@ public class ExamSessionActivity extends AppCompatActivity {
                 // Turn timer red when < 5 minutes
                 if (ms < 300000) {
                     binding.tvTimer.setBackgroundResource(R.drawable.bg_timer_red);
+                    binding.tvTimer.setTextColor(ContextCompat.getColor(ExamSessionActivity.this, R.color.white));
                 }
             }
 
             @Override
             public void onFinish() {
+                remainingTimeMillis = 0L;
                 binding.tvTimer.setText("00:00");
                 Toast.makeText(ExamSessionActivity.this, "Hết giờ! Bài thi đang được nộp.", Toast.LENGTH_SHORT).show();
                 submitExam();
@@ -1922,6 +2504,7 @@ public class ExamSessionActivity extends AppCompatActivity {
                 totalQuestions, questionIds, selectedAnswers, bookmarkedQuestions, currentIndex,
                 position -> {
                     dialog.dismiss();
+                    flushAllDirtyShortAnswers();
                     loadQuestion(position);
                 }
         );
@@ -1960,6 +2543,9 @@ public class ExamSessionActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (activeQuestionId != null && activeQuestionEnteredAtMillis <= 0L) {
+            activeQuestionEnteredAtMillis = System.currentTimeMillis();
+        }
         if (isProctoringActive() && !lockTaskStarted && !sessionSubmitted) {
             try {
                 startLockTask();
@@ -1970,15 +2556,19 @@ public class ExamSessionActivity extends AppCompatActivity {
     }
 
     @Override
-    @SuppressWarnings("MissingSuperCall")
-    // super.onBackPressed() intentionally not called — back press shows exam exit dialog
-    public void onBackPressed() {
-        confirmExit();
+    protected void onPause() {
+        super.onPause();
+        flushAllDirtyShortAnswers();
+        flushActiveQuestionTime();
+        activeQuestionEnteredAtMillis = 0L;
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (submissionInProgress || sessionSubmitted) {
+            return;
+        }
         if (System.currentTimeMillis() - lockTaskStartTimestamp < 3000L) {
             return;
         }
@@ -1995,6 +2585,7 @@ public class ExamSessionActivity extends AppCompatActivity {
     @Override
     public void onMultiWindowModeChanged(boolean isInMultiWindowMode, android.content.res.Configuration newConfig) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+        if (submissionInProgress || sessionSubmitted) return;
         if (isInMultiWindowMode && proctoringMonitor != null && proctoringMonitor.isProctoringActive() && !isFinishing()) {
             handleProctoringViolation(
                     ProctoringViolationType.MULTI_WINDOW_DETECTED,
@@ -2006,6 +2597,7 @@ public class ExamSessionActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        if (submissionInProgress || sessionSubmitted) return;
         if (proctoringMonitor != null && proctoringMonitor.isProctoringActive() && !isFinishing()) {
             handleProctoringViolation(
                     ProctoringViolationType.APP_BACKGROUNDED,
@@ -2048,17 +2640,10 @@ public class ExamSessionActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        cancelPendingShortAnswerDebounce();
         safeStopLockTask();
         if (timer != null) timer.cancel();
-        if (audioPlayer != null) {
-            try {
-                if (audioPlayer.isPlaying()) {
-                    audioPlayer.stop();
-                }
-                audioPlayer.release();
-            } catch (Exception ignored) {}
-            audioPlayer = null;
-        }
+        stopAudioPlayback();
         if (offlineExamRepository != null) {
             offlineExamRepository.clearDecryptedAudioCache(this, examId);
         }

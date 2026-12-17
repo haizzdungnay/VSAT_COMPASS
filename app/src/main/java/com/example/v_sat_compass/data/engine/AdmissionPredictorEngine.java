@@ -19,6 +19,39 @@ public class AdmissionPredictorEngine {
 
     public static final double SAFE_MARGIN = 15.0;
     public static final double FIT_MARGIN = -10.0;
+    public static final double MAX_SINGLE_SUBJECT_SCORE = 150.0;
+    public static final double MAX_TOTAL_THREE_SUBJECTS_SCORE = 450.0;
+
+    public enum ScoreScale {
+        SINGLE_SUBJECT_150,
+        TOTAL_THREE_SUBJECTS_450
+    }
+
+    /**
+     * Validates raw user score against the explicitly selected scale and returns the normalized
+     * 3-subject (0–450) score. Never silently multiplies valid low 3-subject scores (<= 150) by 3.
+     *
+     * @throws IllegalArgumentException if score is NaN, infinite, negative, or exceeds the scale max
+     */
+    public static double normalizeAndValidateScore(double rawScore, ScoreScale scale) {
+        if (Double.isNaN(rawScore) || Double.isInfinite(rawScore)) {
+            throw new IllegalArgumentException("Điểm số không hợp lệ");
+        }
+        if (rawScore < 0.0) {
+            throw new IllegalArgumentException("Điểm số không được âm");
+        }
+        ScoreScale effectiveScale = scale != null ? scale : ScoreScale.TOTAL_THREE_SUBJECTS_450;
+        if (effectiveScale == ScoreScale.SINGLE_SUBJECT_150) {
+            if (rawScore > MAX_SINGLE_SUBJECT_SCORE) {
+                throw new IllegalArgumentException("Điểm 1 môn phải nằm trong khoảng 0 đến 150");
+            }
+            return rawScore * 3.0;
+        }
+        if (rawScore > MAX_TOTAL_THREE_SUBJECTS_SCORE) {
+            throw new IllegalArgumentException("Tổng điểm 3 môn phải nằm trong khoảng 0 đến 450");
+        }
+        return rawScore;
+    }
 
     /**
      * Classifies a score relative to cutoff.

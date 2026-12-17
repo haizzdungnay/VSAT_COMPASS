@@ -45,6 +45,10 @@ public class AdminReviewQueueAdapterTest {
                 AdminReviewQueueAdapter.difficultyLabelRes(Difficulty.HARD));
         assertEquals(R.string.cq_type_multiple_choice,
                 AdminReviewQueueAdapter.questionTypeLabelRes(QuestionType.MULTIPLE_CHOICE));
+        assertEquals(R.string.cq_type_matching,
+                AdminReviewQueueAdapter.questionTypeLabelRes(QuestionType.MATCHING));
+        assertEquals(R.string.cq_type_short_answer,
+                AdminReviewQueueAdapter.questionTypeLabelRes(QuestionType.SHORT_ANSWER));
     }
 
     @Test

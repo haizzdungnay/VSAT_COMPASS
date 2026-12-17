@@ -7,11 +7,14 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 
 import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.model.ExamHistoryEntry;
+import com.example.v_sat_compass.data.model.ScoreConstants;
 import com.example.v_sat_compass.data.repository.ExamHistoryRepository;
 import com.example.v_sat_compass.databinding.ActivityProgressBinding;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -27,6 +30,7 @@ public class ProgressActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityProgressBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
         binding.tvBack.setOnClickListener(v -> finish());
         loadProgress();
     }
@@ -97,16 +101,16 @@ public class ProgressActivity extends AppCompatActivity {
             binding.subjectBreakdown.addView(row);
 
             TextView title = new TextView(this);
-            title.setText(entry.getKey() + "  " + aggregate.averageScore() + "/1200  "
+            title.setText(entry.getKey() + "  " + aggregate.averageScore() + "/" + ScoreConstants.VSAT_MAX_SCORE + "  "
                     + aggregate.averageAccuracy() + "%");
-            title.setTextColor(getResources().getColor(R.color.text_primary, null));
+            title.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
             title.setTextSize(14);
             title.setTypeface(null, android.graphics.Typeface.BOLD);
             row.addView(title);
 
             ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-            bar.setMax(1200);
-            bar.setProgress(aggregate.averageScore());
+            bar.setMax(ScoreConstants.VSAT_MAX_SCORE);
+            bar.setProgress(Math.min(ScoreConstants.VSAT_MAX_SCORE, aggregate.averageScore()));
             LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(8));
             barLp.topMargin = dp(6);
@@ -114,8 +118,8 @@ public class ProgressActivity extends AppCompatActivity {
             row.addView(bar);
 
             TextView detail = new TextView(this);
-            detail.setText(aggregate.count + " attempts, " + aggregate.averageSecondsPerQuestion() + " sec/question");
-            detail.setTextColor(getResources().getColor(R.color.text_secondary, null));
+            detail.setText(aggregate.count + " lượt thi, " + aggregate.averageSecondsPerQuestion() + " giây/câu");
+            detail.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
             detail.setTextSize(12);
             row.addView(detail);
         }

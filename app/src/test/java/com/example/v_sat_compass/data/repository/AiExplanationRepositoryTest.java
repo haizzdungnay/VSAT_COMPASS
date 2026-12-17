@@ -103,7 +103,7 @@ public class AiExplanationRepositoryTest {
         );
         captor.getValue().onResponse(mockCall, Response.error(503, errorBody));
 
-        assertTrue(errorRef.get().contains("AI chua duoc cau hinh tren backend"));
+        assertTrue(errorRef.get().contains("AI chưa được cấu hình trên máy chủ"));
     }
 
     @Test
@@ -129,6 +129,24 @@ public class AiExplanationRepositoryTest {
         verify(mockCall).enqueue(captor.capture());
         captor.getValue().onFailure(mockCall, new java.io.IOException("Connection refused"));
 
-        assertTrue(errorRef.get().contains("Khong the ket noi den AI - kiem tra mang"));
+        assertTrue(errorRef.get().contains("Không thể kết nối đến AI — vui lòng kiểm tra mạng"));
+    }
+
+    @Test
+    public void explain_withMode_forwardsModeAndSummary() {
+        Call<ApiResponse<AiExplainResponse>> mockCall = mock(Call.class);
+        when(mockApi.explain(any(AiExplainRequest.class))).thenReturn(mockCall);
+
+        ArgumentCaptor<AiExplainRequest> reqCaptor = ArgumentCaptor.forClass(AiExplainRequest.class);
+        repository.explain(101L, 202L, "HINT", "a=Đúng", new AiExplanationRepository.ExplainCallback() {
+            @Override
+            public void onSuccess(AiExplainResponse response) {}
+            @Override
+            public void onError(String message) {}
+        });
+
+        verify(mockApi).explain(reqCaptor.capture());
+        assertEquals("HINT", reqCaptor.getValue().getMode());
+        assertEquals("a=Đúng", reqCaptor.getValue().getStudentAnswerSummary());
     }
 }

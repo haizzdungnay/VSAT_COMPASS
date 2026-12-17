@@ -98,23 +98,23 @@ public class UserRoleHelper {
 
     /** Nhãn hiển thị vai trò tiếng Việt */
     public static String getRoleDisplayName(String role) {
-        if (role == null) return "Học viên";
+        if (role == null) return "Thí sinh";
         switch (role) {
             case ROLE_COLLABORATOR:  return "Cộng tác viên";
-            case ROLE_CONTENT_ADMIN: return "Admin nội dung";
-            case ROLE_SUPER_ADMIN:   return "Quản trị viên";
-            default:                 return "Học viên";
+            case ROLE_CONTENT_ADMIN: return "Quản trị học thuật";
+            case ROLE_SUPER_ADMIN:   return "Quản trị cấp cao";
+            default:                 return "Thí sinh";
         }
     }
 
     /** Màu badge cho từng role */
     public static int getRoleColor(String role) {
-        if (role == null) return 0xFF27AE60;
+        if (role == null) return 0xFF15803D;
         switch (role) {
-            case ROLE_SUPER_ADMIN:   return 0xFFE74C3C; // đỏ
-            case ROLE_CONTENT_ADMIN: return 0xFF4A3ABA; // tím
-            case ROLE_COLLABORATOR:  return 0xFF2196F3; // xanh
-            default:                 return 0xFF27AE60; // xanh lá
+            case ROLE_SUPER_ADMIN:   return 0xFFB91C1C; // đỏ học thuật
+            case ROLE_CONTENT_ADMIN: return 0xFF1B3A6B; // xanh navy học thuật
+            case ROLE_COLLABORATOR:  return 0xFF0369A1; // xanh dương
+            default:                 return 0xFF15803D; // xanh lá
         }
     }
 }

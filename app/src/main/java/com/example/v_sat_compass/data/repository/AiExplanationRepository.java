@@ -33,7 +33,11 @@ public class AiExplanationRepository {
     }
 
     public void explain(long questionId, Long selectedOptionId, ExplainCallback callback) {
-        api.explain(new AiExplainRequest(questionId, selectedOptionId))
+        explain(questionId, selectedOptionId, null, null, callback);
+    }
+
+    public void explain(long questionId, Long selectedOptionId, String mode, String studentAnswerSummary, ExplainCallback callback) {
+        api.explain(new AiExplainRequest(questionId, selectedOptionId, mode, studentAnswerSummary))
                 .enqueue(new Callback<ApiResponse<AiExplainResponse>>() {
                     @Override
                     public void onResponse(Call<ApiResponse<AiExplainResponse>> call,
@@ -44,7 +48,7 @@ public class AiExplanationRepository {
                                 callback.onSuccess(body.getData());
                                 return;
                             }
-                            callback.onError("AI chua tra ve noi dung");
+                            callback.onError("AI chưa trả về nội dung");
                             return;
                         }
                         callback.onError(toFriendlyMessage(response));
@@ -52,7 +56,7 @@ public class AiExplanationRepository {
 
                     @Override
                     public void onFailure(Call<ApiResponse<AiExplainResponse>> call, Throwable t) {
-                        callback.onError("Khong the ket noi den AI - kiem tra mang");
+                        callback.onError("Không thể kết nối đến AI — vui lòng kiểm tra mạng");
                     }
                 });
     }
@@ -71,21 +75,21 @@ public class AiExplanationRepository {
 
         if (status == 401) {
             return serverMessage != null
-                    ? "Phien dang nhap het han: " + serverMessage
-                    : "Phien dang nhap het han - vui long dang nhap lai";
+                    ? "Phiên đăng nhập hết hạn: " + serverMessage
+                    : "Phiên đăng nhập hết hạn — vui lòng đăng nhập lại";
         }
         if (status == 403) {
             return serverMessage != null
-                    ? "Tai khoan khong co quyen: " + serverMessage
-                    : "Tai khoan hien tai khong co quyen dung AI";
+                    ? "Tài khoản không có quyền: " + serverMessage
+                    : "Tài khoản hiện tại không có quyền dùng AI";
         }
         if ("AI_NOT_CONFIGURED".equalsIgnoreCase(code) || status == 503) {
-            return "AI chua duoc cau hinh tren backend";
+            return "AI chưa được cấu hình trên máy chủ";
         }
         if (status >= 500) {
-            return "Backend loi (HTTP " + status + ") - vui long thu lai sau";
+            return "Máy chủ lỗi (HTTP " + status + ") — vui lòng thử lại sau";
         }
-        return "Khong lay duoc giai thich AI (HTTP " + status + ")";
+        return "Không lấy được giải thích AI (HTTP " + status + ")";
     }
 
     private ApiResponse<?> parseErrorBody(Response<?> response) {

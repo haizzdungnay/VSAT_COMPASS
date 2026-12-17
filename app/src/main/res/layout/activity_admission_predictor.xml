@@ -15,13 +15,13 @@
         android:gravity="center_vertical"
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:elevation="4dp">
 
         <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_back"
             android:contentDescription="@string/cd_back"
@@ -57,8 +57,8 @@
                 app:cardCornerRadius="14dp"
                 app:cardElevation="2dp"
                 app:strokeWidth="1dp"
-                app:strokeColor="#E0E0E0"
-                app:cardBackgroundColor="@color/white">
+                app:strokeColor="@color/stroke_default"
+                app:cardBackgroundColor="@color/card_background">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -69,7 +69,43 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Nhập tổng điểm thi V-SAT"
+                        android:text="Chọn thang điểm nhập"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text_primary" />
+
+                    <RadioGroup
+                        android:id="@+id/rgScoreScale"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:layout_marginBottom="8dp"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/rbScale450"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="Tổng 3 môn (0–450)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp" />
+
+                        <RadioButton
+                            android:id="@+id/rbScale150"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Điểm 1 môn (0–150)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp" />
+                    </RadioGroup>
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Nhập điểm thi V-SAT"
                         android:textSize="13sp"
                         android:textStyle="bold"
                         android:textColor="@color/text_primary" />
@@ -79,8 +115,10 @@
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
                         android:layout_marginTop="6dp"
-                        android:hint="Ví dụ: 105.5 (Thang điểm 150)"
-                        android:inputType="numberDecimal"
+                        android:hint="Ví dụ: 315.0 (thang 0–450)"
+                        android:inputType="numberDecimal|numberSigned"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_hint"
                         android:background="@drawable/bg_edittext"
                         android:paddingStart="12dp"
                         android:paddingEnd="12dp"
@@ -170,7 +208,7 @@
                     android:layout_weight="1"
                     android:layout_marginEnd="4dp"
                     android:background="@drawable/bg_gradient_card"
-                    android:backgroundTint="#E8F8F5"
+                    android:backgroundTint="@color/tier_safe_bg"
                     android:orientation="vertical"
                     android:gravity="center"
                     android:padding="10dp">
@@ -181,7 +219,7 @@
                         android:text="SAFE"
                         android:textSize="11sp"
                         android:textStyle="bold"
-                        android:textColor="#27AE60" />
+                        android:textColor="@color/success" />
 
                     <TextView
                         android:id="@+id/tvCountSafe"
@@ -190,14 +228,14 @@
                         android:text="0"
                         android:textSize="18sp"
                         android:textStyle="bold"
-                        android:textColor="#27AE60" />
+                        android:textColor="@color/success" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="An toàn (+15đ)"
                         android:textSize="10sp"
-                        android:textColor="#27AE60" />
+                        android:textColor="@color/success" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -208,7 +246,7 @@
                     android:layout_marginStart="4dp"
                     android:layout_marginEnd="4dp"
                     android:background="@drawable/bg_gradient_card"
-                    android:backgroundTint="#FEF9E7"
+                    android:backgroundTint="@color/tier_fit_bg"
                     android:orientation="vertical"
                     android:gravity="center"
                     android:padding="10dp">
@@ -219,7 +257,7 @@
                         android:text="FIT"
                         android:textSize="11sp"
                         android:textStyle="bold"
-                        android:textColor="#F39C12" />
+                        android:textColor="@color/warning" />
 
                     <TextView
                         android:id="@+id/tvCountFit"
@@ -228,14 +266,14 @@
                         android:text="0"
                         android:textSize="18sp"
                         android:textStyle="bold"
-                        android:textColor="#F39C12" />
+                        android:textColor="@color/warning" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Vừa sức (-10..+15)"
                         android:textSize="10sp"
-                        android:textColor="#F39C12" />
+                        android:textColor="@color/warning" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -245,7 +283,7 @@
                     android:layout_weight="1"
                     android:layout_marginStart="4dp"
                     android:background="@drawable/bg_gradient_card"
-                    android:backgroundTint="#FDEDEC"
+                    android:backgroundTint="@color/tier_risk_bg"
                     android:orientation="vertical"
                     android:gravity="center"
                     android:padding="10dp">
@@ -256,7 +294,7 @@
                         android:text="RISK"
                         android:textSize="11sp"
                         android:textStyle="bold"
-                        android:textColor="#E74C3C" />
+                        android:textColor="@color/error" />
 
                     <TextView
                         android:id="@+id/tvCountRisk"
@@ -265,14 +303,14 @@
                         android:text="0"
                         android:textSize="18sp"
                         android:textStyle="bold"
-                        android:textColor="#E74C3C" />
+                        android:textColor="@color/error" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Rủi ro (&lt; -10đ)"
                         android:textSize="10sp"
-                        android:textColor="#E74C3C" />
+                        android:textColor="@color/error" />
                 </LinearLayout>
 
             </LinearLayout>

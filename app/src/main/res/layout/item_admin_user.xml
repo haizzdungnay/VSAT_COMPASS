@@ -22,7 +22,7 @@
             android:id="@+id/ivAvatar"
             android:layout_width="44dp"
             android:layout_height="44dp"
-            android:src="@android:drawable/ic_menu_myplaces"
+            android:src="@drawable/ic_avatar_placeholder"
             app:civ_border_color="@color/primary_light"
             app:civ_border_width="1dp"
             android:layout_marginEnd="12dp" />
@@ -50,7 +50,7 @@
                 android:layout_marginTop="3dp"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="2dp"
-                android:text="Super Admin"
+                android:text="Quản trị cấp cao"
                 android:textColor="@color/white"
                 android:textSize="11sp"
                 android:background="@drawable/bg_rounded_badge" />
@@ -60,7 +60,7 @@
         <ImageView
             android:layout_width="20dp"
             android:layout_height="20dp"
-            android:src="@android:drawable/ic_media_next"
+            android:src="@drawable/ic_chevron_right"
             android:tint="@color/text_secondary" />
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

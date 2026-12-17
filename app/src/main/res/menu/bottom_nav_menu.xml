@@ -6,12 +6,12 @@
         android:title="@string/menu_home" />
     <item
         android:id="@+id/nav_exam"
-        android:icon="@drawable/ic_practice"
-        android:title="@string/menu_practice" />
+        android:icon="@drawable/ic_exam"
+        android:title="@string/menu_exam" />
     <item
         android:id="@+id/nav_practice"
-        android:icon="@drawable/ic_grid"
-        android:title="@string/menu_stats" />
+        android:icon="@drawable/ic_practice"
+        android:title="@string/menu_practice" />
     <item
         android:id="@+id/nav_profile"
         android:icon="@drawable/ic_profile"

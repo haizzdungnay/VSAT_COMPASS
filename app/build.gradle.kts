@@ -11,6 +11,12 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(keystorePropertiesFile.inputStream())
 }
 
+val prodApiUrl = (project.findProperty("VSAT_PROD_API_URL") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: System.getenv("VSAT_PROD_API_URL")?.takeIf { it.isNotBlank() }
+    ?: "https://api.vsatcompass.vn/api/v1/"
+val escapedProdApiUrl = prodApiUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+
 android {
     signingConfigs {
         if (keystorePropertiesFile.exists()) {
@@ -27,18 +33,18 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.v_sat_compass"
+        applicationId = "vn.vsatcompass.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         debug {
-            buildConfigField("String", "BASE_URL_CLOUD", "\"https://vsat-compass-api.onrender.com/api/v1/\"")
+            buildConfigField("String", "BASE_URL_CLOUD", "\"$escapedProdApiUrl\"")
             buildConfigField("String", "LOCAL_LAN_HOST", "\"127.0.0.1\"")
             buildConfigField("String", "LOCAL_BACKEND_PORT", "\"18080\"")
             buildConfigField("boolean", "USE_LOCAL_BACKEND", "true")
@@ -46,8 +52,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            buildConfigField("String", "BASE_URL_CLOUD", "\"https://vsat-compass-api.onrender.com/api/v1/\"")
-            buildConfigField("String", "LOCAL_LAN_HOST", "\"192.168.1.240\"")
+            buildConfigField("String", "BASE_URL_CLOUD", "\"$escapedProdApiUrl\"")
+            buildConfigField("String", "LOCAL_LAN_HOST", "\"\"")
             buildConfigField("String", "LOCAL_BACKEND_PORT", "\"8080\"")
             buildConfigField("boolean", "USE_LOCAL_BACKEND", "false")
             if (keystorePropertiesFile.exists()) {

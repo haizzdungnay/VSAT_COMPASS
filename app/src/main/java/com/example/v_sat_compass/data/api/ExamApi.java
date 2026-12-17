@@ -7,6 +7,7 @@ import com.example.v_sat_compass.data.model.PublicExamDetailResponse;
 import com.example.v_sat_compass.data.model.PublicExamSummaryResponse;
 import com.example.v_sat_compass.data.model.Question;
 import com.example.v_sat_compass.data.model.admin.PageResponse;
+import com.example.v_sat_compass.data.model.session.AudioPlayResponse;
 import com.example.v_sat_compass.data.model.session.SessionAnswerKeysResponse;
 import com.example.v_sat_compass.data.model.session.SessionQuestionContentResponse;
 
@@ -78,5 +79,16 @@ public interface ExamApi {
     @GET("sessions/{sessionId}/answer-keys")
     Call<ApiResponse<SessionAnswerKeysResponse>> getSessionAnswerKeys(
             @Path("sessionId") long sessionId
+    );
+
+    @GET("sessions/{sessionId}/audio-plays")
+    Call<ApiResponse<Map<String, Integer>>> getAudioPlayCounts(
+            @Path("sessionId") long sessionId
+    );
+
+    @POST("sessions/{sessionId}/audio-plays")
+    Call<ApiResponse<AudioPlayResponse>> recordAudioPlay(
+            @Path("sessionId") long sessionId,
+            @Body Map<String, String> body
     );
 }

@@ -1,6 +1,5 @@
 package com.example.v_sat_compass.ui.exam.session;
 
-import android.graphics.Color;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,11 +11,13 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.v_sat_compass.R;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Grid adapter cho màn xem lời giải — hiển thị trạng thái đã chọn/bỏ qua từng câu.
+ * Grid adapter cho màn xem lời giải — hiển thị trạng thái đã chọn/bỏ qua từng câu (hỗ trợ cả 4 dạng V-SAT).
  */
 public class ReviewGridAdapter extends RecyclerView.Adapter<ReviewGridAdapter.ViewHolder> {
 
@@ -25,15 +26,22 @@ public class ReviewGridAdapter extends RecyclerView.Adapter<ReviewGridAdapter.Vi
     }
 
     private final List<Long> questionIds;
-    // questionId -> selectedOptionId
     private final Map<Long, Long> selectedAnswers;
+    private final Set<Long> answeredQuestionIds;
     private final int currentIndex;
     private final OnQuestionClickListener listener;
 
     public ReviewGridAdapter(List<Long> questionIds, Map<Long, Long> selectedAnswers,
                              int currentIndex, OnQuestionClickListener listener) {
+        this(questionIds, selectedAnswers, Collections.emptySet(), currentIndex, listener);
+    }
+
+    public ReviewGridAdapter(List<Long> questionIds, Map<Long, Long> selectedAnswers,
+                             Set<Long> answeredQuestionIds, int currentIndex,
+                             OnQuestionClickListener listener) {
         this.questionIds = questionIds;
-        this.selectedAnswers = selectedAnswers;
+        this.selectedAnswers = selectedAnswers != null ? selectedAnswers : Collections.emptyMap();
+        this.answeredQuestionIds = answeredQuestionIds != null ? answeredQuestionIds : Collections.emptySet();
         this.currentIndex = currentIndex;
         this.listener = listener;
     }
@@ -49,25 +57,23 @@ public class ReviewGridAdapter extends RecyclerView.Adapter<ReviewGridAdapter.Vi
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Long questionId = questionIds.get(position);
-        Long selectedOptionId = selectedAnswers.get(questionId);
-        boolean isAnswered = selectedOptionId != null;
+        boolean isAnswered = (selectedAnswers.get(questionId) != null)
+                || answeredQuestionIds.contains(questionId);
 
         holder.tvNumber.setText(String.valueOf(position + 1));
 
         if (position == currentIndex) {
-            // Câu đang xem → viền xanh
-            holder.itemView.setBackgroundResource(R.drawable.bg_question_current);
+            holder.tvNumber.setBackgroundResource(R.drawable.bg_question_current);
             holder.tvNumber.setTextColor(ContextCompat.getColor(
                     holder.itemView.getContext(), R.color.primary));
         } else if (!isAnswered) {
-            // Bỏ qua → xám
-            holder.itemView.setBackgroundResource(R.drawable.bg_question_unanswered);
+            holder.tvNumber.setBackgroundResource(R.drawable.bg_question_unanswered);
             holder.tvNumber.setTextColor(ContextCompat.getColor(
-                    holder.itemView.getContext(), R.color.text_secondary));
+                    holder.itemView.getContext(), R.color.text_primary));
         } else {
-            // Đã trả lời → xanh dương nhạt (chấm điểm do server phụ trách)
-            holder.itemView.setBackgroundColor(Color.parseColor("#E3F2FD"));
-            holder.tvNumber.setTextColor(Color.parseColor("#1565C0"));
+            holder.tvNumber.setBackgroundResource(R.drawable.bg_question_answered);
+            holder.tvNumber.setTextColor(ContextCompat.getColor(
+                    holder.itemView.getContext(), R.color.white));
         }
 
         holder.itemView.setOnClickListener(v -> {
@@ -85,7 +91,7 @@ public class ReviewGridAdapter extends RecyclerView.Adapter<ReviewGridAdapter.Vi
 
         ViewHolder(@NonNull View itemView) {
             super(itemView);
-            tvNumber = itemView.findViewById(R.id.tvQuestionNumber);
+            tvNumber = itemView.findViewById(R.id.tvQuestionNum);
         }
     }
 }

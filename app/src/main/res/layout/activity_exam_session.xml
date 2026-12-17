@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/white">
+    android:background="@color/background">
 
     <!-- Main content -->
     <LinearLayout
@@ -18,7 +18,7 @@
             android:orientation="horizontal"
             android:paddingHorizontal="12dp"
             android:gravity="center_vertical"
-            android:background="@color/white"
+            android:background="@color/surface"
             android:elevation="2dp">
 
             <!-- Left: back + subject -->
@@ -29,22 +29,25 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <ImageView
-                    android:id="@+id/btnBack"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:src="@drawable/ic_back"
-                    android:tint="@color/primary"
-                    android:contentDescription="Quay lại" />
+            <ImageView
+                android:id="@+id/btnBack"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:padding="12dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_back"
+                android:tint="@color/primary"
+                android:contentDescription="Quay lại" />
 
                 <TextView
                     android:id="@+id/tvExamTitle"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_weight="1"
                     android:layout_marginStart="6dp"
                     android:text="Toán học"
                     android:textColor="@color/primary"
-                    android:textSize="14sp"
+                    android:textSize="13sp"
                     android:textStyle="bold"
                     android:maxLines="1"
                     android:ellipsize="end" />
@@ -55,38 +58,40 @@
                 android:id="@+id/tvQuestionNumber"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Câu 1/50"
+                android:layout_marginHorizontal="8dp"
+                android:text="Câu 1/25"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <!-- Right: timer + grid -->
+            <!-- Right: timer + grid (wrap_content so timer & grid never clip on 360-412dp screens) -->
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:gravity="end|center_vertical"
                 android:orientation="horizontal">
 
-                <!-- Timer in orange box -->
+                <!-- Timer in high-contrast warning pill -->
                 <TextView
                     android:id="@+id/tvTimer"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="10dp"
+                    android:layout_marginEnd="6dp"
                     android:background="@drawable/bg_timer_orange"
                     android:paddingHorizontal="10dp"
                     android:paddingVertical="5dp"
                     android:text="60:00"
-                    android:textColor="@color/white"
+                    android:textColor="@color/badge_warning_text"
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <!-- Grid button -->
                 <ImageView
                     android:id="@+id/btnGrid"
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:padding="10dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
                     android:src="@drawable/ic_grid"
                     android:tint="@color/primary"
                     android:contentDescription="Danh sách câu hỏi" />
@@ -100,10 +105,10 @@
             android:paddingHorizontal="12dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:text="Sync: local-only"
+            android:text="@string/sync_status_offline"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
-            android:background="#F7F8FB" />
+            android:background="@color/surface_subtle" />
 
         <!-- Progress bar -->
         <ProgressBar
@@ -120,7 +125,7 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:background="#F8F8FC">
+            android:background="@color/background">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -137,9 +142,9 @@
                     android:visibility="gone"
                     app:cardCornerRadius="12dp"
                     app:cardElevation="1dp"
-                    app:cardBackgroundColor="#F1F5F9"
+                    app:cardBackgroundColor="@color/surface_passage"
                     app:strokeWidth="1dp"
-                    app:strokeColor="#CBD5E1">
+                    app:strokeColor="@color/stroke_default">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -188,9 +193,9 @@
                     android:visibility="gone"
                     app:cardCornerRadius="12dp"
                     app:cardElevation="1dp"
-                    app:cardBackgroundColor="#F8FAFC"
+                    app:cardBackgroundColor="@color/surface_passage"
                     app:strokeWidth="1dp"
-                    app:strokeColor="#CBD5E1">
+                    app:strokeColor="@color/stroke_default">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -221,6 +226,17 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:visibility="gone" />
+
+                        <ImageView
+                            android:id="@+id/ivPassageImage"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:adjustViewBounds="true"
+                            android:maxHeight="260dp"
+                            android:scaleType="fitCenter"
+                            android:contentDescription="Hình minh họa ngữ liệu"
+                            android:visibility="gone" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -231,7 +247,7 @@
                     android:layout_marginBottom="16dp"
                     app:cardCornerRadius="12dp"
                     app:cardElevation="1dp"
-                    app:cardBackgroundColor="@color/white">
+                    app:cardBackgroundColor="@color/card_background">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -246,12 +262,23 @@
                             android:text="Nội dung câu hỏi..."
                             android:textColor="@color/text_primary"
                             android:textSize="15sp"
-                            android:lineSpacingExtra="4dp" />
+                            android:lineSpacingExtra="5dp" />
 
                         <android.webkit.WebView
                             android:id="@+id/wvQuestionMath"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:visibility="gone" />
+
+                        <ImageView
+                            android:id="@+id/ivQuestionImage"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:adjustViewBounds="true"
+                            android:maxHeight="260dp"
+                            android:scaleType="fitCenter"
+                            android:contentDescription="Hình minh họa câu hỏi"
                             android:visibility="gone" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -269,11 +296,12 @@
         <!-- Bottom navigation bar -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="60dp"
+            android:layout_height="wrap_content"
+            android:minHeight="60dp"
             android:orientation="horizontal"
             android:paddingHorizontal="12dp"
-            android:paddingVertical="8dp"
-            android:background="@color/white"
+            android:paddingVertical="6dp"
+            android:background="@color/surface"
             android:elevation="6dp"
             android:gravity="center_vertical">
 
@@ -291,13 +319,19 @@
                 app:cornerRadius="8dp"
                 app:strokeColor="@color/primary" />
 
-            <!-- Đánh dấu (center) -->
+            <!-- Đánh dấu (center, 48dp accessible touch target) -->
             <LinearLayout
+                android:id="@+id/btnBookmarkContainer"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="48dp"
+                android:minHeight="48dp"
                 android:layout_weight="1"
                 android:gravity="center"
                 android:orientation="vertical"
+                android:clickable="true"
+                android:focusable="true"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cd_bookmark"
                 android:layout_marginHorizontal="4dp">
 
                 <ImageView
@@ -306,7 +340,7 @@
                     android:layout_height="20dp"
                     android:src="@drawable/ic_flag"
                     android:tint="@color/text_secondary"
-                    android:contentDescription="Đánh dấu" />
+                    android:importantForAccessibility="no" />
 
                 <TextView
                     android:layout_width="wrap_content"

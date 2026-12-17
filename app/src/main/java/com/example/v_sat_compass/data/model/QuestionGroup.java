@@ -27,6 +27,12 @@ public class QuestionGroup {
     @SerializedName("audioUrl")
     private String audioUrl;
 
+    @SerializedName("audioObjectKey")
+    private String audioObjectKey;
+
+    @SerializedName("audioProtected")
+    private Boolean audioProtected;
+
     @SerializedName("audioDurationSec")
     private Integer audioDurationSec;
 
@@ -76,6 +82,14 @@ public class QuestionGroup {
 
     public String getAudioUrl() { return audioUrl; }
     public void setAudioUrl(String audioUrl) { this.audioUrl = audioUrl; }
+
+    public String getAudioObjectKey() { return audioObjectKey; }
+    public void setAudioObjectKey(String audioObjectKey) { this.audioObjectKey = audioObjectKey; }
+
+    public Boolean getAudioProtected() { return audioProtected; }
+    public void setAudioProtected(Boolean audioProtected) { this.audioProtected = audioProtected; }
+
+    public boolean isAudioProtected() { return Boolean.TRUE.equals(audioProtected); }
 
     public Integer getAudioDurationSec() { return audioDurationSec; }
     public void setAudioDurationSec(Integer audioDurationSec) { this.audioDurationSec = audioDurationSec; }

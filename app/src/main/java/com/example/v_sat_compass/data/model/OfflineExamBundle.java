@@ -58,6 +58,7 @@ public class OfflineExamBundle {
         public QuestionGroup getQuestionGroup() { return questionGroup; }
         public String getQuestionCode() { return questionCode; }
         public String getQuestionText() { return questionText; }
+        public String getImageUrl() { return imageUrl; }
         public String getQuestionType() { return questionType; }
         public String getExplanation() { return explanation; }
         public Integer getQuestionOrder() { return questionOrder; }
@@ -87,6 +88,7 @@ public class OfflineExamBundle {
         public Long getId() { return id; }
         public String getOptionLabel() { return optionLabel; }
         public String getOptionText() { return optionText; }
+        public String getImageUrl() { return imageUrl; }
         public Boolean getIsCorrect() { return isCorrect; }
         public Integer getDisplayOrder() { return displayOrder; }
     }

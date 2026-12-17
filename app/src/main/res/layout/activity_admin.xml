@@ -9,11 +9,13 @@
     <LinearLayout
         android:id="@+id/bannerAdminMode"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
+        android:layout_height="wrap_content"
+        android:minHeight="36dp"
         android:background="@color/primary"
         android:gravity="center"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="8dp">
 
         <TextView
             android:layout_width="0dp"
@@ -31,7 +33,7 @@
             android:background="@drawable/bg_button_outline_white"
             android:paddingHorizontal="10dp"
             android:paddingVertical="3dp"
-            android:text="Chế độ Học viên"
+            android:text="Chế độ Thí sinh"
             android:textColor="@color/white"
             android:textSize="11sp" />
     </LinearLayout>
@@ -42,8 +44,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        app:defaultNavHost="true"
-        app:navGraph="@navigation/admin_navigation" />
+        app:defaultNavHost="true" />
 
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/adminBottomNav"

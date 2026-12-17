@@ -12,6 +12,7 @@ import androidx.navigation.ui.NavigationUI;
 import com.example.v_sat_compass.MainActivity;
 import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.databinding.ActivityAdminBinding;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 import com.example.v_sat_compass.util.UserRoleHelper;
 
 /**
@@ -32,6 +33,7 @@ public class AdminActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityAdminBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdgeWithBottomNav(this, binding.bannerAdminMode, binding.adminBottomNav);
 
         setupNavigation();
         setupAdminBanner();
@@ -44,6 +46,9 @@ public class AdminActivity extends AppCompatActivity {
         if (navHostFragment == null) return;
 
         NavController navController = navHostFragment.getNavController();
+        navController.setGraph(UserRoleHelper.isCollaborator()
+                ? R.navigation.admin_navigation_collaborator
+                : R.navigation.admin_navigation);
         NavigationUI.setupWithNavController(binding.adminBottomNav, navController);
     }
 
@@ -52,17 +57,11 @@ public class AdminActivity extends AppCompatActivity {
     }
 
     private void applyRoleBasedAccess() {
-        // COLLABORATOR: ẩn tab Tổng quan và Người dùng
+        // COLLABORATOR: chỉ giữ tab Ngân hàng câu hỏi (ẩn Tổng quan, Đề thi, Người dùng)
         if (UserRoleHelper.isCollaborator()) {
             binding.adminBottomNav.getMenu().findItem(R.id.nav_admin_dashboard).setVisible(false);
+            binding.adminBottomNav.getMenu().findItem(R.id.nav_admin_exams).setVisible(false);
             binding.adminBottomNav.getMenu().findItem(R.id.nav_admin_users).setVisible(false);
-            // Chuyển start destination sang Ngân hàng câu hỏi
-            NavHostFragment navHostFragment = (NavHostFragment) getSupportFragmentManager()
-                    .findFragmentById(R.id.admin_nav_host_fragment);
-            if (navHostFragment != null) {
-                navHostFragment.getNavController()
-                        .navigate(R.id.nav_admin_questions);
-            }
         }
 
         // CONTENT_ADMIN: ẩn tab Người dùng (chỉ SUPER_ADMIN mới quản lý user)
@@ -73,8 +72,8 @@ public class AdminActivity extends AppCompatActivity {
 
     private void showSwitchToStudentDialog() {
         new AlertDialog.Builder(this)
-                .setTitle("Chuyển sang Chế độ Học viên?")
-                .setMessage("Bạn sẽ rời khỏi khu vực quản trị và trở về giao diện học viên.")
+                .setTitle("Chuyển sang Chế độ Thí sinh?")
+                .setMessage("Bạn sẽ rời khỏi khu vực quản trị và trở về giao diện thí sinh.")
                 .setPositiveButton("Xác nhận", (dialog, which) -> switchToStudentMode())
                 .setNegativeButton("Huỷ", null)
                 .show();
@@ -94,8 +93,11 @@ public class AdminActivity extends AppCompatActivity {
                 .findFragmentById(R.id.admin_nav_host_fragment);
         if (navHostFragment != null) {
             NavController navController = navHostFragment.getNavController();
+            int rootId = UserRoleHelper.isCollaborator()
+                    ? R.id.nav_admin_questions
+                    : R.id.nav_admin_dashboard;
             if (navController.getCurrentDestination() != null
-                    && navController.getCurrentDestination().getId() == R.id.nav_admin_dashboard) {
+                    && navController.getCurrentDestination().getId() == rootId) {
                 showSwitchToStudentDialog();
                 return;
             }

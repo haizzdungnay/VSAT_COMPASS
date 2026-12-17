@@ -28,9 +28,9 @@ public class ProgressAnalyticsTest {
 
     @Test
     public void aggregateBySubject_calculatesAveragesAccurately() {
-        // Entry 1: Math, 25 questions, 20 correct (80% -> score 960), 1000 sec
-        // Entry 2: Math, 25 questions, 25 correct (100% -> score 1200), 1500 sec
-        // Entry 3: English, 20 questions, 18 correct (90% -> score 1080), 900 sec
+        // Entry 1: Math, 25 questions, 20 correct (80% -> score 120), 1000 sec
+        // Entry 2: Math, 25 questions, 25 correct (100% -> score 150), 1500 sec
+        // Entry 3: English, 20 questions, 18 correct (90% -> score 135), 900 sec
         List<ExamHistoryEntry> entries = Arrays.asList(
                 createEntry("Math", 25, 20, 1000),
                 createEntry("Math", 25, 25, 1500),
@@ -42,13 +42,13 @@ public class ProgressAnalyticsTest {
 
         ProgressActivity.SubjectAggregate math = map.get("Math");
         assertEquals(2, math.count);
-        assertEquals(1080, math.averageScore()); // (960 + 1200) / 2 = 1080
+        assertEquals(135, math.averageScore()); // (120 + 150) / 2 = 135
         assertEquals(90, math.averageAccuracy()); // 45 / 50 = 90%
         assertEquals(50, math.averageSecondsPerQuestion()); // 2500 / 50 = 50 sec
 
         ProgressActivity.SubjectAggregate eng = map.get("English");
         assertEquals(1, eng.count);
-        assertEquals(1080, eng.averageScore());
+        assertEquals(135, eng.averageScore());
         assertEquals(90, eng.averageAccuracy());
         assertEquals(45, eng.averageSecondsPerQuestion());
     }

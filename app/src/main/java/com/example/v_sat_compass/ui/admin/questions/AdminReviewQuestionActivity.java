@@ -27,6 +27,7 @@ import com.example.v_sat_compass.data.model.question.QuestionReviewResponse;
 import com.example.v_sat_compass.data.repository.Resource;
 import com.example.v_sat_compass.databinding.ActivityAdminReviewQuestionBinding;
 import com.example.v_sat_compass.databinding.ItemQuestionOptionViewBinding;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
@@ -49,6 +50,7 @@ public class AdminReviewQuestionActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityAdminReviewQuestionBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
         viewModel = new ViewModelProvider(this).get(AdminReviewViewModel.class);
         questionId = getIntent().getLongExtra(EXTRA_QUESTION_ID, -1L);

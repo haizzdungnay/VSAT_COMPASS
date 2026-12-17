@@ -12,39 +12,48 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="16dp"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:elevation="2dp">
 
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Kho đề thi"
-            android:textColor="@color/text_primary"
-            android:textSize="22sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnDownloadedExams"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginTop="8dp"
-            android:text="Đề đã tải"
-            android:textAllCaps="false"
-            android:textSize="13sp"
-            android:backgroundTint="@color/background"
-            android:textColor="@color/text_primary"
-            app:cornerRadius="18dp" />
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Kho đề thi"
+                android:textColor="@color/text_primary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDownloadedExams"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:text="Đề đã tải"
+                android:textAllCaps="false"
+                android:textSize="13sp"
+                android:textColor="@color/primary"
+                app:strokeColor="@color/stroke_default"
+                app:strokeWidth="1dp"
+                app:cornerRadius="24dp" />
+        </LinearLayout>
 
         <!-- Search bar -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
+            app:cardBackgroundColor="@color/card_background"
             app:cardCornerRadius="24dp"
             app:cardElevation="0dp"
             app:strokeWidth="1dp"
-            app:strokeColor="#FFE0E0E0"
-            xmlns:app="http://schemas.android.com/apk/res-auto">
+            app:strokeColor="@color/stroke_default">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -92,7 +101,7 @@
                 <TextView
                     android:id="@+id/chipAll"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="40dp"
                     android:gravity="center"
                     android:paddingHorizontal="16dp"
                     android:text="Tất cả"
@@ -104,7 +113,7 @@
                 <TextView
                     android:id="@+id/chipMath"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="40dp"
                     android:gravity="center"
                     android:paddingHorizontal="16dp"
                     android:text="Toán"
@@ -116,7 +125,7 @@
                 <TextView
                     android:id="@+id/chipEnglish"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="40dp"
                     android:gravity="center"
                     android:paddingHorizontal="16dp"
                     android:text="Tiếng Anh"
@@ -128,7 +137,7 @@
                 <TextView
                     android:id="@+id/chipPhysics"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="40dp"
                     android:gravity="center"
                     android:paddingHorizontal="16dp"
                     android:text="Vật lí"
@@ -140,10 +149,58 @@
                 <TextView
                     android:id="@+id/chipChemistry"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="40dp"
                     android:gravity="center"
                     android:paddingHorizontal="16dp"
                     android:text="Hóa học"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp"
+                    android:background="@drawable/bg_chip_unselected"
+                    android:layout_marginEnd="8dp" />
+
+                <TextView
+                    android:id="@+id/chipBiology"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:gravity="center"
+                    android:paddingHorizontal="16dp"
+                    android:text="Sinh học"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp"
+                    android:background="@drawable/bg_chip_unselected"
+                    android:layout_marginEnd="8dp" />
+
+                <TextView
+                    android:id="@+id/chipHistory"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:gravity="center"
+                    android:paddingHorizontal="16dp"
+                    android:text="Lịch sử"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp"
+                    android:background="@drawable/bg_chip_unselected"
+                    android:layout_marginEnd="8dp" />
+
+                <TextView
+                    android:id="@+id/chipGeography"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:gravity="center"
+                    android:paddingHorizontal="16dp"
+                    android:text="Địa lí"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp"
+                    android:background="@drawable/bg_chip_unselected"
+                    android:layout_marginEnd="8dp" />
+
+                <TextView
+                    android:id="@+id/chipLiterature"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:gravity="center"
+                    android:paddingHorizontal="16dp"
+                    android:text="Ngữ văn"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp"
                     android:background="@drawable/bg_chip_unselected" />

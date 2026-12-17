@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F4F6FA">
+    android:background="@color/bg_login">
 
     <!-- Center content -->
     <LinearLayout
@@ -19,7 +19,7 @@
             android:layout_height="100dp"
             app:cardCornerRadius="24dp"
             app:cardElevation="8dp"
-            app:cardBackgroundColor="@color/white">
+            app:cardBackgroundColor="@color/card_background">
 
             <ImageView
                 android:layout_width="match_parent"
@@ -35,7 +35,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
             android:text="V-SAT Compass"
-            android:textColor="#1A3A6E"
+            android:textColor="@color/text_login_hero"
             android:textSize="28sp"
             android:textStyle="bold"
             android:letterSpacing="0.02" />

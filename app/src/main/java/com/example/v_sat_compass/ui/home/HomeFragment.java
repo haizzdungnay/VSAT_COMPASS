@@ -33,12 +33,15 @@ import com.example.v_sat_compass.data.model.GamificationState;
 import com.example.v_sat_compass.data.repository.FlashcardRepository;
 import com.example.v_sat_compass.data.repository.GamificationRepository;
 import com.example.v_sat_compass.databinding.FragmentHomeBinding;
+import com.example.v_sat_compass.ui.admission.AdmissionPredictorActivity;
 import com.example.v_sat_compass.ui.exam.ExamDetailActivity;
 import com.example.v_sat_compass.ui.flashcards.FlashcardReviewActivity;
 import com.example.v_sat_compass.ui.history.ExamHistoryActivity;
 import com.example.v_sat_compass.ui.progress.ProgressActivity;
+import com.example.v_sat_compass.util.AvatarLoader;
 import com.example.v_sat_compass.util.AvatarPreferences;
 import com.google.android.material.card.MaterialCardView;
+import androidx.core.content.ContextCompat;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -62,6 +65,8 @@ public class HomeFragment extends Fragment {
     private TextView tvChallengeValue;
     private TextView tvFlashcardDueValue;
     private ProgressBar progressChallenge;
+    private View gamificationCard;
+    private View featureCardsRow;
 
     @Nullable
     @Override
@@ -101,7 +106,7 @@ public class HomeFragment extends Fragment {
         MaterialCardView card = new MaterialCardView(requireContext());
         card.setRadius(dp(12));
         card.setCardElevation(dp(2));
-        card.setCardBackgroundColor(getResources().getColor(R.color.white, null));
+        card.setCardBackgroundColor(ContextCompat.getColor(requireContext(), R.color.card_background));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -113,7 +118,7 @@ public class HomeFragment extends Fragment {
         content.setPadding(dp(16), dp(14), dp(16), dp(14));
         card.addView(content);
 
-        TextView title = text("Dong luc hom nay", 16, true, R.color.text_primary);
+        TextView title = text(getString(R.string.home_motivation_title), 16, true, R.color.text_primary);
         content.addView(title);
 
         LinearLayout row = new LinearLayout(requireContext());
@@ -121,11 +126,13 @@ public class HomeFragment extends Fragment {
         row.setPadding(0, dp(10), 0, dp(8));
         content.addView(row);
 
-        tvStreakValue = metric(row, "Streak");
-        tvLevelValue = metric(row, "Level");
-        tvXpValue = metric(row, "XP");
+        tvStreakValue = metric(row, getString(R.string.home_streak_label));
+        tvLevelValue = metric(row, getString(R.string.home_level_label));
+        tvXpValue = metric(row, getString(R.string.home_xp_label));
 
-        tvChallengeValue = text("Daily challenge: 0/10 cau", 13, false, R.color.text_secondary);
+        tvChallengeValue = text(
+                getString(R.string.home_daily_challenge_progress, 0, GamificationRepository.DAILY_CHALLENGE_TARGET),
+                13, false, R.color.text_secondary);
         content.addView(tvChallengeValue);
         progressChallenge = new ProgressBar(requireContext(), null, android.R.attr.progressBarStyleHorizontal);
         progressChallenge.setMax(GamificationRepository.DAILY_CHALLENGE_TARGET);
@@ -135,6 +142,7 @@ public class HomeFragment extends Fragment {
         progressChallenge.setLayoutParams(barLp);
         content.addView(progressChallenge);
 
+        gamificationCard = card;
         root.addView(card, 1);
     }
 
@@ -149,44 +157,63 @@ public class HomeFragment extends Fragment {
         rowLp.setMargins(dp(16), 0, dp(16), dp(12));
         row.setLayoutParams(rowLp);
 
-        MaterialCardView flashcards = shortcutCard("Flashcards", "Due today", true);
+        MaterialCardView flashcards = shortcutCard(
+                getString(R.string.home_shortcut_flashcards),
+                getString(R.string.home_shortcut_flashcards_sub),
+                getString(R.string.home_shortcut_flashcards_count, 0),
+                R.color.primary, 0, dp(4), true);
         flashcards.setOnClickListener(v -> startActivity(new Intent(requireContext(), FlashcardReviewActivity.class)));
-        MaterialCardView progress = shortcutCard("Progress", "Score trend", false);
+
+        MaterialCardView progress = shortcutCard(
+                getString(R.string.home_shortcut_progress),
+                getString(R.string.home_shortcut_progress_sub),
+                getString(R.string.home_shortcut_progress_action),
+                R.color.info, dp(4), dp(4), false);
         progress.setOnClickListener(v -> startActivity(new Intent(requireContext(), ProgressActivity.class)));
+
+        MaterialCardView admission = shortcutCard(
+                getString(R.string.home_shortcut_admission),
+                getString(R.string.home_shortcut_admission_sub),
+                getString(R.string.home_shortcut_admission_action),
+                R.color.teal_accent, dp(4), 0, false);
+        admission.setOnClickListener(v -> startActivity(new Intent(requireContext(), AdmissionPredictorActivity.class)));
 
         row.addView(flashcards);
         row.addView(progress);
+        row.addView(admission);
+        featureCardsRow = row;
         root.addView(row, 2);
     }
 
-    private MaterialCardView shortcutCard(String titleText, String captionText, boolean flashcardCard) {
+    private MaterialCardView shortcutCard(String titleText, String captionText, String valueText,
+                                          int valueColorRes, int marginStart, int marginEnd,
+                                          boolean isFlashcardCard) {
         MaterialCardView card = new MaterialCardView(requireContext());
         card.setRadius(dp(12));
         card.setCardElevation(dp(2));
         card.setClickable(true);
         card.setFocusable(true);
-        card.setCardBackgroundColor(getResources().getColor(R.color.white, null));
+        card.setCardBackgroundColor(ContextCompat.getColor(requireContext(), R.color.card_background));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        cardLp.setMargins(flashcardCard ? 0 : dp(6), 0, flashcardCard ? dp(6) : 0, 0);
+        cardLp.setMargins(marginStart, 0, marginEnd, 0);
         card.setLayoutParams(cardLp);
 
         LinearLayout content = new LinearLayout(requireContext());
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(14), dp(12), dp(14), dp(12));
+        content.setPadding(dp(12), dp(12), dp(12), dp(12));
         card.addView(content);
 
-        TextView title = text(titleText, 15, true, R.color.text_primary);
+        TextView title = text(titleText, 14, true, R.color.text_primary);
         content.addView(title);
 
-        TextView caption = text(captionText, 12, false, R.color.text_secondary);
+        TextView caption = text(captionText, 11, false, R.color.text_secondary);
         caption.setPadding(0, dp(2), 0, 0);
         content.addView(caption);
 
-        TextView value = text(flashcardCard ? "0 cards" : "Open", 18, true,
-                flashcardCard ? R.color.primary : R.color.info);
+        TextView value = text(valueText, 15, true, valueColorRes);
         value.setPadding(0, dp(8), 0, 0);
         content.addView(value);
-        if (flashcardCard) tvFlashcardDueValue = value;
+        if (isFlashcardCard) tvFlashcardDueValue = value;
         return card;
     }
 
@@ -207,7 +234,7 @@ public class HomeFragment extends Fragment {
         TextView tv = new TextView(requireContext());
         tv.setText(value);
         tv.setTextSize(sp);
-        tv.setTextColor(getResources().getColor(color, null));
+        tv.setTextColor(ContextCompat.getColor(requireContext(), color));
         if (bold) tv.setTypeface(null, android.graphics.Typeface.BOLD);
         return tv;
     }
@@ -218,23 +245,23 @@ public class HomeFragment extends Fragment {
     }
 
     private void renderGamification(GamificationState state) {
-        if (binding == null || state == null || tvStreakValue == null) return;
+        if (binding == null || state == null || tvStreakValue == null || !isAdded()) return;
         tvStreakValue.setText(String.valueOf(state.getCurrentStreak()));
         tvLevelValue.setText(String.valueOf(state.getLevel()));
         tvXpValue.setText(String.valueOf(state.getTotalXp()));
         int progress = Math.max(0, Math.min(GamificationRepository.DAILY_CHALLENGE_TARGET, state.getChallengeProgress()));
         tvChallengeValue.setText(state.isChallengeCompleted()
-                ? "Daily challenge: da hoan thanh"
-                : "Thử thách hằng ngày: " + progress + "/" + GamificationRepository.DAILY_CHALLENGE_TARGET + " câu");
+                ? getString(R.string.home_daily_challenge_done)
+                : getString(R.string.home_daily_challenge_progress, progress, GamificationRepository.DAILY_CHALLENGE_TARGET));
         progressChallenge.setProgress(progress);
     }
 
     private void loadFlashcardDueCount() {
         if (getContext() == null) return;
         FlashcardRepository.getInstance().getDueCards(requireContext(), cards -> {
-            if (binding == null || tvFlashcardDueValue == null) return;
+            if (binding == null || tvFlashcardDueValue == null || !isAdded()) return;
             int count = cards != null ? cards.size() : 0;
-            tvFlashcardDueValue.setText(count + (count == 1 ? " card" : " cards"));
+            tvFlashcardDueValue.setText(getString(R.string.home_shortcut_flashcards_count, count));
         });
     }
 
@@ -430,9 +457,6 @@ public class HomeFragment extends Fragment {
         List<Exam> displayable = new ArrayList<>();
         for (Exam exam : exams) {
             if (exam == null || exam.getTotalQuestions() <= 0) continue;
-            String title = exam.getTitle() != null ? exam.getTitle().toLowerCase() : "";
-            String code = exam.getExamCode() != null ? exam.getExamCode().toLowerCase() : "";
-            if (title.contains("smoke") || code.contains("smoke")) continue;
             displayable.add(exam);
         }
         if (displayable.isEmpty()) displayable = exams;
@@ -459,12 +483,8 @@ public class HomeFragment extends Fragment {
     }
 
     private void applyAvatarUri(String avatarUri) {
-        if (binding == null || avatarUri == null || avatarUri.isEmpty()) return;
-        try {
-            binding.ivAvatar.setImageURI(Uri.parse(avatarUri));
-        } catch (Exception ignored) {
-            binding.ivAvatar.setImageResource(android.R.drawable.ic_menu_myplaces);
-        }
+        if (binding == null || getContext() == null || avatarUri == null || avatarUri.isEmpty()) return;
+        AvatarLoader.load(requireContext(), binding.ivAvatar, avatarUri);
     }
 
     private void navigateToExamDetail(Exam exam) {
@@ -474,14 +494,34 @@ public class HomeFragment extends Fragment {
         intent.putExtra("exam_title", exam.getTitle());
         intent.putExtra("exam_description", exam.getDescription());
         intent.putExtra("exam_subject", exam.getSubjectName());
+        intent.putExtra("exam_difficulty", exam.getDifficulty());
         intent.putExtra("total_questions", exam.getTotalQuestions());
         intent.putExtra("duration_minutes", exam.getDurationMinutes());
+        intent.putExtra("exam_pricing_type", exam.getPricingType());
+        if (exam.getPrice() != null) {
+            intent.putExtra("exam_price", exam.getPrice());
+        }
+        if (exam.getHasAccess() != null) {
+            intent.putExtra("exam_has_access", exam.getHasAccess());
+        }
+        if (exam.getExamMode() != null) {
+            intent.putExtra("exam_mode", exam.getExamMode());
+        }
         startActivity(intent);
     }
 
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        mainHandler.removeCallbacksAndMessages(null);
+        tvStreakValue = null;
+        tvLevelValue = null;
+        tvXpValue = null;
+        tvChallengeValue = null;
+        tvFlashcardDueValue = null;
+        progressChallenge = null;
+        gamificationCard = null;
+        featureCardsRow = null;
         binding = null;
     }
 }

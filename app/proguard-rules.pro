@@ -17,7 +17,7 @@
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
-#-renamesourcefileattribute SourceFile
+-renamesourcefileattribute SourceFile
 
 # ===========================================================================
 # Retrofit 2.11.0
@@ -35,6 +35,8 @@
     @com.google.gson.annotations.SerializedName <fields>;
 }
 -keep class com.example.v_sat_compass.data.model.** { *; }
+-keep class com.example.v_sat_compass.data.repository.OfflineExamSyncRepository$QueueItem { *; }
+-keep class com.example.v_sat_compass.data.repository.OfflineExamSyncRepository$Answer { *; }
 
 # ===========================================================================
 # Glide 4.16.0

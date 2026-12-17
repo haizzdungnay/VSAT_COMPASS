@@ -97,8 +97,8 @@ public class ExamHistoryRepositoryTest {
 
     @Test
     public void getStats_calculatesAverageCorrectly() throws Exception {
-        // score = scorePercent * 12 (PERCENT_TO_VSAT)
-        // entry1: 50% → 600, entry2: 100% → 1200
+        // score = Math.round(scorePercent * 1.5) (VSAT 150 scale)
+        // entry1: 50% -> 75, entry2: 100% -> 150
         saveSync(makeEntry(1L, "A", "Toán học", 10, 5, 50.0, 600));
         saveSync(makeEntry(2L, "B", "Toán học", 10, 10, 100.0, 600));
 
@@ -109,7 +109,7 @@ public class ExamHistoryRepositoryTest {
                 .average().orElse(0);
 
         assertEquals(2, totalAttempts);
-        assertEquals(900, avgScore); // (600 + 1200) / 2 = 900
+        assertEquals(112, avgScore); // (75 + 150) / 2 = 112.5 -> 112
     }
 
     // ── TC5: corrupt file → empty list + file renamed ────────────────────────

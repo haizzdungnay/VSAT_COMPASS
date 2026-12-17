@@ -2,5 +2,7 @@
 <resources>
     <!-- ── F8 settings screen (programmatic UI) ── -->
     <item name="rowSwitch" type="id" />
+    <item name="switchReminderEnabled" type="id" />
+    <item name="switchStreakReminder" type="id" />
     <item name="tvTimeValue" type="id" />
 </resources>

@@ -33,7 +33,7 @@
             android:tint="@color/primary" />
     </LinearLayout>
 
-    <!-- Filter tabs: Tất cả | Super Admin | Admin | Khác -->
+    <!-- Filter tabs: Tất cả | Quản trị cấp cao | Quản trị học thuật | Thí sinh | Cộng tác viên -->
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -50,7 +50,7 @@
             <TextView
                 android:id="@+id/tabAll"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="36dp"
                 android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_chip_selected"
                 android:gravity="center"
@@ -62,35 +62,47 @@
             <TextView
                 android:id="@+id/tabSuperAdmin"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="36dp"
                 android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_chip_unselected"
                 android:gravity="center"
                 android:paddingHorizontal="14dp"
-                android:text="Super Admin"
+                android:text="Quản trị cấp cao"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tabAdmin"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="36dp"
                 android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_chip_unselected"
                 android:gravity="center"
                 android:paddingHorizontal="14dp"
-                android:text="Admin"
+                android:text="Quản trị học thuật"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tabOther"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_chip_unselected"
                 android:gravity="center"
                 android:paddingHorizontal="14dp"
-                android:text="Khác"
+                android:text="Thí sinh"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tabCollaborator"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_chip_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="Cộng tác viên"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
         </LinearLayout>

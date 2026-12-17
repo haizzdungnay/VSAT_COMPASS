@@ -13,13 +13,15 @@
         android:orientation="horizontal"
         android:paddingHorizontal="16dp"
         android:gravity="center_vertical"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:elevation="2dp">
 
         <ImageView
             android:id="@+id/btnBack"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:padding="12dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_back"
             android:tint="@color/text_primary"
             android:contentDescription="Quay lại" />
@@ -37,8 +39,10 @@
 
         <ImageView
             android:id="@+id/btnShare"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:padding="12dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_share"
             android:tint="@color/text_secondary"
             android:contentDescription="Chia sẻ" />
@@ -68,8 +72,7 @@
                     android:layout_width="64dp"
                     android:layout_height="64dp"
                     android:gravity="center"
-                    android:background="#33FFFFFF"
-                    android:padding="2dp">
+                    android:background="@drawable/bg_exam_header_icon">
 
                     <ImageView
                         android:layout_width="40dp"
@@ -92,7 +95,8 @@
                         android:layout_height="wrap_content"
                         android:text="Đề V-SAT 2024"
                         android:textColor="@color/white"
-                        android:textSize="18sp"
+                        android:textSize="17sp"
+                        android:lineSpacingExtra="2dp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -103,15 +107,30 @@
                         android:text="Toán Học"
                         android:textColor="#CCFFFFFF"
                         android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/tvPricingBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_exam_header_pill"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="3dp"
+                        android:text="Miễn phí"
+                        android:textColor="@color/white"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
                 <!-- Bookmark button -->
                 <ImageView
                     android:id="@+id/btnBookmark"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:padding="12dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
                     android:src="@drawable/ic_bookmark"
-                    android:tint="#80FFFFFF"
+                    android:tint="#CCFFFFFF"
                     android:contentDescription="Lưu đề thi" />
             </LinearLayout>
 
@@ -129,7 +148,7 @@
                     android:layout_marginBottom="8dp"
                     app:cardCornerRadius="12dp"
                     app:cardElevation="1dp"
-                    app:cardBackgroundColor="@color/white">
+                    app:cardBackgroundColor="@color/card_background">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -169,7 +188,7 @@
                     android:layout_marginBottom="8dp"
                     app:cardCornerRadius="12dp"
                     app:cardElevation="1dp"
-                    app:cardBackgroundColor="@color/white">
+                    app:cardBackgroundColor="@color/card_background">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -209,7 +228,7 @@
                     android:layout_marginBottom="16dp"
                     app:cardCornerRadius="12dp"
                     app:cardElevation="1dp"
-                    app:cardBackgroundColor="@color/white">
+                    app:cardBackgroundColor="@color/card_background">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -232,51 +251,24 @@
                         </LinearLayout>
 
                         <TextView
+                            android:id="@+id/tvDifficulty"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="14dp"
-                            android:text="Mức độ: Trung bình"
+                            android:text="Mức độ: Chuẩn V-SAT"
                             android:textColor="@color/text_primary"
                             android:textSize="15sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- Description header with bookmark -->
-                <LinearLayout
+                <!-- Description header -->
+                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Mô tả đề thi"
-                        android:textColor="@color/text_primary"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
-
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-                        <ImageView
-                            android:layout_width="16dp"
-                            android:layout_height="16dp"
-                            android:src="@drawable/ic_bookmark"
-                            android:tint="@color/primary"
-                            android:contentDescription="Lưu" />
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="4dp"
-                            android:text="Lưu đề thi"
-                            android:textColor="@color/primary"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-                </LinearLayout>
+                    android:text="Mô tả đề thi"
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tvDescription"
@@ -295,7 +287,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:elevation="4dp"
         android:padding="16dp">
 

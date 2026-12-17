@@ -4,9 +4,11 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.Patterns;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -18,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
 import com.example.v_sat_compass.BuildConfig;
@@ -26,7 +29,9 @@ import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.api.AuthApi;
 import com.example.v_sat_compass.data.model.ApiResponse;
 import com.example.v_sat_compass.data.model.GamificationState;
+import com.example.v_sat_compass.data.model.UpdateProfileRequest;
 import com.example.v_sat_compass.data.model.UserProfile;
+import com.example.v_sat_compass.data.repository.AuthRepository;
 import com.example.v_sat_compass.data.repository.ExamHistoryRepository;
 import com.example.v_sat_compass.data.repository.GamificationRepository;
 import com.example.v_sat_compass.databinding.FragmentProfileBinding;
@@ -34,28 +39,34 @@ import com.example.v_sat_compass.ui.admin.AdminActivity;
 import com.example.v_sat_compass.ui.auth.LoginActivity;
 import com.example.v_sat_compass.ui.leaderboard.LeaderboardActivity;
 import com.example.v_sat_compass.ui.settings.SettingsActivity;
+import com.example.v_sat_compass.util.AvatarLoader;
 import com.example.v_sat_compass.util.AvatarPreferences;
+import com.example.v_sat_compass.util.LegalDialogs;
 import com.example.v_sat_compass.util.UserRoleHelper;
-
-import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.snackbar.Snackbar;
+
+import java.util.HashMap;
+import java.util.Map;
 
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
 
-import java.util.HashMap;
-import java.util.Map;
-
 public class ProfileFragment extends Fragment {
 
     private FragmentProfileBinding binding;
     private ActivityResultLauncher<Intent> avatarPicker;
+    private final AuthRepository authRepository = new AuthRepository();
+    private boolean emailVerified = false;
+    private boolean hasGoogleLinked = false;
+    private String currentEmail = "";
     private TextView tvProfileLevel;
     private TextView tvProfileXp;
     private TextView tvProfileStreak;
     private TextView tvNextLevel;
     private ProgressBar progressLevel;
+    private View gamificationCard;
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -100,10 +111,12 @@ public class ProfileFragment extends Fragment {
         setupDevMenu();
 
         binding.btnLogout.setOnClickListener(v -> {
-            new com.example.v_sat_compass.data.repository.AuthRepository().logout();
+            authRepository.logout();
             startActivity(new Intent(requireActivity(), LoginActivity.class));
             requireActivity().finishAffinity();
         });
+
+        binding.btnDeleteAccount.setOnClickListener(v -> showDeleteAccountDialog());
     }
 
     @Override
@@ -120,6 +133,7 @@ public class ProfileFragment extends Fragment {
         MaterialCardView card = new MaterialCardView(requireContext());
         card.setRadius(dp(12));
         card.setCardElevation(dp(1));
+        card.setCardBackgroundColor(ContextCompat.getColor(requireContext(), R.color.card_background));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -131,7 +145,7 @@ public class ProfileFragment extends Fragment {
         content.setPadding(dp(16), dp(16), dp(16), dp(16));
         card.addView(content);
 
-        TextView title = profileText("Tien trinh hoc tap", 16, true, R.color.text_primary);
+        TextView title = profileText("Tiến trình học tập", 16, true, R.color.text_primary);
         content.addView(title);
 
         LinearLayout row = new LinearLayout(requireContext());
@@ -139,11 +153,11 @@ public class ProfileFragment extends Fragment {
         row.setPadding(0, dp(10), 0, dp(8));
         content.addView(row);
 
-        tvProfileLevel = profileMetric(row, "Level");
-        tvProfileXp = profileMetric(row, "XP");
-        tvProfileStreak = profileMetric(row, "Streak");
+        tvProfileLevel = profileMetric(row, getString(R.string.home_level_label));
+        tvProfileXp = profileMetric(row, getString(R.string.home_xp_label));
+        tvProfileStreak = profileMetric(row, getString(R.string.home_streak_label));
 
-        tvNextLevel = profileText("Con 500 XP den level tiep theo", 13, false, R.color.text_secondary);
+        tvNextLevel = profileText("Còn 500 XP để lên cấp tiếp theo", 13, false, R.color.text_secondary);
         content.addView(tvNextLevel);
         progressLevel = new ProgressBar(requireContext(), null, android.R.attr.progressBarStyleHorizontal);
         progressLevel.setMax(500);
@@ -153,6 +167,7 @@ public class ProfileFragment extends Fragment {
         progressLevel.setLayoutParams(barLp);
         content.addView(progressLevel);
 
+        gamificationCard = card;
         contentRoot.addView(card, 0);
     }
 
@@ -173,7 +188,7 @@ public class ProfileFragment extends Fragment {
         TextView tv = new TextView(requireContext());
         tv.setText(value);
         tv.setTextSize(sp);
-        tv.setTextColor(getResources().getColor(color, null));
+        tv.setTextColor(ContextCompat.getColor(requireContext(), color));
         if (bold) tv.setTypeface(null, android.graphics.Typeface.BOLD);
         return tv;
     }
@@ -189,73 +204,174 @@ public class ProfileFragment extends Fragment {
         tvProfileXp.setText(String.valueOf(state.getTotalXp()));
         tvProfileStreak.setText(String.valueOf(state.getCurrentStreak()));
         progressLevel.setProgress(state.getXpIntoLevel());
-        tvNextLevel.setText("Con " + state.getXpToNextLevel() + " XP den level tiep theo");
+        tvNextLevel.setText("Còn " + state.getXpToNextLevel() + " XP để lên cấp tiếp theo");
     }
 
-    // ─── Load profile từ API ──────────────────────────────────────────────────
-
     private void loadProfile() {
-        // Hiển thị dữ liệu đã lưu ngay lập tức (UX nhanh)
         String cachedName = UserRoleHelper.getFullName();
         String cachedEmail = UserRoleHelper.getEmail();
         String cachedRole = UserRoleHelper.getRole();
 
+        currentEmail = cachedEmail;
         if (!cachedName.isEmpty()) binding.tvFullName.setText(cachedName);
         if (!cachedEmail.isEmpty()) binding.tvEmail.setText(cachedEmail);
-        binding.tvRole.setText(cachedRole);
+        binding.tvRole.setText(UserRoleHelper.getRoleDisplayName(cachedRole));
         binding.tvRoleBadge.setText(UserRoleHelper.getRoleDisplayName(cachedRole));
+        updateEmailVerificationUi(false);
 
-        // Sau đó fetch mới từ API
         AuthApi api = ApiClient.getClient().create(AuthApi.class);
         api.getMe().enqueue(new Callback<ApiResponse<UserProfile>>() {
             @Override
             public void onResponse(Call<ApiResponse<UserProfile>> call,
                                    Response<ApiResponse<UserProfile>> response) {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 if (response.isSuccessful() && response.body() != null
-                        && response.body().isSuccess()) {
+                        && response.body().isSuccess() && response.body().getData() != null) {
                     UserProfile user = response.body().getData();
 
-                    binding.tvFullName.setText(user.getFullName() != null ? user.getFullName() : "N/A");
-                    binding.tvEmail.setText(user.getEmail() != null ? user.getEmail() : "N/A");
-                    binding.tvPhone.setText(user.getPhone() != null ? user.getPhone() : "Chưa cập nhật");
-                    binding.tvRole.setText(user.getRole() != null ? user.getRole() : "STUDENT");
+                    currentEmail = user.getEmail() != null ? user.getEmail() : "";
+                    binding.tvFullName.setText(user.getFullName() != null ? user.getFullName() : "Chưa cập nhật");
+                    binding.tvEmail.setText(user.getEmail() != null ? user.getEmail() : "Chưa cập nhật");
+                    binding.tvPhone.setText(user.getPhone() != null && !user.getPhone().isEmpty()
+                            ? user.getPhone() : "Chưa cập nhật");
+                    binding.tvRole.setText(UserRoleHelper.getRoleDisplayName(user.getRole()));
                     binding.tvRoleBadge.setText(UserRoleHelper.getRoleDisplayName(user.getRole()));
+                    hasGoogleLinked = Boolean.TRUE.equals(user.getHasGoogleLinked());
+                    updateEmailVerificationUi(user.isEmailVerified());
+
                     if (user.getAvatarUrl() != null && !user.getAvatarUrl().isEmpty()
                             && getSavedAvatarUri().isEmpty()) {
                         applyAvatarUri(user.getAvatarUrl());
                     }
 
-                    // Cập nhật cache
                     UserRoleHelper.saveUserInfo(user.getId(), user.getFullName(),
                             user.getEmail(), user.getRole());
-
-                    // Re-setup admin access sau khi có role mới nhất từ API
                     setupAdminAccess();
                 }
             }
 
             @Override
             public void onFailure(Call<ApiResponse<UserProfile>> call, Throwable t) {
-                // Giữ dữ liệu cached
+                // Keep cached data
             }
         });
     }
 
-    // ─── Phân quyền Admin ─────────────────────────────────────────────────────
+    private void updateEmailVerificationUi(boolean verified) {
+        emailVerified = verified;
+        if (binding == null || getContext() == null) return;
+        if (verified) {
+            binding.tvEmailVerifiedBadge.setText(R.string.auth_email_verified_badge);
+            binding.tvEmailVerifiedBadge.setBackgroundResource(R.drawable.bg_profile_verified_badge);
+            binding.tvEmailVerifiedBadge.setTextColor(ContextCompat.getColor(requireContext(), R.color.badge_success_text));
+            binding.tvVerifyEmailLabel.setText("Email đã được xác thực");
+        } else {
+            binding.tvEmailVerifiedBadge.setText(R.string.auth_email_unverified_badge);
+            binding.tvEmailVerifiedBadge.setBackgroundResource(R.drawable.bg_profile_status_badge);
+            binding.tvEmailVerifiedBadge.setTextColor(ContextCompat.getColor(requireContext(), R.color.badge_warning_text));
+            binding.tvVerifyEmailLabel.setText(R.string.auth_verify_email_title);
+        }
+    }
 
     private void setupProfileActions() {
         binding.itemAccountSettings.setOnClickListener(v -> showEditProfileDialog());
         binding.itemChangePassword.setOnClickListener(v -> showChangePasswordDialog());
-        binding.itemNotifications.setOnClickListener(v -> {
-            Intent intent = new Intent(requireContext(), SettingsActivity.class);
-            startActivity(intent);
+        binding.itemNotifications.setOnClickListener(v ->
+                startActivity(new Intent(requireContext(), SettingsActivity.class)));
+        binding.itemVerifyEmail.setOnClickListener(v -> {
+            if (emailVerified) {
+                Snackbar.make(binding.getRoot(), "Email của bạn đã được xác thực.", Snackbar.LENGTH_SHORT).show();
+            } else {
+                showVerifyEmailDialog();
+            }
         });
-        binding.itemLeaderboard.setOnClickListener(v -> {
-            Intent intent = new Intent(requireContext(), LeaderboardActivity.class);
-            startActivity(intent);
-        });
+        binding.itemLeaderboard.setOnClickListener(v ->
+                startActivity(new Intent(requireContext(), LeaderboardActivity.class)));
+        binding.itemPrivacyPolicy.setOnClickListener(v -> LegalDialogs.showPrivacyPolicy(requireContext()));
+        binding.itemTermsOfService.setOnClickListener(v -> LegalDialogs.showTermsOfService(requireContext()));
         binding.ivAvatar.setOnClickListener(v -> openAvatarPicker());
+    }
+
+    private void showVerifyEmailDialog() {
+        if (getContext() == null) return;
+        LinearLayout form = new LinearLayout(requireContext());
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(12), dp(20), 0);
+
+        TextView desc = new TextView(requireContext());
+        desc.setText("Nhấn \"Gửi mã OTP\" để nhận mã gồm 6 chữ số qua email " + currentEmail
+                + ", sau đó nhập mã vào ô bên dưới để xác thực.");
+        desc.setTextSize(13);
+        desc.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary));
+        desc.setPadding(0, 0, 0, dp(10));
+        form.addView(desc);
+
+        EditText otpInput = buildInput("Mã OTP 6 chữ số", "", InputType.TYPE_CLASS_NUMBER);
+        form.addView(otpInput);
+
+        AlertDialog dialog = new AlertDialog.Builder(requireContext())
+                .setTitle(R.string.auth_verify_email_title)
+                .setView(form)
+                .setPositiveButton(R.string.auth_verify_email_confirm, null)
+                .setNeutralButton(R.string.auth_verify_email_send, null)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .create();
+
+        dialog.setOnShowListener(d -> {
+            Button btnSend = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            Button btnConfirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+
+            btnSend.setOnClickListener(v -> {
+                btnSend.setEnabled(false);
+                authRepository.sendVerifyEmail().observe(getViewLifecycleOwner(), resource -> {
+                    switch (resource.getStatus()) {
+                        case LOADING:
+                            break;
+                        case SUCCESS:
+                            btnSend.setEnabled(true);
+                            Toast.makeText(requireContext(),
+                                    resource.getData() != null ? resource.getData() : "Đã gửi mã OTP",
+                                    Toast.LENGTH_LONG).show();
+                            break;
+                        case ERROR:
+                            btnSend.setEnabled(true);
+                            Toast.makeText(requireContext(),
+                                    resource.getMessage() != null ? resource.getMessage() : "Không gửi được mã OTP",
+                                    Toast.LENGTH_LONG).show();
+                            break;
+                    }
+                });
+            });
+
+            btnConfirm.setOnClickListener(v -> {
+                String otp = otpInput.getText().toString().trim();
+                if (!otp.matches("^[0-9]{6}$")) {
+                    otpInput.setError("Mã OTP phải gồm đúng 6 chữ số");
+                    return;
+                }
+                btnConfirm.setEnabled(false);
+                authRepository.confirmVerifyEmail(otp).observe(getViewLifecycleOwner(), resource -> {
+                    switch (resource.getStatus()) {
+                        case LOADING:
+                            break;
+                        case SUCCESS:
+                            updateEmailVerificationUi(true);
+                            dialog.dismiss();
+                            if (binding != null) {
+                                Snackbar.make(binding.getRoot(), "Xác thực email thành công!", Snackbar.LENGTH_SHORT).show();
+                            }
+                            break;
+                        case ERROR:
+                            btnConfirm.setEnabled(true);
+                            Toast.makeText(requireContext(),
+                                    resource.getMessage() != null ? resource.getMessage() : "Mã OTP không hợp lệ",
+                                    Toast.LENGTH_LONG).show();
+                            break;
+                    }
+                });
+            });
+        });
+        dialog.show();
     }
 
     private void showEditProfileDialog() {
@@ -265,75 +381,81 @@ public class ProfileFragment extends Fragment {
         int pad = dp(20);
         form.setPadding(pad, dp(8), pad, 0);
 
-        EditText nameInput = buildInput("Ho ten", binding.tvFullName.getText().toString(),
+        String originalEmail = binding.tvEmail.getText().toString().trim();
+        String phoneVal = binding.tvPhone.getText().toString();
+        if ("Chưa cập nhật".equals(phoneVal)) phoneVal = "";
+
+        EditText nameInput = buildInput("Họ và tên", binding.tvFullName.getText().toString(),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-        EditText emailInput = buildInput("Email", binding.tvEmail.getText().toString(),
+        EditText emailInput = buildInput("Email", originalEmail,
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-        EditText phoneInput = buildInput("So dien thoai", binding.tvPhone.getText().toString(),
-                InputType.TYPE_CLASS_PHONE);
+        EditText phoneInput = buildInput("Số điện thoại", phoneVal, InputType.TYPE_CLASS_PHONE);
+        EditText currentPasswordInput = buildInput("Mật khẩu hiện tại (khi đổi email)", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
 
         form.addView(nameInput);
         form.addView(emailInput);
         form.addView(phoneInput);
+        form.addView(currentPasswordInput);
 
         AlertDialog dialog = new AlertDialog.Builder(requireContext())
                 .setTitle("Cập nhật tài khoản")
                 .setView(form)
                 .setPositiveButton("Lưu", null)
-                .setNegativeButton("Hủy", null)
+                .setNegativeButton(R.string.btn_cancel, null)
                 .create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String name = nameInput.getText().toString().trim();
             String email = emailInput.getText().toString().trim();
             String phone = phoneInput.getText().toString().trim();
+            String curPassword = currentPasswordInput.getText().toString();
+
             if (name.length() < 2) {
-                    nameInput.setError("Nhập họ tên từ 2 ký tự");
+                nameInput.setError("Nhập họ tên từ 2 ký tự");
                 return;
             }
-            if (!email.contains("@") || email.length() > 255) {
-                emailInput.setError("Email khong hop le");
+            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches() || email.length() > 255) {
+                emailInput.setError("Email không hợp lệ");
                 return;
             }
-            submitProfileUpdate(name, email, phone, dialog);
+            boolean emailChanged = !email.equalsIgnoreCase(originalEmail);
+            if (emailChanged && curPassword.isEmpty()) {
+                currentPasswordInput.setError("Nhập mật khẩu hiện tại để đổi email");
+                return;
+            }
+            submitProfileUpdate(name, email, phone, emailChanged ? curPassword : null, dialog);
         }));
         dialog.show();
     }
 
-    private void submitProfileUpdate(String name, String email, String phone, AlertDialog dialog) {
-        Map<String, String> body = new HashMap<>();
-        body.put("fullName", name);
-        body.put("email", email);
-        body.put("phone", phone);
-
-        ApiClient.getClient().create(AuthApi.class).updateProfile(body)
-                .enqueue(new Callback<ApiResponse<UserProfile>>() {
-                    @Override
-                    public void onResponse(Call<ApiResponse<UserProfile>> call,
-                                           Response<ApiResponse<UserProfile>> response) {
-                        if (binding == null) return;
-                        if (response.isSuccessful() && response.body() != null
-                                && response.body().isSuccess() && response.body().getData() != null) {
-                            UserProfile user = response.body().getData();
-                            binding.tvFullName.setText(user.getFullName());
-                            binding.tvEmail.setText(user.getEmail());
-                            binding.tvPhone.setText(user.getPhone() != null && !user.getPhone().isEmpty()
-                                    ? user.getPhone() : "Chưa cập nhật");
-                            UserRoleHelper.saveUserInfo(user.getId(), user.getFullName(),
-                                    user.getEmail(), user.getRole());
-                            dialog.dismiss();
-                            Snackbar.make(binding.getRoot(), "Đã cập nhật hồ sơ", Snackbar.LENGTH_SHORT).show();
-                        } else {
-                            Toast.makeText(requireContext(), "Không cập nhật được hồ sơ", Toast.LENGTH_SHORT).show();
-                        }
+    private void submitProfileUpdate(String name, String email, String phone,
+                                     @Nullable String currentPassword, AlertDialog dialog) {
+        UpdateProfileRequest req = new UpdateProfileRequest(name, email, phone, currentPassword);
+        authRepository.updateProfile(req).observe(getViewLifecycleOwner(), resource -> {
+            if (binding == null) return;
+            switch (resource.getStatus()) {
+                case LOADING:
+                    break;
+                case SUCCESS:
+                    UserProfile user = resource.getData();
+                    if (user != null) {
+                        currentEmail = user.getEmail() != null ? user.getEmail() : "";
+                        binding.tvFullName.setText(user.getFullName());
+                        binding.tvEmail.setText(user.getEmail());
+                        binding.tvPhone.setText(user.getPhone() != null && !user.getPhone().isEmpty()
+                                ? user.getPhone() : "Chưa cập nhật");
+                        updateEmailVerificationUi(user.isEmailVerified());
                     }
-
-                    @Override
-                    public void onFailure(Call<ApiResponse<UserProfile>> call, Throwable t) {
-                        if (getContext() != null) {
-                            Toast.makeText(requireContext(), "Lỗi kết nối khi cập nhật hồ sơ", Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                });
+                    dialog.dismiss();
+                    Snackbar.make(binding.getRoot(), "Đã cập nhật hồ sơ", Snackbar.LENGTH_SHORT).show();
+                    break;
+                case ERROR:
+                    Toast.makeText(requireContext(),
+                            resource.getMessage() != null ? resource.getMessage() : "Không cập nhật được hồ sơ",
+                            Toast.LENGTH_LONG).show();
+                    break;
+            }
+        });
     }
 
     private void showChangePasswordDialog() {
@@ -344,32 +466,32 @@ public class ProfileFragment extends Fragment {
         form.setPadding(pad, dp(8), pad, 0);
 
         EditText oldInput = buildInput("Mật khẩu cũ", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText newInput = buildInput("Mat khau moi", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText confirmInput = buildInput("Nhap lai mat khau moi", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText newInput = buildInput("Mật khẩu mới", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText confirmInput = buildInput("Nhập lại mật khẩu mới", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         form.addView(oldInput);
         form.addView(newInput);
         form.addView(confirmInput);
 
         AlertDialog dialog = new AlertDialog.Builder(requireContext())
-                .setTitle("Doi mat khau")
+                .setTitle("Đổi mật khẩu")
                 .setView(form)
                 .setPositiveButton("Lưu", null)
-                .setNegativeButton("Hủy", null)
+                .setNegativeButton(R.string.btn_cancel, null)
                 .create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String oldPassword = oldInput.getText().toString();
             String newPassword = newInput.getText().toString();
             String confirm = confirmInput.getText().toString();
             if (oldPassword.isEmpty()) {
-                    oldInput.setError("Nhập mật khẩu cũ");
+                oldInput.setError("Vui lòng nhập mật khẩu cũ");
                 return;
             }
             if (newPassword.length() < 8 || !newPassword.matches(".*[A-Za-z].*") || !newPassword.matches(".*\\d.*")) {
-                newInput.setError("Mat khau toi thieu 8 ky tu, co chu va so");
+                newInput.setError("Mật khẩu tối thiểu 8 ký tự, gồm cả chữ và số");
                 return;
             }
             if (!newPassword.equals(confirm)) {
-                confirmInput.setError("Mat khau nhap lai khong khop");
+                confirmInput.setError("Mật khẩu nhập lại không khớp");
                 return;
             }
             submitPasswordChange(oldPassword, newPassword, dialog);
@@ -388,19 +510,84 @@ public class ProfileFragment extends Fragment {
                         if (binding == null) return;
                         if (response.isSuccessful() && response.body() != null && response.body().isSuccess()) {
                             dialog.dismiss();
-                            Snackbar.make(binding.getRoot(), "Da doi mat khau", Snackbar.LENGTH_SHORT).show();
+                            Snackbar.make(binding.getRoot(), "Đã đổi mật khẩu thành công", Snackbar.LENGTH_SHORT).show();
                         } else {
-                            Toast.makeText(requireContext(), "Khong doi duoc mat khau", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(requireContext(), "Không đổi được mật khẩu. Kiểm tra lại mật khẩu cũ.", Toast.LENGTH_SHORT).show();
                         }
                     }
 
                     @Override
                     public void onFailure(Call<ApiResponse<Void>> call, Throwable t) {
                         if (getContext() != null) {
-                            Toast.makeText(requireContext(), "Loi ket noi khi doi mat khau", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(requireContext(), "Lỗi kết nối khi đổi mật khẩu", Toast.LENGTH_SHORT).show();
                         }
                     }
                 });
+    }
+
+    private void showDeleteAccountDialog() {
+        if (getContext() == null) return;
+        LinearLayout form = new LinearLayout(requireContext());
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(12), dp(20), 0);
+
+        TextView warning = new TextView(requireContext());
+        warning.setText(hasGoogleLinked
+                ? getString(R.string.auth_delete_account_warning_google)
+                : getString(R.string.auth_delete_account_warning));
+        warning.setTextSize(13);
+        warning.setTextColor(ContextCompat.getColor(requireContext(), R.color.error));
+        warning.setPadding(0, 0, 0, dp(10));
+        form.addView(warning);
+
+        String passwordHint = hasGoogleLinked
+                ? "Mật khẩu xác nhận (không bắt buộc nếu chỉ dùng Google)"
+                : "Mật khẩu xác nhận";
+        EditText passwordInput = buildInput(passwordHint, "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(passwordInput);
+
+        AlertDialog dialog = new AlertDialog.Builder(requireContext())
+                .setTitle(R.string.auth_delete_account_title)
+                .setView(form)
+                .setPositiveButton(R.string.auth_delete_account_confirm, null)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .create();
+
+        dialog.setOnShowListener(d -> {
+            Button btnDelete = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            btnDelete.setTextColor(ContextCompat.getColor(requireContext(), R.color.error));
+            btnDelete.setOnClickListener(v -> {
+                String password = passwordInput.getText().toString();
+                if (!hasGoogleLinked && password.isEmpty()) {
+                    passwordInput.setError("Vui lòng nhập mật khẩu để xác nhận");
+                    return;
+                }
+                btnDelete.setEnabled(false);
+                String passwordParam = password.isEmpty() ? null : password;
+                authRepository.deleteMyAccount(passwordParam, null).observe(getViewLifecycleOwner(), resource -> {
+                    switch (resource.getStatus()) {
+                        case LOADING:
+                            break;
+                        case SUCCESS:
+                            dialog.dismiss();
+                            Toast.makeText(requireContext(),
+                                    resource.getData() != null ? resource.getData() : "Tài khoản đã được xóa",
+                                    Toast.LENGTH_LONG).show();
+                            startActivity(new Intent(requireActivity(), LoginActivity.class));
+                            requireActivity().finishAffinity();
+                            break;
+                        case ERROR:
+                            btnDelete.setEnabled(true);
+                            Toast.makeText(requireContext(),
+                                    resource.getMessage() != null ? resource.getMessage() : "Không thể xóa tài khoản",
+                                    Toast.LENGTH_LONG).show();
+                            break;
+                    }
+                });
+            });
+        });
+        dialog.show();
     }
 
     private EditText buildInput(String hint, String value, int inputType) {
@@ -430,12 +617,8 @@ public class ProfileFragment extends Fragment {
     }
 
     private void applyAvatarUri(String avatarUri) {
-        if (binding == null || avatarUri == null || avatarUri.isEmpty()) return;
-        try {
-            binding.ivAvatar.setImageURI(Uri.parse(avatarUri));
-        } catch (Exception ignored) {
-            binding.ivAvatar.setImageResource(android.R.drawable.ic_menu_myplaces);
-        }
+        if (binding == null || getContext() == null || avatarUri == null || avatarUri.isEmpty()) return;
+        AvatarLoader.load(requireContext(), binding.ivAvatar, avatarUri);
     }
 
     private void saveAvatarUri(String avatarUri) {
@@ -454,25 +637,20 @@ public class ProfileFragment extends Fragment {
         if (binding == null) return;
 
         if (UserRoleHelper.canAccessAdminMode()) {
-            // Hiện card Trung tâm Quản trị và toggle
             binding.cardAdminCenter.setVisibility(View.VISIBLE);
             binding.cardAdminModeToggle.setVisibility(View.VISIBLE);
 
-            // Tap card → xác nhận chuyển sang Admin mode
             binding.cardAdminCenter.setOnClickListener(v -> confirmSwitchToAdminMode());
 
-            // Toggle switch
-            binding.switchAdminMode.setOnCheckedChangeListener(null); // reset listener
+            binding.switchAdminMode.setOnCheckedChangeListener(null);
             binding.switchAdminMode.setChecked(false);
             binding.switchAdminMode.setOnCheckedChangeListener((btn, checked) -> {
                 if (checked) {
-                    // Tắt toggle ngay để tránh bounce, chờ user xác nhận
                     btn.setChecked(false);
                     confirmSwitchToAdminMode();
                 }
             });
         } else {
-            // STUDENT: ẩn hoàn toàn phần Admin
             binding.cardAdminCenter.setVisibility(View.GONE);
             binding.cardAdminModeToggle.setVisibility(View.GONE);
         }
@@ -484,7 +662,7 @@ public class ProfileFragment extends Fragment {
                 .setMessage("Bạn sẽ truy cập vào các công cụ quản lý câu hỏi, đề thi và người dùng. "
                         + "Một số tính năng học tập sẽ tạm ẩn.")
                 .setPositiveButton("Xác nhận", (dialog, which) -> switchToAdminMode())
-                .setNegativeButton("Huỷ", null)
+                .setNegativeButton(R.string.btn_cancel, null)
                 .show();
     }
 
@@ -494,11 +672,8 @@ public class ProfileFragment extends Fragment {
         startActivity(intent);
     }
 
-    // ─── Dev menu (DEBUG build only) ─────────────────────────────────────────
-
     private void setupDevMenu() {
         if (!BuildConfig.DEBUG) return;
-        // Long-press vào tvFullName mở dev dialog inject mock data
         binding.tvFullName.setOnLongClickListener(v -> {
             showDevMenu();
             return true;
@@ -508,9 +683,9 @@ public class ProfileFragment extends Fragment {
     private void showDevMenu() {
         if (getContext() == null) return;
         new AlertDialog.Builder(requireContext())
-                .setTitle("[DEV] Dev Tools")
+                .setTitle("[DEV] Công cụ kiểm thử")
                 .setItems(new String[]{
-                        "Inject 50 lịch sử mock",
+                        "Thêm 50 lịch sử mẫu",
                         "Xóa toàn bộ lịch sử"
                 }, (dialog, which) -> {
                     if (which == 0) {
@@ -519,7 +694,7 @@ public class ProfileFragment extends Fragment {
                         clearAllHistory();
                     }
                 })
-                .setNegativeButton("Huỷ", null)
+                .setNegativeButton(R.string.btn_cancel, null)
                 .show();
     }
 
@@ -527,13 +702,12 @@ public class ProfileFragment extends Fragment {
         ExamHistoryRepository.getInstance().injectMockEntries(requireContext(), 50, () -> {
             if (binding == null) return;
             Snackbar.make(binding.getRoot(),
-                    "[DEV] Đã inject 50 entries mock vào lịch sử",
+                    "[DEV] Đã thêm 50 bản ghi mẫu vào lịch sử",
                     Snackbar.LENGTH_SHORT).show();
         });
     }
 
     private void clearAllHistory() {
-        // Xóa bằng cách ghi file rỗng
         ExamHistoryRepository.getInstance().clearAll(requireContext(), () -> {
             if (binding == null) return;
             Snackbar.make(binding.getRoot(),
@@ -545,6 +719,12 @@ public class ProfileFragment extends Fragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        tvProfileLevel = null;
+        tvProfileXp = null;
+        tvProfileStreak = null;
+        tvNextLevel = null;
+        progressLevel = null;
+        gamificationCard = null;
         binding = null;
     }
 }

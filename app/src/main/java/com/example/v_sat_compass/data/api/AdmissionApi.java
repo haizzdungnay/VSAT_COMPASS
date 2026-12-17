@@ -1,8 +1,8 @@
 package com.example.v_sat_compass.data.api;
 
 import com.example.v_sat_compass.data.model.ApiResponse;
-import com.example.v_sat_compass.data.model.admission.AdmissionBenchmarkItem;
-import com.example.v_sat_compass.data.model.admission.AdmissionPredictionResult;
+import com.example.v_sat_compass.data.model.admission.AdmissionPredictionResponse;
+import com.example.v_sat_compass.data.model.admission.UniversityResponse;
 
 import java.util.List;
 import java.util.Map;
@@ -11,18 +11,17 @@ import retrofit2.Call;
 import retrofit2.http.Body;
 import retrofit2.http.GET;
 import retrofit2.http.POST;
-import retrofit2.http.Query;
 
 public interface AdmissionApi {
 
-    @GET("admissions/benchmarks")
-    Call<ApiResponse<List<AdmissionBenchmarkItem>>> getBenchmarks(
-            @Query("subjectCombo") String subjectCombo,
-            @Query("year") Integer year
-    );
+    @GET("admissions/universities")
+    Call<ApiResponse<List<UniversityResponse>>> getUniversities();
+
+    @GET("admissions/subject-combos")
+    Call<ApiResponse<List<String>>> getSubjectCombos();
 
     @POST("admissions/predict")
-    Call<ApiResponse<List<AdmissionPredictionResult>>> predict(
+    Call<ApiResponse<AdmissionPredictionResponse>> predict(
             @Body Map<String, Object> body
     );
 }

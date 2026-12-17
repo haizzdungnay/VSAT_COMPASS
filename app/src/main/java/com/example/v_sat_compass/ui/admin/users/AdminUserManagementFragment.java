@@ -59,6 +59,7 @@ public class AdminUserManagementFragment extends Fragment {
         binding.tabSuperAdmin.setOnClickListener(v -> { activeRoleFilter = "SUPER_ADMIN"; updateTabUI(); loadUsers(); });
         binding.tabAdmin.setOnClickListener(v -> { activeRoleFilter = "CONTENT_ADMIN"; updateTabUI(); loadUsers(); });
         binding.tabOther.setOnClickListener(v -> { activeRoleFilter = "STUDENT"; updateTabUI(); loadUsers(); });
+        binding.tabCollaborator.setOnClickListener(v -> { activeRoleFilter = "COLLABORATOR"; updateTabUI(); loadUsers(); });
         updateTabUI();
     }
 
@@ -115,7 +116,7 @@ public class AdminUserManagementFragment extends Fragment {
     }
 
     private void showUserOptionsDialog(UserItem user) {
-        final String[] roles = {"Super Admin", "Admin", "Học viên", "CTV"};
+        final String[] roles = {"Quản trị cấp cao", "Quản trị học thuật", "Thí sinh", "Cộng tác viên"};
         final String[] roleKeys = {
                 UserRoleHelper.ROLE_SUPER_ADMIN,
                 UserRoleHelper.ROLE_CONTENT_ADMIN,
@@ -219,11 +220,13 @@ public class AdminUserManagementFragment extends Fragment {
         resetTab(binding.tabSuperAdmin);
         resetTab(binding.tabAdmin);
         resetTab(binding.tabOther);
+        resetTab(binding.tabCollaborator);
 
         TextView active;
         if ("SUPER_ADMIN".equals(activeRoleFilter))   active = binding.tabSuperAdmin;
         else if ("CONTENT_ADMIN".equals(activeRoleFilter)) active = binding.tabAdmin;
         else if ("STUDENT".equals(activeRoleFilter))  active = binding.tabOther;
+        else if ("COLLABORATOR".equals(activeRoleFilter)) active = binding.tabCollaborator;
         else                                          active = binding.tabAll;
 
         active.setBackgroundResource(R.drawable.bg_chip_selected);

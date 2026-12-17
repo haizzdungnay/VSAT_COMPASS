@@ -37,7 +37,9 @@ public class OfflineExamSyncRepositoryTest {
                 return this;
             }
         };
-        repository = new OfflineExamSyncRepository(null);
+        byte[] testKey = new byte[32];
+        java.util.Arrays.fill(testKey, (byte) 0x5A);
+        repository = new OfflineExamSyncRepository(null, ctx -> testKey);
     }
 
     @Test
@@ -127,5 +129,69 @@ public class OfflineExamSyncRepositoryTest {
         assertNotNull(dlq.get(0).answers.get(0).answerPayload);
         assertEquals(Boolean.TRUE, dlq.get(0).answers.get(0).answerPayload.get("a"));
         assertEquals(Boolean.FALSE, dlq.get(0).answers.get(0).answerPayload.get("b"));
+    }
+
+    @Test
+    public void queueItemAndAnswer_haveSerializedNameAnnotationsAndStableJsonContractForR8Safety() {
+        // @Keep uses RetentionPolicy.CLASS (read by R8 at build time); verify runtime @SerializedName on every field
+        for (java.lang.reflect.Field field : OfflineExamSyncRepository.QueueItem.class.getDeclaredFields()) {
+            if (field.isSynthetic()) continue;
+            com.google.gson.annotations.SerializedName ann =
+                    field.getAnnotation(com.google.gson.annotations.SerializedName.class);
+            assertNotNull("QueueItem." + field.getName() + " must have @SerializedName", ann);
+            assertEquals(field.getName(), ann.value());
+        }
+        for (java.lang.reflect.Field field : OfflineExamSyncRepository.Answer.class.getDeclaredFields()) {
+            if (field.isSynthetic()) continue;
+            com.google.gson.annotations.SerializedName ann =
+                    field.getAnnotation(com.google.gson.annotations.SerializedName.class);
+            assertNotNull("Answer." + field.getName() + " must have @SerializedName", ann);
+            assertEquals(field.getName(), ann.value());
+        }
+
+        java.util.Map<String, Object> payload = new java.util.HashMap<>();
+        payload.put("value", "42.5");
+        OfflineExamSyncRepository.QueueItem item = OfflineExamSyncRepository.item(
+                303L, 85.0, 17, 20, 1200,
+                Collections.singletonList(OfflineExamSyncRepository.answer(9001L, 4001L, 1, true, payload)));
+
+        com.google.gson.Gson gson = new com.google.gson.Gson();
+        String json = gson.toJson(item);
+        assertTrue(json.contains("\"localAttemptId\""));
+        assertTrue(json.contains("\"examId\":303"));
+        assertTrue(json.contains("\"questionId\":9001"));
+        assertTrue(json.contains("\"answerPayload\":{\"value\":\"42.5\"}"));
+
+        OfflineExamSyncRepository.QueueItem parsed = gson.fromJson(json, OfflineExamSyncRepository.QueueItem.class);
+        assertEquals(item.localAttemptId, parsed.localAttemptId);
+        assertEquals(303L, parsed.examId);
+        assertEquals(1, parsed.answers.size());
+        assertEquals("42.5", parsed.answers.get(0).answerPayload.get("value"));
+    }
+
+    @Test
+    public void deadLetterQueue_isEncryptedOnDisk_andRejectsCorruptCiphertext() throws Exception {
+        OfflineExamSyncRepository.QueueItem item = OfflineExamSyncRepository.item(
+                777L, 95.0, 19, 20, 1000,
+                Collections.singletonList(OfflineExamSyncRepository.answer(8001L, 3001L, 1, false)));
+
+        assertTrue(repository.moveToDeadLetterSync(fakeContext, item, "Encrypt at rest check"));
+
+        File dlqFile = new File(fakeFilesDir, "offline_exam_dead_letter_queue.json");
+        assertTrue(dlqFile.exists());
+        byte[] rawBytes = java.nio.file.Files.readAllBytes(dlqFile.toPath());
+        String rawText = new String(rawBytes, java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue("Encrypted file must start with VSATQ1 magic header", rawText.startsWith("VSATQ1"));
+        assertFalse("On-disk file must not expose plaintext examId JSON", rawText.contains("\"examId\":777"));
+
+        List<OfflineExamSyncRepository.QueueItem> loaded = repository.loadDeadLetterSync(fakeContext);
+        assertEquals(1, loaded.size());
+        assertEquals(777L, loaded.get(0).examId);
+
+        // Verify truncated encrypted queue file is safely quarantined
+        File queueFile = new File(fakeFilesDir, "offline_exam_result_queue.json");
+        java.nio.file.Files.write(queueFile.toPath(), "VSATQ1short".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(repository.loadQueueSync(fakeContext).isEmpty());
+        assertFalse(queueFile.exists());
     }
 }

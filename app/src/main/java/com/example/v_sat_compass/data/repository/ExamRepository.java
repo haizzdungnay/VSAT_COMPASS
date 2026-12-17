@@ -85,9 +85,9 @@ public class ExamRepository {
                     postSuccess(callback, exams);
                     return;
                 }
-                postError(callback, "Khong tai duoc danh sach de thi");
+                postError(callback, "Không tải được danh sách đề thi");
             } catch (IOException e) {
-                postError(callback, e.getMessage() != null ? e.getMessage() : "Loi mang");
+                postError(callback, e.getMessage() != null ? e.getMessage() : "Lỗi mạng");
             }
         });
     }
@@ -102,9 +102,9 @@ public class ExamRepository {
                     postSuccess(callback, mapDetail(response.body().getData()));
                     return;
                 }
-                postError(callback, "Khong tai duoc chi tiet de thi");
+                postError(callback, "Không tải được chi tiết đề thi");
             } catch (IOException e) {
-                postError(callback, e.getMessage() != null ? e.getMessage() : "Loi mang");
+                postError(callback, e.getMessage() != null ? e.getMessage() : "Lỗi mạng");
             }
         });
     }
@@ -184,6 +184,18 @@ public class ExamRepository {
         if (summary.getPricingType() != null) {
             json.addProperty("pricing_type", summary.getPricingType());
         }
+        if (summary.getPrice() != null) {
+            json.addProperty("price", summary.getPrice());
+        }
+        if (summary.getHasAccess() != null) {
+            json.addProperty("has_access", summary.getHasAccess());
+        }
+        if (summary.getExamMode() != null) {
+            json.addProperty("exam_mode", summary.getExamMode());
+        }
+        if (summary.getDifficulty() != null) {
+            json.addProperty("difficulty", summary.getDifficulty());
+        }
         if (summary.getSubjectId() != null) {
             json.addProperty("subject_id", summary.getSubjectId());
         }
@@ -205,24 +217,35 @@ public class ExamRepository {
         summary.setQuestionCount(detail.getQuestionCount());
         summary.setDurationMinutes(detail.getDurationMinutes());
         summary.setPricingType(detail.getPricingType());
+        summary.setPrice(detail.getPrice());
+        summary.setHasAccess(detail.getHasAccess());
+        summary.setExamMode(detail.getExamMode());
+        summary.setDifficulty(detail.getDifficulty());
         return mapSummary(summary);
     }
 
-    private void ensureSubjectCache() throws IOException {
-        if (subjectNameCache != null) {
+    private void ensureSubjectCache() {
+        if (subjectNameCache != null && !subjectNameCache.isEmpty()) {
             return;
         }
-        subjectNameCache = new HashMap<>();
-        Response<ApiResponse<List<SubjectResponse>>> response = subjectRepository.loadSubjectsSync();
-        if (response.isSuccessful() && response.body() != null && response.body().isSuccess()) {
-            List<SubjectResponse> subjects = response.body().getData();
-            if (subjects != null) {
-                for (SubjectResponse subject : subjects) {
-                    if (subject.getId() != null) {
-                        subjectNameCache.put(subject.getId(), subject.getName());
+        try {
+            Response<ApiResponse<List<SubjectResponse>>> response = subjectRepository.loadSubjectsSync();
+            if (response.isSuccessful() && response.body() != null && response.body().isSuccess()) {
+                List<SubjectResponse> subjects = response.body().getData();
+                if (subjects != null && !subjects.isEmpty()) {
+                    Map<Long, String> loaded = new HashMap<>();
+                    for (SubjectResponse subject : subjects) {
+                        if (subject != null && subject.getId() != null && subject.getName() != null) {
+                            loaded.put(subject.getId(), subject.getName());
+                        }
+                    }
+                    if (!loaded.isEmpty()) {
+                        subjectNameCache = loaded;
                     }
                 }
             }
+        } catch (IOException ignored) {
+            // Never poison subjectNameCache with an empty map on offline/transient failure.
         }
     }
 

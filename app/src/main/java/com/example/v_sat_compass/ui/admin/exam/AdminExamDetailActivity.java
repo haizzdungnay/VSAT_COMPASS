@@ -29,6 +29,7 @@ import com.example.v_sat_compass.data.model.admin.AdminExamResponse;
 import com.example.v_sat_compass.data.model.admin.AdminExamUpdateRequest;
 import com.example.v_sat_compass.data.repository.AdminExamRepository;
 import com.example.v_sat_compass.data.repository.Resource;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 import java.util.List;
 
@@ -79,6 +80,7 @@ public class AdminExamDetailActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_admin_exam_detail);
+        UiInsetsHelper.applyEdgeToEdge(this, findViewById(android.R.id.content));
 
         examId = getIntent().getLongExtra(EXTRA_EXAM_ID, -1L);
         if (examId == -1L) {

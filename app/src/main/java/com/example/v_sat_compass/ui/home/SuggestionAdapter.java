@@ -77,7 +77,9 @@ public class SuggestionAdapter extends RecyclerView.Adapter<SuggestionAdapter.Vi
     private void setIconBgColor(View view, int color) {
         Drawable background = view.getBackground();
         if (background instanceof GradientDrawable) {
-            ((GradientDrawable) background).setColor(color);
+            Drawable mutated = background.mutate();
+            ((GradientDrawable) mutated).setColor(color);
+            view.setBackground(mutated);
         } else {
             view.setBackgroundColor(color);
         }

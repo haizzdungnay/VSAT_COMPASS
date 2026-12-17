@@ -622,6 +622,7 @@ public class OfflineExamRepository {
         json.addProperty("id", source.getId());
         json.addProperty("question_code", source.getQuestionCode());
         json.addProperty("question_text", source.getQuestionText());
+        if (source.getImageUrl() != null) { json.addProperty("image_url", source.getImageUrl()); }
         json.addProperty("question_type", source.getQuestionType());
         if (source.getMaxRawScore() != null) { json.addProperty("max_raw_score", source.getMaxRawScore()); }
         if (source.getQuestionGroupId() != null) { json.addProperty("question_group_id", source.getQuestionGroupId()); }
@@ -634,6 +635,7 @@ public class OfflineExamRepository {
                 opt.addProperty("id", option.getId());
                 opt.addProperty("option_label", option.getOptionLabel());
                 opt.addProperty("option_text", option.getOptionText());
+                if (option.getImageUrl() != null) { opt.addProperty("image_url", option.getImageUrl()); }
                 opt.addProperty("display_order", option.getDisplayOrder());
                 options.add(opt);
             }

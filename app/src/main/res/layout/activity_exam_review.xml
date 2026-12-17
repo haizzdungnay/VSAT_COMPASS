@@ -10,7 +10,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:elevation="3dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -18,11 +18,12 @@
 
         <ImageView
             android:id="@+id/btnBack"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:padding="12dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_back"
+            android:tint="@color/text_primary"
             android:contentDescription="@string/cd_back" />
 
         <TextView
@@ -53,7 +54,7 @@
         android:indeterminate="false"
         android:max="100"
         android:progress="0"
-        android:progressDrawable="@drawable/progress_purple" />
+        android:progressDrawable="@drawable/progress_primary" />
 
     <TextView
         android:id="@+id/tvAnswersLockedBanner"
@@ -124,9 +125,9 @@
                     android:visibility="gone"
                     app:cardCornerRadius="12dp"
                     app:cardElevation="1dp"
-                    app:cardBackgroundColor="#F8FAFC"
+                    app:cardBackgroundColor="@color/surface_passage"
                     app:strokeWidth="1dp"
-                    app:strokeColor="#CBD5E1">
+                    app:strokeColor="@color/stroke_default">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -157,6 +158,17 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:visibility="gone" />
+
+                        <ImageView
+                            android:id="@+id/ivPassageImage"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:adjustViewBounds="true"
+                            android:maxHeight="260dp"
+                            android:scaleType="fitCenter"
+                            android:contentDescription="Hình minh họa ngữ liệu"
+                            android:visibility="gone" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -166,7 +178,7 @@
                 android:layout_height="wrap_content"
                 app:cardCornerRadius="12dp"
                 app:cardElevation="2dp"
-                app:cardBackgroundColor="@color/white">
+                app:cardBackgroundColor="@color/card_background">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -222,6 +234,17 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:visibility="gone" />
+
+                    <ImageView
+                        android:id="@+id/ivQuestionImage"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:adjustViewBounds="true"
+                        android:maxHeight="260dp"
+                        android:scaleType="fitCenter"
+                        android:contentDescription="Hình minh họa câu hỏi"
+                        android:visibility="gone" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -240,7 +263,7 @@
                 android:layout_marginTop="12dp"
                 app:cardCornerRadius="12dp"
                 app:cardElevation="1dp"
-                app:cardBackgroundColor="#F0F4FF">
+                app:cardBackgroundColor="@color/surface_explanation">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -298,6 +321,38 @@
                 android:textSize="13sp"
                 app:cornerRadius="10dp" />
 
+            <LinearLayout
+                android:id="@+id/llAiTutorModes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAiHint"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Gợi ý Socratic"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:cornerRadius="10dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAiTrap"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:text="Bẫy &amp; Mẹo nhanh"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:cornerRadius="10dp" />
+            </LinearLayout>
+
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardAiExplanation"
                 android:layout_width="match_parent"
@@ -306,7 +361,7 @@
                 android:visibility="gone"
                 app:cardCornerRadius="12dp"
                 app:cardElevation="1dp"
-                app:cardBackgroundColor="#F7FBF8">
+                app:cardBackgroundColor="@color/surface_ai">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -330,6 +385,13 @@
                         android:lineSpacingExtra="4dp"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
+
+                    <android.webkit.WebView
+                        android:id="@+id/wvAiExplanationMath"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:visibility="gone" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -356,7 +418,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:elevation="4dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"

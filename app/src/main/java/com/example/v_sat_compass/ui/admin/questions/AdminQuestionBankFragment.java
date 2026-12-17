@@ -26,6 +26,9 @@ import com.example.v_sat_compass.data.model.question.QuestionListItemResponse;
 import com.example.v_sat_compass.data.repository.Resource;
 import com.example.v_sat_compass.databinding.FragmentAdminQuestionBankBinding;
 import com.example.v_sat_compass.ui.collaborator.CollaboratorCreateQuestionActivity;
+import com.example.v_sat_compass.ui.collaborator.CollaboratorQuestionDetailActivity;
+import com.example.v_sat_compass.ui.collaborator.CollaboratorQuestionViewModel;
+import com.example.v_sat_compass.util.UserRoleHelper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -37,6 +40,8 @@ public class AdminQuestionBankFragment extends Fragment {
     private FragmentAdminQuestionBankBinding binding;
     private AdminReviewQueueAdapter adapter;
     private AdminReviewViewModel viewModel;
+    private CollaboratorQuestionViewModel collaboratorViewModel;
+    private boolean collaboratorMode = false;
     private String activeFilter = null;
     private String searchQuery = "";
     private final List<QuestionListItemResponse> currentItems = new ArrayList<>();
@@ -44,7 +49,7 @@ public class AdminQuestionBankFragment extends Fragment {
     private final ActivityResultLauncher<Intent> reviewLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
             result -> {
-                if (result.getResultCode() == Activity.RESULT_OK) {
+                if (result.getResultCode() == Activity.RESULT_OK || collaboratorMode) {
                     loadQuestions();
                 }
             }
@@ -77,7 +82,11 @@ public class AdminQuestionBankFragment extends Fragment {
             activeFilter = getArguments().getString(ARG_INITIAL_FILTER, null);
         }
 
+        collaboratorMode = UserRoleHelper.isCollaborator();
         viewModel = new ViewModelProvider(this).get(AdminReviewViewModel.class);
+        if (collaboratorMode) {
+            collaboratorViewModel = new ViewModelProvider(this).get(CollaboratorQuestionViewModel.class);
+        }
         adapter = new AdminReviewQueueAdapter();
         binding.rvQuestions.setLayoutManager(new LinearLayoutManager(requireContext()));
         binding.rvQuestions.setAdapter(adapter);
@@ -86,9 +95,15 @@ public class AdminQuestionBankFragment extends Fragment {
             if (item == null || item.getId() == null) {
                 return;
             }
-            Intent intent = new Intent(requireContext(), AdminReviewQuestionActivity.class);
-            intent.putExtra(AdminReviewQuestionActivity.EXTRA_QUESTION_ID, item.getId());
-            reviewLauncher.launch(intent);
+            if (collaboratorMode) {
+                Intent intent = new Intent(requireContext(), CollaboratorQuestionDetailActivity.class);
+                intent.putExtra(CollaboratorQuestionDetailActivity.EXTRA_QUESTION_ID, item.getId());
+                reviewLauncher.launch(intent);
+            } else {
+                Intent intent = new Intent(requireContext(), AdminReviewQuestionActivity.class);
+                intent.putExtra(AdminReviewQuestionActivity.EXTRA_QUESTION_ID, item.getId());
+                reviewLauncher.launch(intent);
+            }
         });
 
         setupTabFilters();
@@ -97,7 +112,7 @@ public class AdminQuestionBankFragment extends Fragment {
 
         binding.swipeRefresh.setOnRefreshListener(this::loadQuestions);
         binding.fabAddQuestion.setOnClickListener(v ->
-                startActivity(new Intent(requireContext(), CollaboratorCreateQuestionActivity.class)));
+                reviewLauncher.launch(new Intent(requireContext(), CollaboratorCreateQuestionActivity.class)));
 
         updateTabUI();
         loadQuestions();
@@ -136,7 +151,10 @@ public class AdminQuestionBankFragment extends Fragment {
     }
 
     private void observeViewModel() {
-        viewModel.getQueueState().observe(getViewLifecycleOwner(), resource -> {
+        androidx.lifecycle.LiveData<Resource<PageResponse<QuestionListItemResponse>>> source = collaboratorMode
+                ? collaboratorViewModel.getListState()
+                : viewModel.getQueueState();
+        source.observe(getViewLifecycleOwner(), resource -> {
             if (binding == null || resource == null) {
                 return;
             }
@@ -162,7 +180,11 @@ public class AdminQuestionBankFragment extends Fragment {
     }
 
     private void loadQuestions() {
-        viewModel.loadQueue(statusForFilter(activeFilter), 0);
+        if (collaboratorMode && collaboratorViewModel != null) {
+            collaboratorViewModel.listMyQuestions(statusForFilter(activeFilter), 0, 50);
+        } else {
+            viewModel.loadQueue(statusForFilter(activeFilter), 0);
+        }
     }
 
     private void applySearch() {

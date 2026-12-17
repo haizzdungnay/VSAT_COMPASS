@@ -34,6 +34,7 @@ import com.example.v_sat_compass.data.validation.QuestionFormValidator;
 import com.example.v_sat_compass.databinding.ActivityCollaboratorQuestionDetailBinding;
 import com.example.v_sat_compass.databinding.ItemQuestionOptionRowBinding;
 import com.example.v_sat_compass.databinding.ItemQuestionOptionViewBinding;
+import com.example.v_sat_compass.util.UiInsetsHelper;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -83,6 +84,7 @@ public class CollaboratorQuestionDetailActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityCollaboratorQuestionDetailBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
         long extraId = getIntent().getLongExtra(EXTRA_QUESTION_ID, -1L);
         if (extraId <= 0L) {
@@ -171,6 +173,7 @@ public class CollaboratorQuestionDetailActivity extends AppCompatActivity {
             } else if (resource.getStatus() == Resource.Status.SUCCESS) {
                 setInFlight(false);
                 currentQuestion = resource.getData();
+                setResult(RESULT_OK);
                 Toast.makeText(this, R.string.cqd_success_update, Toast.LENGTH_SHORT).show();
                 renderViewMode();
             } else if (resource.getStatus() == Resource.Status.ERROR) {
@@ -187,6 +190,7 @@ public class CollaboratorQuestionDetailActivity extends AppCompatActivity {
             if (resource.getStatus() == Resource.Status.LOADING) {
                 setInFlight(true);
             } else if (resource.getStatus() == Resource.Status.SUCCESS) {
+                setResult(RESULT_OK);
                 Toast.makeText(this, R.string.cqd_success_submit, Toast.LENGTH_SHORT).show();
                 viewModel.getQuestion(questionId);
             } else if (resource.getStatus() == Resource.Status.ERROR) {

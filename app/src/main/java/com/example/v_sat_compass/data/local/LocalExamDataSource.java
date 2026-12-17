@@ -151,6 +151,10 @@ public class LocalExamDataSource {
             questionObj.addProperty("id", questionId);
             questionObj.addProperty("question_code", getString(sourceQuestion, "code", "Q-" + questionId));
             questionObj.addProperty("question_text", getString(sourceQuestion, "content", ""));
+            String qImageUrl = getString(sourceQuestion, "image_url", getString(sourceQuestion, "imageUrl", null));
+            if (qImageUrl != null && !qImageUrl.trim().isEmpty()) {
+                questionObj.addProperty("image_url", qImageUrl.trim());
+            }
             questionObj.addProperty("explanation", getString(sourceQuestion, "explanation", ""));
             questionObj.addProperty("subject_name", getString(sourceExam, "subject_name", ""));
             questionObj.addProperty("topic_name", getString(sourceQuestion, "topic", ""));
@@ -164,6 +168,8 @@ public class LocalExamDataSource {
             }
             questionObj.addProperty("question_type", qType);
 
+            String correctLabel = getString(sourceQuestion, "correct", "");
+            JsonArray correctOptionIds = new JsonArray();
             JsonArray convertedOptions = new JsonArray();
             JsonArray sourceOptions = sourceQuestion.getAsJsonArray("options");
 
@@ -174,14 +180,31 @@ public class LocalExamDataSource {
                     JsonObject sourceOption = optionElement.getAsJsonObject();
                     String label = getString(sourceOption, "label", "");
                     long optionId = (questionId * 10) + optionIndex;
+                    boolean isCorrectOpt = !correctLabel.isEmpty() && correctLabel.equalsIgnoreCase(label.trim());
 
                     JsonObject optionObj = new JsonObject();
                     optionObj.addProperty("id", optionId);
                     optionObj.addProperty("option_label", label);
                     optionObj.addProperty("option_text", getString(sourceOption, "content", ""));
+                    String optImg = getString(sourceOption, "image_url", getString(sourceOption, "imageUrl", null));
+                    if (optImg != null && !optImg.trim().isEmpty()) {
+                        optionObj.addProperty("image_url", optImg.trim());
+                    }
+                    optionObj.addProperty("is_correct", isCorrectOpt);
                     optionObj.addProperty("display_order", optionIndex);
                     convertedOptions.add(optionObj);
+                    if (isCorrectOpt) {
+                        correctOptionIds.add(optionId);
+                    }
                 }
+            }
+
+            if (correctOptionIds.size() > 0) {
+                questionObj.add("correct_option_ids", correctOptionIds);
+            }
+            if (("SHORT_ANSWER".equalsIgnoreCase(qType) || "FILL_IN_BLANK".equalsIgnoreCase(qType))
+                    && !correctLabel.isEmpty()) {
+                questionObj.addProperty("correct_short_answer", correctLabel.trim());
             }
 
             questionObj.add("options", convertedOptions);

@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.Authenticator;
 import okhttp3.OkHttpClient;
@@ -38,6 +39,7 @@ public class ApiClient {
     }
 
     private static final Object REFRESH_LOCK = new Object();
+    private static final AtomicBoolean SESSION_EXPIRED_DISPATCHED = new AtomicBoolean(false);
     private static Retrofit retrofit;
     private static AuthApi refreshAuthApi;
     private static String baseUrlOverrideForTest;
@@ -51,6 +53,7 @@ public class ApiClient {
         baseUrlOverrideForTest = baseUrl;
         retrofit = null;
         refreshAuthApi = null;
+        SESSION_EXPIRED_DISPATCHED.set(false);
     }
 
     public static Retrofit getClient() {
@@ -79,7 +82,7 @@ public class ApiClient {
                     })
                     .authenticator(new TokenAuthenticator())
                     .connectTimeout(30, TimeUnit.SECONDS)
-                    .readTimeout(30, TimeUnit.SECONDS)
+                    .readTimeout(60, TimeUnit.SECONDS)
                     .writeTimeout(30, TimeUnit.SECONDS)
                     .build();
 
@@ -115,7 +118,10 @@ public class ApiClient {
             if (path.endsWith("/auth/login")
                     || path.endsWith("/auth/register")
                     || path.endsWith("/auth/refresh")
-                    || path.endsWith("/auth/logout")) {
+                    || path.endsWith("/auth/logout")
+                    || path.endsWith("/auth/forgot-password")
+                    || path.endsWith("/auth/reset-password")
+                    || path.endsWith("/auth/google")) {
                 return null;
             }
             if (responseCount(response) >= 2) {
@@ -174,7 +180,11 @@ public class ApiClient {
         }
 
         private void handleSessionExpired() {
+            boolean hadToken = getAccessToken() != null || getRefreshToken() != null;
             clearTokens();
+            if (!hadToken || !SESSION_EXPIRED_DISPATCHED.compareAndSet(false, true)) {
+                return;
+            }
             SessionExpiredListener listener = sessionExpiredListener;
             if (listener != null) {
                 listener.onSessionExpired();
@@ -247,6 +257,7 @@ public class ApiClient {
     }
 
     public static void saveTokens(String accessToken, String refreshToken) {
+        SESSION_EXPIRED_DISPATCHED.set(false);
         prefs().edit()
                 .putString("access_token", accessToken)
                 .putString("refresh_token", refreshToken)

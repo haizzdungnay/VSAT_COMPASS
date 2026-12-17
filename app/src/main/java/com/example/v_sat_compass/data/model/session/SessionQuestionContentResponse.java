@@ -22,6 +22,9 @@ public class SessionQuestionContentResponse {
     @SerializedName("content")
     private String content;
 
+    @SerializedName("imageUrl")
+    private String imageUrl;
+
     @SerializedName("questionType")
     private String questionType;
 
@@ -42,6 +45,7 @@ public class SessionQuestionContentResponse {
     public Long getQuestionGroupId() { return questionGroupId; }
     public QuestionGroup getQuestionGroup() { return questionGroup; }
     public String getContent() { return content; }
+    public String getImageUrl() { return imageUrl; }
     public String getQuestionType() { return questionType; }
     public String getDifficulty() { return difficulty; }
     public int getOrder() { return order; }

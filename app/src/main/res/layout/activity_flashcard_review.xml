@@ -9,7 +9,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/white"
+        android:background="@color/surface"
         android:elevation="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -19,6 +19,7 @@
             android:id="@+id/tvBack"
             android:layout_width="44dp"
             android:layout_height="44dp"
+            android:contentDescription="@string/cd_back"
             android:gravity="center"
             android:text="&lt;"
             android:textColor="@color/text_primary"
@@ -30,7 +31,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="center"
-            android:text="Flashcards"
+            android:text="@string/flashcard_title"
             android:textColor="@color/text_primary"
             android:textSize="20sp"
             android:textStyle="bold" />
@@ -58,7 +59,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:text="Deck"
+            android:text="@string/flashcard_deck_placeholder"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
@@ -71,7 +72,7 @@
             android:layout_weight="1"
             android:clickable="true"
             android:focusable="true"
-            app:cardBackgroundColor="@color/white"
+            app:cardBackgroundColor="@color/card_background"
             app:cardCornerRadius="16dp"
             app:cardElevation="2dp">
 
@@ -86,7 +87,7 @@
                     android:id="@+id/tvSideLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="FRONT"
+                    android:text="@string/flashcard_side_front"
                     android:textColor="@color/primary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -105,7 +106,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="24dp"
-                    android:text="Tap card to flip"
+                    android:text="@string/flashcard_tap_to_flip"
                     android:textColor="@color/text_hint"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -123,7 +124,7 @@
                 android:layout_width="0dp"
                 android:layout_height="52dp"
                 android:layout_columnWeight="1"
-                android:text="Again"
+                android:text="@string/flashcard_rating_again"
                 android:textAllCaps="false"
                 app:backgroundTint="@color/error"
                 app:cornerRadius="8dp" />
@@ -133,7 +134,7 @@
                 android:layout_width="0dp"
                 android:layout_height="52dp"
                 android:layout_columnWeight="1"
-                android:text="Hard"
+                android:text="@string/flashcard_rating_hard"
                 android:textAllCaps="false"
                 app:backgroundTint="@color/warning"
                 app:cornerRadius="8dp" />
@@ -143,7 +144,7 @@
                 android:layout_width="0dp"
                 android:layout_height="52dp"
                 android:layout_columnWeight="1"
-                android:text="Good"
+                android:text="@string/flashcard_rating_good"
                 android:textAllCaps="false"
                 app:backgroundTint="@color/success"
                 app:cornerRadius="8dp" />
@@ -153,7 +154,7 @@
                 android:layout_width="0dp"
                 android:layout_height="52dp"
                 android:layout_columnWeight="1"
-                android:text="Easy"
+                android:text="@string/flashcard_rating_easy"
                 android:textAllCaps="false"
                 app:backgroundTint="@color/info"
                 app:cornerRadius="8dp" />
@@ -174,7 +175,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:text="No cards due today"
+            android:text="@string/flashcard_empty_title"
             android:textColor="@color/text_primary"
             android:textSize="22sp"
             android:textStyle="bold" />
@@ -184,7 +185,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:gravity="center"
-            android:text="Come back later, or keep learning after your next exam."
+            android:text="@string/flashcard_empty_subtitle"
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
     </LinearLayout>

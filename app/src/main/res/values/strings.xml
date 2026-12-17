@@ -1,5 +1,9 @@
 <resources>
-    <string name="app_name">V-SAT_COMPASS</string>
+    <string name="app_name">V-SAT Compass</string>
+    <string name="btn_close">Đóng</string>
+    <string name="btn_cancel">Hủy</string>
+    <string name="btn_confirm">Xác nhận</string>
+    <string name="google_web_client_id" translatable="false"></string>
 
     <!-- ── Accessibility content descriptions ── -->
     <string name="cd_back">Quay lại</string>
@@ -51,6 +55,7 @@
     <string name="suggestion_questions_format">%1$d câu</string>
     
     <string name="menu_home">Trang chủ</string>
+    <string name="menu_exam">Kho đề</string>
     <string name="menu_practice">Luyện tập</string>
     <string name="menu_stats">Thống kê</string>
     <string name="menu_profile">Tài khoản</string>
@@ -118,13 +123,14 @@
     <string name="cq_type_single_choice">Trắc nghiệm 1 đáp án</string>
     <string name="cq_type_multiple_choice">Trắc nghiệm nhiều đáp án</string>
     <string name="cq_type_true_false">Đúng / Sai</string>
+    <string name="cq_type_matching">Ghép hợp</string>
+    <string name="cq_type_short_answer">Trả lời ngắn</string>
     <string name="cq_type_fill_in_blank">Điền vào chỗ trống</string>
     <string name="cq_empty_message">Bạn chưa có câu hỏi nào. Hãy bấm + để tạo!</string>
     <string name="cq_load_more">Tải thêm</string>
     <string name="cq_loading">Đang tải...</string>
     <string name="cq_error_generic">Không tải được danh sách. Thử lại?</string>
     <string name="cq_error_retry">Thử lại</string>
-    <string name="cq_row_click_placeholder">Chi tiết câu hỏi sẽ có ở C1.3-C</string>
 
     <!-- Collaborator Create Question -->
     <string name="ccq_title">Tạo câu hỏi mới</string>
@@ -219,7 +225,7 @@
     <!-- ── Practice ── -->
     <string name="practice_empty_topics">Chưa có dữ liệu luyện tập. Hãy làm bài thi để cập nhật tiến độ.</string>
     <string name="practice_start">Luyện ngay</string>
-    <string name="practice_proficiency_start">Mức độ thành thạo: 0%% — Hãy bắt đầu luyện tập!</string>
+    <string name="practice_proficiency_start">Mức độ thành thạo: 0% — Hãy bắt đầu luyện tập!</string>
     <string name="practice_proficiency_low">Mức độ thành thạo: %1$d%% — Cần cố gắng!</string>
     <string name="practice_proficiency_mid">Mức độ thành thạo: %1$d%% — Tiến bộ tốt!</string>
     <string name="practice_proficiency_high">Mức độ thành thạo: %1$d%% — Rất xuất sắc!</string>
@@ -258,4 +264,92 @@
     <string name="leaderboard_exams_format">%1$d bài</string>
     <string name="leaderboard_load_error">Không tải được bảng xếp hạng.</string>
     <string name="leaderboard_opt_in_updated">Đã cập nhật.</string>
+
+    <!-- ── Exam Session & Sync ── -->
+    <string name="sync_status_online">Đang đồng bộ trực tuyến</string>
+    <string name="sync_status_online_variant">Đang đồng bộ trực tuyến  •  Mã đề %1$s</string>
+    <string name="sync_status_offline">Chế độ ngoại tuyến</string>
+    <string name="exam_loading_offline">Đang tải đề ngoại tuyến…</string>
+    <string name="exam_loading_question_offline">Đang tải câu hỏi ngoại tuyến…</string>
+    <string name="exam_empty_offline">Đề ngoại tuyến không có câu hỏi nào.</string>
+    <string name="exam_not_found_question_offline">Không tìm thấy câu hỏi ngoại tuyến</string>
+    <string name="exam_start_backend_error">Không thể bắt đầu bài thi từ máy chủ</string>
+    <string name="exam_no_backend_session">Không có phiên thi trực tuyến</string>
+    <string name="exam_load_question_error">Lỗi tải câu hỏi từ máy chủ</string>
+    <string name="exam_save_answer_error">Không lưu được câu trả lời</string>
+    <string name="exam_submit_error">Lỗi nộp bài. Vui lòng thử lại.</string>
+    <string name="exam_downloaded_success">Đã tải đề ngoại tuyến</string>
+    <string name="exam_difficulty_format">Mức độ: %1$s</string>
+    <string name="exam_difficulty_default">Chuẩn V-SAT</string>
+
+    <!-- ── Review & AI ── -->
+    <string name="review_ai_btn">Giải thích thêm</string>
+    <string name="review_ai_loading">Đang gọi AI giải thích…</string>
+    <string name="review_ai_cached">Giải thích đã lưu</string>
+    <string name="review_ai_retry">Thử lại AI</string>
+    <string name="review_ai_offline">Cần kết nối mạng để dùng AI giải thích.</string>
+    <string name="review_ai_empty">AI chưa có nội dung giải thích cho câu hỏi này.</string>
+    <string name="review_report_title">Báo lỗi câu hỏi</string>
+    <string name="review_report_hint">Mô tả lỗi đáp án hoặc nội dung câu hỏi</string>
+    <string name="review_report_send">Gửi</string>
+    <string name="review_report_empty_error">Vui lòng nhập mô tả lỗi</string>
+    <string name="review_report_success">Đã gửi báo lỗi câu hỏi</string>
+    <string name="review_load_keys_error">Không tải được đáp án — vui lòng kiểm tra kết nối mạng.</string>
+    <string name="review_load_question_error">Không tải được câu hỏi — vui lòng kiểm tra kết nối mạng.</string>
+
+    <!-- ── Auth & Account Lifecycle (AUTH-1) ── -->
+    <string name="auth_forgot_password_title">Quên mật khẩu</string>
+    <string name="auth_reset_password_title">Đặt lại mật khẩu</string>
+    <string name="auth_send_reset_code">Gửi mã đặt lại</string>
+    <string name="auth_have_token">Tôi đã có mã</string>
+    <string name="auth_confirm_reset">Đặt lại mật khẩu</string>
+    <string name="auth_email_verified_badge">Email đã xác thực</string>
+    <string name="auth_email_unverified_badge">Email chưa xác thực</string>
+    <string name="auth_verify_email_title">Xác thực Email (OTP)</string>
+    <string name="auth_verify_email_send">Gửi mã OTP</string>
+    <string name="auth_verify_email_confirm">Xác nhận OTP</string>
+    <string name="auth_delete_account_title">Xóa tài khoản</string>
+    <string name="auth_delete_account_warning">Hành động này sẽ xóa và ẩn danh hóa vĩnh viễn tài khoản của bạn. Dữ liệu không thể khôi phục.\n\nVui lòng nhập mật khẩu hiện tại để xác nhận:</string>
+    <string name="auth_delete_account_warning_google">Hành động này sẽ xóa và ẩn danh hóa vĩnh viễn tài khoản của bạn. Dữ liệu không thể khôi phục.\n\nNếu tài khoản có mật khẩu cục bộ, bạn có thể nhập mật khẩu bên dưới; hoặc để trống nếu bạn đăng nhập bằng Google.</string>
+    <string name="auth_delete_account_confirm">Xóa vĩnh viễn</string>
+    <string name="auth_google_not_configured_title">Đăng nhập bằng Google</string>
+    <string name="auth_google_not_configured_msg">Đăng nhập bằng Google chỉ khả dụng trên bản phát hành chính thức đã cấu hình Google OAuth. Vui lòng đăng nhập bằng Email và Mật khẩu đã đăng ký.</string>
+    <string name="auth_google_release_only_msg">Tính năng Đăng nhập bằng Google yêu cầu dịch vụ Google Play (Credential Manager) trên bản phát hành chính thức. Vui lòng đăng nhập bằng Email và Mật khẩu.</string>
+
+    <!-- ── Legal (Decree 13/2023/NĐ-CP & Play Store Compliance) ── -->
+    <string name="legal_privacy_policy_title">Chính sách bảo mật</string>
+    <string name="legal_terms_title">Điều khoản sử dụng</string>
+    <string name="legal_privacy_policy_body">Chính sách Bảo vệ Dữ liệu Cá nhân — V-SAT Compass\n(Tuân thủ Nghị định 13/2023/NĐ-CP của Chính phủ)\n\n1. Dữ liệu thu thập: Họ tên, địa chỉ email, số điện thoại (không bắt buộc), ảnh đại diện và lịch sử luyện tập/kết quả bài thi V-SAT.\n\n2. Mục đích xử lý: Xác thực tài khoản, lưu trữ kết quả học tập, đồng bộ tiến độ ôn thi và đề xuất lộ trình luyện tập cá nhân hóa.\n\n3. Lưu trữ &amp; Bảo mật: Dữ liệu phiên đăng nhập được mã hóa cục bộ bằng Android Keystore (AES-256) và truyền tải qua giao thức HTTPS.\n\n4. Quyền của chủ thể dữ liệu: Bạn có quyền xem, chỉnh sửa hồ sơ, bật/tắt hiển thị bảng xếp hạng và yêu cầu xóa vĩnh viễn tài khoản bất cứ lúc nào trong mục Tài khoản &gt; Xóa tài khoản.\n\n5. Liên hệ: support@vsatcompass.vn</string>
+    <string name="legal_terms_body">Điều khoản Sử dụng — V-SAT Compass\n\n1. Phạm vi sử dụng: Ứng dụng V-SAT Compass cung cấp kho đề thi thử, luyện tập theo chuyên đề và công cụ dự đoán điểm chuẩn tham khảo cho kỳ thi đánh giá đầu vào đại học trên máy tính (V-SAT).\n\n2. Tài khoản người dùng: Người dùng chịu trách nhiệm bảo mật thông tin đăng nhập và không chia sẻ tài khoản cho mục đích thương mại hoặc sao chép trái phép nội dung đề thi.\n\n3. Quy tắc phòng thi: Trong chế độ thi mô phỏng có giám sát, hệ thống ghi nhận hành vi chuyển ứng dụng hoặc chia đôi màn hình để đảm bảo tính trung thực.\n\n4. Dữ liệu điểm chuẩn: Kết quả dự đoán trúng tuyển mang tính chất tham khảo dựa trên dữ liệu công bố hằng năm của các trường đại học.\n\n5. Chấm dứt sử dụng: Bạn có thể ngừng sử dụng và tự xóa tài khoản trực tiếp trong ứng dụng.</string>
+
+    <!-- ── Home shortcuts & Gamification ── -->
+    <string name="home_motivation_title">Động lực hôm nay</string>
+    <string name="home_streak_label">Chuỗi ngày</string>
+    <string name="home_level_label">Cấp độ</string>
+    <string name="home_xp_label">Điểm XP</string>
+    <string name="home_daily_challenge_done">Thử thách hằng ngày: Đã hoàn thành</string>
+    <string name="home_daily_challenge_progress">Thử thách hằng ngày: %1$d/%2$d câu</string>
+    <string name="home_shortcut_flashcards">Thẻ ghi nhớ</string>
+    <string name="home_shortcut_flashcards_sub">Cần ôn hôm nay</string>
+    <string name="home_shortcut_flashcards_count">%1$d thẻ</string>
+    <string name="home_shortcut_progress">Tiến độ</string>
+    <string name="home_shortcut_progress_sub">Xu hướng điểm</string>
+    <string name="home_shortcut_progress_action">Xem ngay</string>
+    <string name="home_shortcut_admission">Dự đoán ĐH</string>
+    <string name="home_shortcut_admission_sub">Điểm chuẩn V-SAT</string>
+    <string name="home_shortcut_admission_action">Tra cứu</string>
+
+    <!-- ── Flashcards (FlashcardReviewActivity) ── -->
+    <string name="flashcard_title">Thẻ ghi nhớ</string>
+    <string name="flashcard_deck_placeholder">Bộ thẻ</string>
+    <string name="flashcard_side_front">Mặt trước</string>
+    <string name="flashcard_side_back">Mặt sau</string>
+    <string name="flashcard_tap_to_flip">Chạm vào thẻ để lật</string>
+    <string name="flashcard_rating_again">Học lại</string>
+    <string name="flashcard_rating_hard">Khó</string>
+    <string name="flashcard_rating_good">Tốt</string>
+    <string name="flashcard_rating_easy">Dễ</string>
+    <string name="flashcard_empty_title">Không có thẻ nào cần ôn hôm nay</string>
+    <string name="flashcard_empty_subtitle">Hãy quay lại sau hoặc tiếp tục ôn tập sau bài thi tiếp theo nhé.</string>
+    <string name="flashcard_again_toast">Học lại: thẻ sẽ xuất hiện lại sau khoảng 10 phút</string>
 </resources>

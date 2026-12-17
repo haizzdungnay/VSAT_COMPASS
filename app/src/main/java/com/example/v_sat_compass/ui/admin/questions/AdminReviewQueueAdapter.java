@@ -140,6 +140,12 @@ public class AdminReviewQueueAdapter
         if (type == QuestionType.TRUE_FALSE) {
             return R.string.cq_type_true_false;
         }
+        if (type == QuestionType.MATCHING) {
+            return R.string.cq_type_matching;
+        }
+        if (type == QuestionType.SHORT_ANSWER) {
+            return R.string.cq_type_short_answer;
+        }
         if (type == QuestionType.FILL_IN_BLANK) {
             return R.string.cq_type_fill_in_blank;
         }
