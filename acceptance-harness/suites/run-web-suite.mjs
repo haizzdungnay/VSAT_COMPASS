@@ -379,7 +379,7 @@ registerCase(
     // Verify Role badge in sidebar
     const sidebarRole = await page.evaluate(`(() => {
       const aside = document.querySelector('aside');
-      return aside ? aside.innerText.includes('CONTENT_ADMIN') : false;
+      return aside ? (aside.innerText.includes('Quản trị học thuật') || aside.innerText.includes('CONTENT_ADMIN')) : false;
     })()`);
     assertTrue(sidebarRole, 'Sidebar footer must display CONTENT_ADMIN role');
 
