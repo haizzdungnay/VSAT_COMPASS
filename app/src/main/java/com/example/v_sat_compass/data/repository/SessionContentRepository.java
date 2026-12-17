@@ -6,19 +6,12 @@ import com.example.v_sat_compass.data.model.ApiResponse;
 import com.example.v_sat_compass.data.model.ExamSession;
 import com.example.v_sat_compass.data.model.session.SessionAnswerKeysResponse;
 import com.example.v_sat_compass.data.model.session.SessionQuestionContentResponse;
-import com.google.gson.Gson;
-import com.google.gson.JsonSyntaxException;
-
-import java.io.IOException;
 
 import retrofit2.Call;
-import retrofit2.Callback;
-import retrofit2.Response;
 
 public class SessionContentRepository {
 
     private final ExamApi api;
-    private final Gson gson = new Gson();
 
     public SessionContentRepository() {
         this(ApiClient.getClient().create(ExamApi.class));
@@ -81,77 +74,26 @@ public class SessionContentRepository {
     }
 
     private <T> void enqueue(Call<ApiResponse<T>> call, RepositoryCallback<T> callback) {
-        call.enqueue(new Callback<ApiResponse<T>>() {
-            @Override
-            public void onResponse(Call<ApiResponse<T>> call, Response<ApiResponse<T>> response) {
-                if (response.isSuccessful()) {
-                    ApiResponse<T> body = response.body();
-                    if (body != null && body.isSuccess() && body.getData() != null) {
-                        callback.onSuccess(body.getData());
-                    } else {
-                        callback.onError(new SessionContentError(
-                                SessionContentError.Type.SERVER,
-                                response.code(),
-                                errorCode(body),
-                                errorMessage(body, "Empty or invalid server response")
-                        ));
-                    }
-                    return;
-                }
-
-                callback.onError(toHttpError(response));
-            }
-
-            @Override
-            public void onFailure(Call<ApiResponse<T>> call, Throwable t) {
-                callback.onError(new SessionContentError(
-                        SessionContentError.Type.NETWORK,
-                        0,
-                        "NETWORK_FAILURE",
-                        t.getMessage()
-                ));
-            }
-        });
-    }
-
-    private SessionContentError toHttpError(Response<?> response) {
-        ApiResponse<?> errorBody = parseErrorBody(response);
-        SessionContentError.Type type = response.code() >= 500
-                ? SessionContentError.Type.SERVER
-                : SessionContentError.Type.HTTP;
-        return new SessionContentError(
-                type,
-                response.code(),
-                errorCode(errorBody),
-                errorMessage(errorBody, "HTTP " + response.code())
+        ApiCallHelper.enqueue(
+                call,
+                true,
+                callback::onSuccess,
+                SessionContentRepository::toError,
+                callback::onError
         );
     }
 
-    private ApiResponse<?> parseErrorBody(Response<?> response) {
-        if (response.errorBody() == null) {
-            return null;
-        }
-        try {
-            return gson.fromJson(response.errorBody().string(), ApiResponse.class);
-        } catch (IOException | JsonSyntaxException ignored) {
-            return null;
-        }
-    }
-
-    private static String errorCode(ApiResponse<?> response) {
-        return response != null && response.getError() != null
-                ? response.getError().getCode()
-                : null;
-    }
-
-    private static String errorMessage(ApiResponse<?> response, String fallback) {
-        if (response != null && response.getError() != null
-                && response.getError().getMessage() != null) {
-            return response.getError().getMessage();
-        }
-        if (response != null && response.getMessage() != null) {
-            return response.getMessage();
-        }
-        return fallback;
+    private static SessionContentError toError(
+            ApiCallHelper.ErrorKind kind,
+            int statusCode,
+            String code,
+            String message
+    ) {
+        SessionContentError.Type type = kind == ApiCallHelper.ErrorKind.NETWORK
+                ? SessionContentError.Type.NETWORK
+                : (kind == ApiCallHelper.ErrorKind.SERVER
+                ? SessionContentError.Type.SERVER
+                : SessionContentError.Type.HTTP);
+        return new SessionContentError(type, statusCode, code, message);
     }
 }

@@ -14,12 +14,10 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
-import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.model.admin.PageResponse;
 import com.example.v_sat_compass.data.model.enums.QuestionStatus;
 import com.example.v_sat_compass.data.model.question.QuestionListItemResponse;
@@ -28,10 +26,12 @@ import com.example.v_sat_compass.databinding.FragmentAdminQuestionBankBinding;
 import com.example.v_sat_compass.ui.collaborator.CollaboratorCreateQuestionActivity;
 import com.example.v_sat_compass.ui.collaborator.CollaboratorQuestionDetailActivity;
 import com.example.v_sat_compass.ui.collaborator.CollaboratorQuestionViewModel;
+import com.example.v_sat_compass.util.UiUtils;
 import com.example.v_sat_compass.util.UserRoleHelper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class AdminQuestionBankFragment extends Fragment {
 
@@ -227,7 +227,7 @@ public class AdminQuestionBankFragment extends Fragment {
         if (query == null || query.isEmpty()) {
             return true;
         }
-        String lower = query.toLowerCase();
+        String lower = query.toLowerCase(Locale.ROOT);
         return contains(item.getQuestionCode(), lower)
                 || contains(AdminReviewQueueAdapter.displayQuestionText(item), lower)
                 || contains(enumName(item.getStatus()), lower)
@@ -236,7 +236,7 @@ public class AdminQuestionBankFragment extends Fragment {
     }
 
     private boolean contains(String value, String lowerQuery) {
-        return value != null && value.toLowerCase().contains(lowerQuery);
+        return value != null && value.toLowerCase(Locale.ROOT).contains(lowerQuery);
     }
 
     private String enumName(Enum<?> value) {
@@ -250,12 +250,6 @@ public class AdminQuestionBankFragment extends Fragment {
     }
 
     private void updateTabUI() {
-        resetTab(binding.tabAll);
-        resetTab(binding.tabPending);
-        resetTab(binding.tabApproved);
-        resetTab(binding.tabPublished);
-        resetTab(binding.tabRevision);
-
         TextView active;
         if ("PENDING".equals(activeFilter)) {
             active = binding.tabPending;
@@ -269,13 +263,11 @@ public class AdminQuestionBankFragment extends Fragment {
             active = binding.tabAll;
         }
 
-        active.setBackgroundResource(R.drawable.bg_chip_selected);
-        active.setTextColor(ContextCompat.getColor(requireContext(), R.color.white));
-    }
-
-    private void resetTab(TextView tab) {
-        tab.setBackgroundResource(R.drawable.bg_chip_unselected);
-        tab.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary));
+        UiUtils.applyFilterChipStyle(binding.tabAll, active == binding.tabAll);
+        UiUtils.applyFilterChipStyle(binding.tabPending, active == binding.tabPending);
+        UiUtils.applyFilterChipStyle(binding.tabApproved, active == binding.tabApproved);
+        UiUtils.applyFilterChipStyle(binding.tabPublished, active == binding.tabPublished);
+        UiUtils.applyFilterChipStyle(binding.tabRevision, active == binding.tabRevision);
     }
 
     @Override

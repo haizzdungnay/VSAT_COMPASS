@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
@@ -246,15 +247,15 @@ public class AuthRepositoryTest {
 
     private static <T> Resource<T> awaitTerminal(LiveData<Resource<T>> liveData) throws InterruptedException {
         CountDownLatch latch = new CountDownLatch(1);
-        final Resource<T>[] holder = new Resource[1];
+        final AtomicReference<Resource<T>> holder = new AtomicReference<>();
         liveData.observeForever(res -> {
             if (res != null && res.getStatus() != Resource.Status.LOADING) {
-                holder[0] = res;
+                holder.set(res);
                 latch.countDown();
             }
         });
         assertTrue("LiveData did not emit terminal state in time", latch.await(5, TimeUnit.SECONDS));
-        return holder[0];
+        return holder.get();
     }
 
     private static final class InMemorySharedPreferences implements SharedPreferences {

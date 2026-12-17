@@ -4,17 +4,13 @@ import com.example.v_sat_compass.data.api.AdminApi;
 import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.model.ApiResponse;
 import com.example.v_sat_compass.data.model.UserItem;
-import com.example.v_sat_compass.data.model.admin.PageResponse;
 
-import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import retrofit2.Call;
-import retrofit2.Callback;
-import retrofit2.Response;
 
 public class AdminUserRepository {
 
@@ -39,68 +35,42 @@ public class AdminUserRepository {
     }
 
     public void loadUsers(String roleFilter, UsersCallback callback) {
-        adminApi.getUsers(roleFilter, null, null, 0, 50).enqueue(new Callback<ApiResponse<PageResponse<UserItem>>>() {
-            @Override
-            public void onResponse(
-                    Call<ApiResponse<PageResponse<UserItem>>> call,
-                    Response<ApiResponse<PageResponse<UserItem>>> response
-            ) {
-                if (response.isSuccessful() && response.body() != null && response.body().isSuccess()) {
-                    PageResponse<UserItem> page = response.body().getData();
-                    List<UserItem> users = page != null && page.getContent() != null
-                            ? page.getContent() : Collections.emptyList();
-                    callback.onSuccess(users);
-                } else {
-                    callback.onError(extractError(response));
-                }
-            }
-
-            @Override
-            public void onFailure(Call<ApiResponse<PageResponse<UserItem>>> call, Throwable t) {
-                callback.onError(t.getMessage() != null ? t.getMessage() : "Lỗi mạng");
-            }
-        });
+        ApiCallHelper.enqueueSimple(
+                adminApi.getUsers(roleFilter, null, null, 0, 50),
+                false,
+                "Không tải được danh sách người dùng",
+                "Lỗi mạng",
+                page -> callback.onSuccess(
+                        page != null && page.getContent() != null
+                                ? page.getContent()
+                                : Collections.emptyList()
+                ),
+                callback::onError
+        );
     }
 
     public void updateRole(Long userId, String role, VoidCallback callback) {
         Map<String, String> body = new HashMap<>();
         body.put("role", role);
-        adminApi.updateUserRole(userId, body).enqueue(wrapVoid(callback));
+        enqueueVoid(adminApi.updateUserRole(userId, body), "Không cập nhật được vai trò người dùng", callback);
     }
 
     public void lockUser(Long userId, VoidCallback callback) {
-        adminApi.lockUser(userId).enqueue(wrapVoid(callback));
+        enqueueVoid(adminApi.lockUser(userId), "Không khóa được tài khoản", callback);
     }
 
     public void unlockUser(Long userId, VoidCallback callback) {
-        adminApi.unlockUser(userId).enqueue(wrapVoid(callback));
+        enqueueVoid(adminApi.unlockUser(userId), "Không mở khóa được tài khoản", callback);
     }
 
-    private Callback<ApiResponse<Void>> wrapVoid(VoidCallback callback) {
-        return new Callback<ApiResponse<Void>>() {
-            @Override
-            public void onResponse(Call<ApiResponse<Void>> call, Response<ApiResponse<Void>> response) {
-                if (response.isSuccessful()) {
-                    callback.onSuccess();
-                } else {
-                    callback.onError(extractError(response));
-                }
-            }
-
-            @Override
-            public void onFailure(Call<ApiResponse<Void>> call, Throwable t) {
-                callback.onError(t.getMessage() != null ? t.getMessage() : "Lỗi mạng");
-            }
-        };
-    }
-
-    private static String extractError(Response<?> response) {
-        if (response.errorBody() != null) {
-            try {
-                return response.errorBody().string();
-            } catch (IOException ignored) {
-            }
-        }
-        return "HTTP " + response.code();
+    private void enqueueVoid(Call<ApiResponse<Void>> call, String fallbackError, VoidCallback callback) {
+        ApiCallHelper.enqueueSimple(
+                call,
+                false,
+                fallbackError,
+                "Lỗi mạng",
+                ignored -> callback.onSuccess(),
+                callback::onError
+        );
     }
 }

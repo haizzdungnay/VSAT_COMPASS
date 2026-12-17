@@ -2,7 +2,6 @@ package com.example.v_sat_compass.data.repository;
 
 import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.api.PracticeApi;
-import com.example.v_sat_compass.data.model.ApiResponse;
 import com.example.v_sat_compass.data.model.PracticeGradeRequest;
 import com.example.v_sat_compass.data.model.PracticeGradeResponse;
 import com.example.v_sat_compass.data.model.session.SessionQuestionContentResponse;
@@ -10,11 +9,8 @@ import com.example.v_sat_compass.data.model.session.SessionQuestionContentRespon
 import java.util.Collections;
 import java.util.List;
 
-import retrofit2.Call;
-import retrofit2.Callback;
-import retrofit2.Response;
-
 public class PracticeRepository {
+
     private final PracticeApi api;
 
     public PracticeRepository() {
@@ -35,43 +31,31 @@ public class PracticeRepository {
         void onError(String message);
     }
 
-    public void loadQuestions(Long subtopicId, Long topicId, String difficulty, int limit, QuestionsCallback callback) {
-        api.getQuestions(subtopicId, topicId, difficulty, limit).enqueue(new Callback<ApiResponse<List<SessionQuestionContentResponse>>>() {
-            @Override
-            public void onResponse(Call<ApiResponse<List<SessionQuestionContentResponse>>> call,
-                                   Response<ApiResponse<List<SessionQuestionContentResponse>>> response) {
-                if (response.isSuccessful() && response.body() != null && response.body().isSuccess()) {
-                    List<SessionQuestionContentResponse> data = response.body().getData();
-                    callback.onSuccess(data != null ? data : Collections.emptyList());
-                    return;
-                }
-                callback.onError("Khong tai duoc cau hoi luyen tap");
-            }
-
-            @Override
-            public void onFailure(Call<ApiResponse<List<SessionQuestionContentResponse>>> call, Throwable t) {
-                callback.onError(t.getMessage() != null ? t.getMessage() : "Loi ket noi");
-            }
-        });
+    public void loadQuestions(
+            Long subtopicId,
+            Long topicId,
+            String difficulty,
+            int limit,
+            QuestionsCallback callback
+    ) {
+        ApiCallHelper.enqueueSimple(
+                api.getQuestions(subtopicId, topicId, difficulty, limit),
+                false,
+                "Không tải được câu hỏi luyện tập",
+                "Lỗi kết nối",
+                data -> callback.onSuccess(data != null ? data : Collections.emptyList()),
+                callback::onError
+        );
     }
 
     public void grade(long questionId, long selectedOptionId, GradeCallback callback) {
-        api.grade(new PracticeGradeRequest(questionId, selectedOptionId)).enqueue(new Callback<ApiResponse<PracticeGradeResponse>>() {
-            @Override
-            public void onResponse(Call<ApiResponse<PracticeGradeResponse>> call,
-                                   Response<ApiResponse<PracticeGradeResponse>> response) {
-                if (response.isSuccessful() && response.body() != null
-                        && response.body().isSuccess() && response.body().getData() != null) {
-                    callback.onSuccess(response.body().getData());
-                    return;
-                }
-                callback.onError("Khong cham duoc cau hoi");
-            }
-
-            @Override
-            public void onFailure(Call<ApiResponse<PracticeGradeResponse>> call, Throwable t) {
-                callback.onError(t.getMessage() != null ? t.getMessage() : "Loi ket noi");
-            }
-        });
+        ApiCallHelper.enqueueSimple(
+                api.grade(new PracticeGradeRequest(questionId, selectedOptionId)),
+                true,
+                "Không chấm được câu hỏi",
+                "Lỗi kết nối",
+                callback::onSuccess,
+                callback::onError
+        );
     }
 }

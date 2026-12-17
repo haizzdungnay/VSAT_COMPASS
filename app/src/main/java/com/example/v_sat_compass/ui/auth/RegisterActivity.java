@@ -2,7 +2,6 @@ package com.example.v_sat_compass.ui.auth;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.util.Patterns;
 import android.view.View;
 import android.widget.Toast;
 
@@ -11,8 +10,10 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.example.v_sat_compass.MainActivity;
 import com.example.v_sat_compass.databinding.ActivityRegisterBinding;
+import com.example.v_sat_compass.util.AuthInputValidator;
 import com.example.v_sat_compass.util.LegalDialogs;
 import com.example.v_sat_compass.util.UiInsetsHelper;
+import com.example.v_sat_compass.util.UiUtils;
 
 public class RegisterActivity extends AppCompatActivity {
 
@@ -35,25 +36,27 @@ public class RegisterActivity extends AppCompatActivity {
     }
 
     private void doRegister() {
-        String fullName = binding.etFullName.getText() != null ? binding.etFullName.getText().toString().trim() : "";
-        String email = binding.etEmail.getText() != null ? binding.etEmail.getText().toString().trim() : "";
+        String fullName = UiUtils.safeText(binding.etFullName);
+        String email = UiUtils.safeText(binding.etEmail);
         String password = binding.etPassword.getText() != null ? binding.etPassword.getText().toString() : "";
-        String confirmPassword = binding.etConfirmPassword.getText() != null ? binding.etConfirmPassword.getText().toString() : "";
+        String confirmPassword = binding.etConfirmPassword.getText() != null
+                ? binding.etConfirmPassword.getText().toString() : "";
 
         if (fullName.isEmpty() || email.isEmpty() || password.isEmpty()) {
             Toast.makeText(this, "Vui lòng điền đầy đủ thông tin", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (fullName.length() < 2) {
+        if (!AuthInputValidator.isValidFullName(fullName)) {
             Toast.makeText(this, "Họ và tên phải có ít nhất 2 ký tự", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+        if (!AuthInputValidator.isValidEmail(email)) {
             Toast.makeText(this, "Địa chỉ email không hợp lệ", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (password.length() < 8 || !password.matches(".*[A-Za-z].*") || !password.matches(".*\\d.*")) {
-            Toast.makeText(this, "Mật khẩu phải có ít nhất 8 ký tự, bao gồm cả chữ và số", Toast.LENGTH_LONG).show();
+        if (!AuthInputValidator.isValidPassword(password)) {
+            Toast.makeText(this, "Mật khẩu phải có ít nhất 8 ký tự, bao gồm cả chữ và số",
+                    Toast.LENGTH_LONG).show();
             return;
         }
         if (!password.equals(confirmPassword)) {
@@ -61,7 +64,8 @@ public class RegisterActivity extends AppCompatActivity {
             return;
         }
         if (!binding.cbAgreeLegal.isChecked()) {
-            Toast.makeText(this, "Vui lòng đồng ý với Điều khoản sử dụng và Chính sách bảo mật", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Vui lòng đồng ý với Điều khoản sử dụng và Chính sách bảo mật",
+                    Toast.LENGTH_LONG).show();
             return;
         }
 
@@ -81,7 +85,7 @@ public class RegisterActivity extends AppCompatActivity {
                     binding.progressBar.setVisibility(View.GONE);
                     binding.btnRegister.setEnabled(true);
                     Toast.makeText(this,
-                            resource.getMessage() != null ? resource.getMessage() : "Đăng ký thất bại",
+                            UiUtils.nonEmpty(resource.getMessage(), "Đăng ký thất bại"),
                             Toast.LENGTH_LONG).show();
                     break;
             }

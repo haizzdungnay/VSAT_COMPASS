@@ -10,6 +10,8 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.model.admin.AdminExamSummaryResponse;
+import com.example.v_sat_compass.util.IsoDateFormatter;
+import com.example.v_sat_compass.util.QuestionEnumFormatter;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -128,24 +130,10 @@ public class AdminExamListAdapter extends RecyclerView.Adapter<AdminExamListAdap
     }
 
     public static String formatStatusVi(String status) {
-        if (status == null) return "";
-        switch (status.trim().toUpperCase()) {
-            case "PUBLISHED": return "Đã xuất bản";
-            case "DRAFT": return "Bản nháp";
-            case "PENDING_REVIEW": return "Chờ duyệt";
-            case "APPROVED": return "Đã duyệt";
-            case "ARCHIVED": return "Lưu trữ";
-            case "HIDDEN": return "Đang ẩn";
-            default: return status;
-        }
+        return QuestionEnumFormatter.examStatusLabel(status);
     }
 
     public static String formatUpdatedAt(String iso) {
-        if (iso == null || iso.trim().isEmpty()) return "";
-        String cleaned = iso.trim().replace("T", " ");
-        int dotIdx = cleaned.indexOf('.');
-        if (dotIdx > 0) cleaned = cleaned.substring(0, dotIdx);
-        if (cleaned.endsWith("Z")) cleaned = cleaned.substring(0, cleaned.length() - 1);
-        return cleaned.length() >= 16 ? cleaned.substring(0, 16) : cleaned;
+        return IsoDateFormatter.formatDateTimeMinute(iso);
     }
 }

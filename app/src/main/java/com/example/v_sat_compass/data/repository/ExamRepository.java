@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import com.example.v_sat_compass.BuildConfig;
 import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.api.ExamApi;
 import com.example.v_sat_compass.data.local.LocalExamDataSource;
@@ -13,11 +14,10 @@ import com.example.v_sat_compass.data.model.PublicExamDetailResponse;
 import com.example.v_sat_compass.data.model.PublicExamSummaryResponse;
 import com.example.v_sat_compass.data.model.SubjectResponse;
 import com.example.v_sat_compass.data.model.admin.PageResponse;
-import com.google.gson.Gson;
-import com.google.gson.JsonObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +33,6 @@ public class ExamRepository {
 
     private final ExamApi examApi;
     private final SubjectRepository subjectRepository;
-    private final Gson gson = new Gson();
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final Executor resultPoster;
     private Map<Long, String> subjectNameCache;
@@ -82,12 +81,14 @@ public class ExamRepository {
                 if (response.isSuccessful() && response.body() != null && response.body().isSuccess()) {
                     PageResponse<PublicExamSummaryResponse> page = response.body().getData();
                     List<Exam> exams = mapSummaries(page != null ? page.getContent() : null);
-                    postSuccess(callback, exams);
+                    resultPoster.execute(() -> callback.onSuccess(exams));
                     return;
                 }
-                postError(callback, "Không tải được danh sách đề thi");
+                String err = ApiErrorParser.extractMessage(response, "Không tải được danh sách đề thi");
+                resultPoster.execute(() -> callback.onError(err));
             } catch (IOException e) {
-                postError(callback, e.getMessage() != null ? e.getMessage() : "Lỗi mạng");
+                String err = ApiErrorParser.safeNetworkMessage(e, "Lỗi mạng");
+                resultPoster.execute(() -> callback.onError(err));
             }
         });
     }
@@ -99,129 +100,110 @@ public class ExamRepository {
                         examApi.getExamDetail(examId).execute();
                 if (response.isSuccessful() && response.body() != null && response.body().isSuccess()
                         && response.body().getData() != null) {
-                    postSuccess(callback, mapDetail(response.body().getData()));
+                    Exam exam = mapDetail(response.body().getData());
+                    resultPoster.execute(() -> callback.onSuccess(exam));
                     return;
                 }
-                postError(callback, "Không tải được chi tiết đề thi");
+                String err = ApiErrorParser.extractMessage(response, "Không tải được chi tiết đề thi");
+                resultPoster.execute(() -> callback.onError(err));
             } catch (IOException e) {
-                postError(callback, e.getMessage() != null ? e.getMessage() : "Lỗi mạng");
+                String err = ApiErrorParser.safeNetworkMessage(e, "Lỗi mạng");
+                resultPoster.execute(() -> callback.onError(err));
             }
         });
     }
 
-    private void postSuccess(ExamsCallback callback, List<Exam> exams) {
-        resultPoster.execute(() -> callback.onSuccess(exams));
-    }
-
-    private void postSuccess(ExamCallback callback, Exam exam) {
-        resultPoster.execute(() -> callback.onSuccess(exam));
-    }
-
-    private void postError(ExamsCallback callback, String message) {
-        resultPoster.execute(() -> callback.onError(message));
-    }
-
-    private void postError(ExamCallback callback, String message) {
-        resultPoster.execute(() -> callback.onError(message));
-    }
-
     public Exam getLocalExamDetail(Context context, long examId) {
-        if (!com.example.v_sat_compass.BuildConfig.DEBUG) {
+        if (!BuildConfig.DEBUG) {
             return null;
         }
         return LocalExamDataSource.getInstance().getExamDetail(context, examId);
     }
 
     public List<Exam> getLocalPublishedExams(Context context) {
-        if (!com.example.v_sat_compass.BuildConfig.DEBUG) {
-            return java.util.Collections.emptyList();
+        if (!BuildConfig.DEBUG) {
+            return Collections.emptyList();
         }
         return LocalExamDataSource.getInstance().getPublishedExams(context);
     }
 
-    public Exam findExamBySubjectName(List<Exam> exams, String subjectKeyword) {
-        if (exams == null || subjectKeyword == null) {
-            return null;
-        }
-        String keyword = subjectKeyword.toLowerCase();
-        for (Exam exam : exams) {
-            if (exam.getSubjectName() != null
-                    && exam.getSubjectName().toLowerCase().contains(keyword)) {
-                return exam;
-            }
-        }
-        return null;
-    }
-
-    private List<Exam> mapSummaries(List<PublicExamSummaryResponse> summaries) throws IOException {
+    private List<Exam> mapSummaries(List<PublicExamSummaryResponse> summaries) {
         ensureSubjectCache();
         List<Exam> exams = new ArrayList<>();
         if (summaries == null) {
             return exams;
         }
         for (PublicExamSummaryResponse summary : summaries) {
-            exams.add(mapSummary(summary));
+            if (summary != null) {
+                exams.add(buildExam(
+                        summary.getId(),
+                        summary.getTitle(),
+                        summary.getDescription(),
+                        summary.getExamCode(),
+                        summary.getSubjectId(),
+                        summary.getQuestionCount(),
+                        summary.getDurationMinutes(),
+                        summary.getPricingType(),
+                        summary.getPrice(),
+                        summary.getHasAccess(),
+                        summary.getExamMode(),
+                        summary.getDifficulty()
+                ));
+            }
         }
         return exams;
     }
 
-    private Exam mapSummary(PublicExamSummaryResponse summary) {
-        JsonObject json = new JsonObject();
-        if (summary.getId() != null) {
-            json.addProperty("id", summary.getId());
-        }
-        if (summary.getTitle() != null) {
-            json.addProperty("title", summary.getTitle());
-        }
-        if (summary.getDescription() != null) {
-            json.addProperty("description", summary.getDescription());
-        }
-        if (summary.getExamCode() != null) {
-            json.addProperty("exam_code", summary.getExamCode());
-        }
-        json.addProperty("total_questions", summary.getQuestionCount());
-        json.addProperty("duration_minutes", summary.getDurationMinutes());
-        if (summary.getPricingType() != null) {
-            json.addProperty("pricing_type", summary.getPricingType());
-        }
-        if (summary.getPrice() != null) {
-            json.addProperty("price", summary.getPrice());
-        }
-        if (summary.getHasAccess() != null) {
-            json.addProperty("has_access", summary.getHasAccess());
-        }
-        if (summary.getExamMode() != null) {
-            json.addProperty("exam_mode", summary.getExamMode());
-        }
-        if (summary.getDifficulty() != null) {
-            json.addProperty("difficulty", summary.getDifficulty());
-        }
-        if (summary.getSubjectId() != null) {
-            json.addProperty("subject_id", summary.getSubjectId());
-        }
-        String subjectName = resolveSubjectName(summary.getSubjectId());
-        if (!subjectName.isEmpty()) {
-            json.addProperty("subject_name", subjectName);
-        }
-        return gson.fromJson(json, Exam.class);
+    private Exam mapDetail(PublicExamDetailResponse detail) {
+        ensureSubjectCache();
+        return buildExam(
+                detail.getId(),
+                detail.getTitle(),
+                detail.getDescription(),
+                detail.getExamCode(),
+                detail.getSubjectId(),
+                detail.getQuestionCount(),
+                detail.getDurationMinutes(),
+                detail.getPricingType(),
+                detail.getPrice(),
+                detail.getHasAccess(),
+                detail.getExamMode(),
+                detail.getDifficulty()
+        );
     }
 
-    private Exam mapDetail(PublicExamDetailResponse detail) throws IOException {
-        ensureSubjectCache();
-        PublicExamSummaryResponse summary = new PublicExamSummaryResponse();
-        summary.setId(detail.getId());
-        summary.setTitle(detail.getTitle());
-        summary.setDescription(detail.getDescription());
-        summary.setExamCode(detail.getExamCode());
-        summary.setSubjectId(detail.getSubjectId());
-        summary.setQuestionCount(detail.getQuestionCount());
-        summary.setDurationMinutes(detail.getDurationMinutes());
-        summary.setPricingType(detail.getPricingType());
-        summary.setPrice(detail.getPrice());
-        summary.setHasAccess(detail.getHasAccess());
-        summary.setExamMode(detail.getExamMode());
-        summary.setDifficulty(detail.getDifficulty());
-        return mapSummary(summary);
+    private Exam buildExam(
+            Long id,
+            String title,
+            String description,
+            String examCode,
+            Long subjectId,
+            int questionCount,
+            int durationMinutes,
+            String pricingType,
+            Long price,
+            Boolean hasAccess,
+            String examMode,
+            String difficulty
+    ) {
+        Exam exam = new Exam();
+        exam.setId(id);
+        exam.setTitle(title);
+        exam.setDescription(description);
+        exam.setExamCode(examCode);
+        exam.setSubjectId(subjectId);
+        exam.setTotalQuestions(questionCount);
+        exam.setDurationMinutes(durationMinutes);
+        exam.setPricingType(pricingType);
+        exam.setPrice(price);
+        exam.setHasAccess(hasAccess);
+        exam.setExamMode(examMode);
+        exam.setDifficulty(difficulty);
+        String subjectName = resolveSubjectName(subjectId);
+        if (!subjectName.isEmpty()) {
+            exam.setSubjectName(subjectName);
+        }
+        return exam;
     }
 
     private void ensureSubjectCache() {

@@ -4,7 +4,6 @@ import com.example.v_sat_compass.BuildConfig;
 import com.example.v_sat_compass.data.model.AdminStats;
 import com.example.v_sat_compass.data.model.TopicStatsResponse;
 import com.example.v_sat_compass.data.model.UserItem;
-import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 
 import org.json.JSONObject;
@@ -17,8 +16,6 @@ import java.util.List;
  * Dữ liệu demo khi thiết bị offline — chỉ khả dụng ở BuildConfig.DEBUG.
  */
 public final class OfflineDemoDataHelper {
-
-    private static final Gson GSON = new Gson();
 
     private OfflineDemoDataHelper() {
     }
@@ -55,8 +52,8 @@ public final class OfflineDemoDataHelper {
         json.addProperty("pending_questions", 24);
         json.addProperty("revenue_today", 2_500_000L);
         json.addProperty("error_tickets", 5);
-        json.add("sessions_last_7_days", GSON.toJsonTree(new int[]{4, 8, 12, 6, 15, 10, 9}));
-        return GSON.fromJson(json, AdminStats.class);
+        json.add("sessions_last_7_days", SharedGson.get().toJsonTree(new int[]{4, 8, 12, 6, 15, 10, 9}));
+        return SharedGson.get().fromJson(json, AdminStats.class);
     }
 
     public static List<TopicStatsResponse> getDemoTopicStats() {
@@ -90,7 +87,7 @@ public final class OfflineDemoDataHelper {
             json.put("email", email);
             json.put("role", role);
             json.put("status", status);
-            return GSON.fromJson(json.toString(), UserItem.class);
+            return SharedGson.get().fromJson(json.toString(), UserItem.class);
         } catch (Exception e) {
             return new UserItem();
         }

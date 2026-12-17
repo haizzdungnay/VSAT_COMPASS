@@ -43,7 +43,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:text="email@example.com"
-                android:textColor="#CCFFFFFF"
+                android:textColor="@color/text_on_primary_muted"
                 android:textSize="14sp" />
 
             <!-- Role & email verification badges -->
@@ -110,7 +110,7 @@
                     <ImageView
                         android:layout_width="40dp"
                         android:layout_height="40dp"
-                        android:src="@android:drawable/ic_menu_preferences"
+                        android:src="@drawable/ic_admin_panel"
                         android:tint="@color/white"
                         android:layout_marginEnd="12dp" />
 
@@ -133,7 +133,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
                             android:text="Truy cập hệ thống quản lý Admin"
-                            android:textColor="#CCFFFFFF"
+                            android:textColor="@color/text_on_primary_muted"
                             android:textSize="12sp" />
                     </LinearLayout>
 
@@ -242,7 +242,7 @@
                     android:padding="4dp">
 
                     <LinearLayout android:id="@+id/itemAccountSettings" android:layout_width="match_parent" android:layout_height="48dp" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="12dp">
-                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@android:drawable/ic_menu_edit" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
+                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_profile_edit" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
                         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Cài đặt tài khoản" android:textColor="@color/text_primary" android:textSize="14sp" />
                         <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_chevron_right" android:tint="@color/text_secondary" />
                     </LinearLayout>
@@ -250,7 +250,7 @@
                     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" android:layout_marginHorizontal="12dp" />
 
                     <LinearLayout android:id="@+id/itemChangePassword" android:layout_width="match_parent" android:layout_height="48dp" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="12dp">
-                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@android:drawable/ic_lock_lock" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
+                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_profile_lock" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
                         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Đổi mật khẩu" android:textColor="@color/text_primary" android:textSize="14sp" />
                         <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_chevron_right" android:tint="@color/text_secondary" />
                     </LinearLayout>
@@ -258,7 +258,7 @@
                     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" android:layout_marginHorizontal="12dp" />
 
                     <LinearLayout android:id="@+id/itemNotifications" android:layout_width="match_parent" android:layout_height="48dp" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="12dp">
-                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@android:drawable/ic_dialog_info" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
+                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_profile_notifications" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
                         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Thông báo" android:textColor="@color/text_primary" android:textSize="14sp" />
                         <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_chevron_right" android:tint="@color/text_secondary" />
                     </LinearLayout>
@@ -266,7 +266,7 @@
                     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" android:layout_marginHorizontal="12dp" />
 
                     <LinearLayout android:id="@+id/itemVerifyEmail" android:layout_width="match_parent" android:layout_height="48dp" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="12dp">
-                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@android:drawable/ic_dialog_email" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
+                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_profile_email" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
                         <TextView android:id="@+id/tvVerifyEmailLabel" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/auth_verify_email_title" android:textColor="@color/text_primary" android:textSize="14sp" />
                         <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_chevron_right" android:tint="@color/text_secondary" />
                     </LinearLayout>
@@ -274,7 +274,7 @@
                     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" android:layout_marginHorizontal="12dp" />
 
                     <LinearLayout android:id="@+id/itemLeaderboard" android:layout_width="match_parent" android:layout_height="48dp" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="12dp">
-                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@android:drawable/ic_menu_sort_by_size" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
+                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_profile_leaderboard" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
                         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Bảng xếp hạng" android:textColor="@color/text_primary" android:textSize="14sp" />
                         <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_chevron_right" android:tint="@color/text_secondary" />
                     </LinearLayout>
@@ -282,7 +282,7 @@
                     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" android:layout_marginHorizontal="12dp" />
 
                     <LinearLayout android:id="@+id/itemPrivacyPolicy" android:layout_width="match_parent" android:layout_height="48dp" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="12dp">
-                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@android:drawable/ic_menu_info_details" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
+                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_profile_privacy" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
                         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/legal_privacy_policy_title" android:textColor="@color/text_primary" android:textSize="14sp" />
                         <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_chevron_right" android:tint="@color/text_secondary" />
                     </LinearLayout>
@@ -290,7 +290,7 @@
                     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" android:layout_marginHorizontal="12dp" />
 
                     <LinearLayout android:id="@+id/itemTermsOfService" android:layout_width="match_parent" android:layout_height="48dp" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="12dp">
-                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@android:drawable/ic_menu_agenda" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
+                        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_profile_terms" android:tint="@color/text_secondary" android:layout_marginEnd="12dp" />
                         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/legal_terms_title" android:textColor="@color/text_primary" android:textSize="14sp" />
                         <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_chevron_right" android:tint="@color/text_secondary" />
                     </LinearLayout>

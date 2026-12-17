@@ -5,6 +5,7 @@ import android.app.TimePickerDialog;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.CompoundButton;
@@ -23,6 +24,7 @@ import com.example.v_sat_compass.notification.NotificationHelper;
 import com.example.v_sat_compass.notification.ReminderScheduler;
 import com.example.v_sat_compass.util.NotificationPreferences;
 import com.example.v_sat_compass.util.UiInsetsHelper;
+import com.example.v_sat_compass.util.UiUtils;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.switchmaterial.SwitchMaterial;
@@ -37,6 +39,8 @@ import com.google.android.material.switchmaterial.SwitchMaterial;
  *   - POST_NOTIFICATIONS permission flow on Android 13+
  */
 public class SettingsActivity extends AppCompatActivity {
+
+    private static final String TAG = "SettingsActivity";
 
     private SwitchMaterial switchEnabled;
     private SwitchMaterial switchStreak;
@@ -68,7 +72,8 @@ public class SettingsActivity extends AppCompatActivity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(ContextCompat.getColor(this, R.color.background));
-        root.setPadding(dp(16), dp(16), dp(16), dp(16));
+        int pad = UiUtils.dpToPx(this, 16);
+        root.setPadding(pad, pad, pad, pad);
 
         // Header
         LinearLayout header = new LinearLayout(this);
@@ -91,7 +96,8 @@ public class SettingsActivity extends AppCompatActivity {
 
         tvStatusBanner = new TextView(this);
         tvStatusBanner.setTextSize(13);
-        tvStatusBanner.setPadding(0, dp(10), 0, dp(10));
+        int bannerPadV = UiUtils.dpToPx(this, 10);
+        tvStatusBanner.setPadding(0, bannerPadV, 0, bannerPadV);
         root.addView(tvStatusBanner);
 
         // Reminder section
@@ -131,7 +137,7 @@ public class SettingsActivity extends AppCompatActivity {
         btnSave.setOnClickListener(v -> saveAndSchedule());
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        saveLp.topMargin = dp(16);
+        saveLp.topMargin = UiUtils.dpToPx(this, 16);
         btnSave.setLayoutParams(saveLp);
         sectionReminder.addView(btnSave);
 
@@ -146,8 +152,8 @@ public class SettingsActivity extends AppCompatActivity {
         tv.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
-        lp.bottomMargin = dp(8);
+        lp.topMargin = UiUtils.dpToPx(this, 8);
+        lp.bottomMargin = UiUtils.dpToPx(this, 8);
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -159,16 +165,18 @@ public class SettingsActivity extends AppCompatActivity {
     ) {
         MaterialCardView card = new MaterialCardView(this);
         card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
-        card.setRadius(dp(10));
+        card.setRadius(UiUtils.dpToPx(this, 10));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardLp.bottomMargin = dp(8);
+        cardLp.bottomMargin = UiUtils.dpToPx(this, 8);
         card.setLayoutParams(cardLp);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        int padH = UiUtils.dpToPx(this, 14);
+        int padV = UiUtils.dpToPx(this, 12);
+        row.setPadding(padH, padV, padH, padV);
         card.addView(row);
 
         TextView title = new TextView(this);
@@ -190,18 +198,19 @@ public class SettingsActivity extends AppCompatActivity {
     private MaterialCardView buildTimeRow() {
         MaterialCardView card = new MaterialCardView(this);
         card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
-        card.setRadius(dp(10));
+        card.setRadius(UiUtils.dpToPx(this, 10));
         card.setClickable(true);
         card.setFocusable(true);
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardLp.bottomMargin = dp(8);
+        cardLp.bottomMargin = UiUtils.dpToPx(this, 8);
         card.setLayoutParams(cardLp);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(14), dp(14), dp(14));
+        int pad = UiUtils.dpToPx(this, 14);
+        row.setPadding(pad, pad, pad, pad);
         card.addView(row);
 
         TextView label = new TextView(this);
@@ -275,8 +284,8 @@ public class SettingsActivity extends AppCompatActivity {
                 == PackageManager.PERMISSION_GRANTED) return;
         try {
             requestPostNotifications.launch(Manifest.permission.POST_NOTIFICATIONS);
-        } catch (Exception ignored) {
-            // User denied multiple times -> silently keep the setting off.
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to launch POST_NOTIFICATIONS permission request", e);
         }
     }
 
@@ -295,9 +304,5 @@ public class SettingsActivity extends AppCompatActivity {
         ReminderScheduler.apply(getApplicationContext());
         Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show();
         refreshBannerAndControls();
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

@@ -14,7 +14,6 @@ import com.example.v_sat_compass.util.SecurePreferencesHelper;
 
 import java.io.IOException;
 import java.util.Collections;
-import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 

@@ -17,6 +17,7 @@ import com.example.v_sat_compass.data.model.LeaderboardEntry;
 import com.example.v_sat_compass.data.model.LeaderboardMe;
 import com.example.v_sat_compass.data.repository.LeaderboardRepository;
 import com.example.v_sat_compass.util.UiInsetsHelper;
+import com.example.v_sat_compass.util.UiUtils;
 import com.example.v_sat_compass.util.UserRoleHelper;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -62,7 +63,8 @@ public class LeaderboardActivity extends AppCompatActivity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(16), dp(16), dp(16));
+        int pad = UiUtils.dpToPx(this, 16);
+        root.setPadding(pad, pad, pad, pad);
         scrollView.addView(root, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 
@@ -72,7 +74,7 @@ public class LeaderboardActivity extends AppCompatActivity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        headerLp.bottomMargin = dp(12);
+        headerLp.bottomMargin = UiUtils.dpToPx(this, 12);
         header.setLayoutParams(headerLp);
         root.addView(header);
 
@@ -101,7 +103,7 @@ public class LeaderboardActivity extends AppCompatActivity {
         tvEmpty.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        emptyLp.topMargin = dp(20);
+        emptyLp.topMargin = UiUtils.dpToPx(this, 20);
         tvEmpty.setLayoutParams(emptyLp);
         root.addView(tvEmpty);
 
@@ -110,7 +112,7 @@ public class LeaderboardActivity extends AppCompatActivity {
         listContainer.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        listLp.topMargin = dp(12);
+        listLp.topMargin = UiUtils.dpToPx(this, 12);
         listContainer.setLayoutParams(listLp);
         root.addView(listContainer);
 
@@ -120,13 +122,15 @@ public class LeaderboardActivity extends AppCompatActivity {
     private View buildOptInCard() {
         MaterialCardView card = new MaterialCardView(this);
         card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
-        card.setRadius(dp(10));
+        card.setRadius(UiUtils.dpToPx(this, 10));
         card.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(16), dp(14), dp(16), dp(14));
+        int padH = UiUtils.dpToPx(this, 16);
+        int padV = UiUtils.dpToPx(this, 14);
+        content.setPadding(padH, padV, padH, padV);
         card.addView(content);
 
         LinearLayout row = new LinearLayout(this);
@@ -150,7 +154,7 @@ public class LeaderboardActivity extends AppCompatActivity {
         hint.setText(R.string.leaderboard_opt_in_hint);
         hint.setTextSize(12);
         hint.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-        hint.setPadding(0, dp(2), 0, 0);
+        hint.setPadding(0, UiUtils.dpToPx(this, 2), 0, 0);
         col.addView(hint);
 
         switchOptIn = new SwitchMaterial(this);
@@ -159,7 +163,7 @@ public class LeaderboardActivity extends AppCompatActivity {
         tvBanner = new TextView(this);
         tvBanner.setTextSize(12);
         tvBanner.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-        tvBanner.setPadding(0, dp(8), 0, 0);
+        tvBanner.setPadding(0, UiUtils.dpToPx(this, 8), 0, 0);
         tvBanner.setVisibility(View.GONE);
         content.addView(tvBanner);
 
@@ -256,16 +260,18 @@ public class LeaderboardActivity extends AppCompatActivity {
     private MaterialCardView buildEntryCard(LeaderboardEntry entry, long currentUserId) {
         MaterialCardView card = new MaterialCardView(this);
         card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
-        card.setRadius(dp(10));
+        card.setRadius(UiUtils.dpToPx(this, 10));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardLp.topMargin = dp(8);
+        cardLp.topMargin = UiUtils.dpToPx(this, 8);
         card.setLayoutParams(cardLp);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        int padH = UiUtils.dpToPx(this, 14);
+        int padV = UiUtils.dpToPx(this, 12);
+        row.setPadding(padH, padV, padH, padV);
         card.addView(row);
 
         TextView rank = new TextView(this);
@@ -273,12 +279,12 @@ public class LeaderboardActivity extends AppCompatActivity {
         rank.setTextSize(18);
         rank.setTypeface(null, android.graphics.Typeface.BOLD);
         rank.setTextColor(ContextCompat.getColor(this, R.color.primary));
-        rank.setMinWidth(dp(40));
+        rank.setMinWidth(UiUtils.dpToPx(this, 40));
         row.addView(rank);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(12), 0, 0, 0);
+        col.setPadding(UiUtils.dpToPx(this, 12), 0, 0, 0);
         col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(col);
 
@@ -309,9 +315,5 @@ public class LeaderboardActivity extends AppCompatActivity {
         row.addView(score);
 
         return card;
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

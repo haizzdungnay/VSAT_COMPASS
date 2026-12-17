@@ -14,6 +14,7 @@
     <color name="text_primary">#FFF1F5F9</color>
     <color name="text_secondary">#FFA8B3C7</color>
     <color name="text_hint">#FF8592A6</color>
+    <color name="text_on_primary_muted">#CCFFFFFF</color>
 
     <!-- Calm Charcoal-Slate Backgrounds (no purple-black) -->
     <color name="background">#FF0F141D</color>

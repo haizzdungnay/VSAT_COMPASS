@@ -14,6 +14,7 @@ colors:
     secondary: "#4B5563"
     hint: "#6B7280"
     on_primary: "#FFFFFF"
+    on_primary_muted: "#CCFFFFFF"
   background:
     default: "#F6F7F9"
     card: "#FFFFFF"
@@ -169,6 +170,7 @@ theme:
 - `primary` (#1B3A6B): CTA buttons, active states, current item indicators
 - `primary_light` (#3B66A8): Secondary accents, hover states
 - `accent` (#0F766E): Bổ sung cho interactive elements khi cần tách biệt khỏi primary
+- `text_on_primary_muted` (#CCFFFFFF): Văn bản/icon phụ mờ trên nền `primary` hoặc gradient header (80% trắng)
 
 ### Semantic Colors — không dùng lẫn lộn
 | Color | Hex | Chỉ dùng cho |
@@ -247,6 +249,7 @@ All drawables located in `app/src/main/res/drawable/`:
 | `circular_progress` | Vòng tròn tiến độ (8dp ring) |
 | `bg_timer_orange/red` | Badge đếm giờ theo mức urgency |
 | `bg_badge_warning` | Badge thông báo/cảnh báo |
+| `ic_search`, `ic_add`, `ic_close`, `ic_delete`, `ic_visibility`, `ic_warning_circle`, `ic_tune` | Material vector icons (24dp, `fillColor="@android:color/white"`, tint theo ngữ cảnh) |
 
 ## Dark Mode
 

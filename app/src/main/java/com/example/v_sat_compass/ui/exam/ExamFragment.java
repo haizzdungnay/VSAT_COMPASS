@@ -7,28 +7,30 @@ import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.model.Exam;
+import com.example.v_sat_compass.data.model.OfflineExamBundle;
 import com.example.v_sat_compass.data.repository.ExamRepository;
 import com.example.v_sat_compass.data.repository.OfflineExamRepository;
 import com.example.v_sat_compass.data.repository.OfflineExamSyncRepository;
-import com.example.v_sat_compass.sync.OfflineExamSyncWorker;
-import com.example.v_sat_compass.util.NetworkUtils;
 import com.example.v_sat_compass.databinding.FragmentExamBinding;
+import com.example.v_sat_compass.sync.OfflineExamSyncWorker;
 import com.example.v_sat_compass.ui.exam.adapter.ExamAdapter;
+import com.example.v_sat_compass.util.NetworkUtils;
+import com.example.v_sat_compass.util.UiUtils;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 
 public class ExamFragment extends Fragment {
 
@@ -85,27 +87,17 @@ public class ExamFragment extends Fragment {
     private void selectChip(String subject) {
         selectedSubject = subject;
 
-        updateChipStyle(binding.chipAll, subject == null);
-        updateChipStyle(binding.chipMath, "Toán".equals(subject));
-        updateChipStyle(binding.chipEnglish, "Tiếng Anh".equals(subject));
-        updateChipStyle(binding.chipPhysics, "Vật lí".equals(subject));
-        updateChipStyle(binding.chipChemistry, "Hóa học".equals(subject));
-        updateChipStyle(binding.chipBiology, "Sinh học".equals(subject));
-        updateChipStyle(binding.chipHistory, "Lịch sử".equals(subject));
-        updateChipStyle(binding.chipGeography, "Địa lí".equals(subject));
-        updateChipStyle(binding.chipLiterature, "Ngữ văn".equals(subject));
+        UiUtils.applyFilterChipStyle(binding.chipAll, subject == null);
+        UiUtils.applyFilterChipStyle(binding.chipMath, "Toán".equals(subject));
+        UiUtils.applyFilterChipStyle(binding.chipEnglish, "Tiếng Anh".equals(subject));
+        UiUtils.applyFilterChipStyle(binding.chipPhysics, "Vật lí".equals(subject));
+        UiUtils.applyFilterChipStyle(binding.chipChemistry, "Hóa học".equals(subject));
+        UiUtils.applyFilterChipStyle(binding.chipBiology, "Sinh học".equals(subject));
+        UiUtils.applyFilterChipStyle(binding.chipHistory, "Lịch sử".equals(subject));
+        UiUtils.applyFilterChipStyle(binding.chipGeography, "Địa lí".equals(subject));
+        UiUtils.applyFilterChipStyle(binding.chipLiterature, "Ngữ văn".equals(subject));
 
         applyFilters();
-    }
-
-    private void updateChipStyle(TextView chip, boolean selected) {
-        if (selected) {
-            chip.setBackgroundResource(R.drawable.bg_chip_selected);
-            chip.setTextColor(ContextCompat.getColor(requireContext(), R.color.white));
-        } else {
-            chip.setBackgroundResource(R.drawable.bg_chip_unselected);
-            chip.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary));
-        }
     }
 
     private void setupSearch() {
@@ -115,7 +107,7 @@ public class ExamFragment extends Fragment {
 
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
-                searchQuery = s.toString().trim().toLowerCase();
+                searchQuery = s.toString().trim().toLowerCase(Locale.ROOT);
                 applyFilters();
             }
 
@@ -127,25 +119,28 @@ public class ExamFragment extends Fragment {
     private boolean matchesSubject(String examSubject, String filter) {
         if (filter == null) return true;
         if (examSubject == null) return false;
-        String normExam = examSubject.toLowerCase(java.util.Locale.ROOT)
+        String normExam = examSubject.toLowerCase(Locale.ROOT)
                 .replace("lý", "lí")
                 .replace("hoá", "hóa");
-        String normFilter = filter.toLowerCase(java.util.Locale.ROOT)
+        String normFilter = filter.toLowerCase(Locale.ROOT)
                 .replace("lý", "lí")
                 .replace("hoá", "hóa");
         return normExam.contains(normFilter);
     }
 
     private void applyFilters() {
+        if (binding == null || !isAdded()) return;
         List<Exam> filtered = new ArrayList<>();
         for (Exam exam : allExams) {
             if (exam == null || exam.getTotalQuestions() <= 0) continue;
             boolean subjectMatch = matchesSubject(exam.getSubjectName(), selectedSubject);
 
             // Search filter
-            boolean searchMatch = searchQuery.isEmpty() ||
-                    (exam.getTitle() != null && exam.getTitle().toLowerCase().contains(searchQuery)) ||
-                    (exam.getSubjectName() != null && exam.getSubjectName().toLowerCase().contains(searchQuery));
+            boolean searchMatch = searchQuery.isEmpty()
+                    || (exam.getTitle() != null
+                            && exam.getTitle().toLowerCase(Locale.ROOT).contains(searchQuery))
+                    || (exam.getSubjectName() != null
+                            && exam.getSubjectName().toLowerCase(Locale.ROOT).contains(searchQuery));
 
             if (subjectMatch && searchMatch) {
                 filtered.add(exam);
@@ -185,7 +180,7 @@ public class ExamFragment extends Fragment {
         ExamRepository.getInstance().loadPublishedExams(null, new ExamRepository.ExamsCallback() {
             @Override
             public void onSuccess(List<Exam> exams) {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 binding.progressBar.setVisibility(View.GONE);
                 binding.swipeRefresh.setRefreshing(false);
                 allExams = exams != null ? exams : new ArrayList<>();
@@ -194,7 +189,7 @@ public class ExamFragment extends Fragment {
 
             @Override
             public void onError(String message) {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 binding.progressBar.setVisibility(View.GONE);
                 binding.swipeRefresh.setRefreshing(false);
                 loadOfflineFallback(message);
@@ -203,7 +198,7 @@ public class ExamFragment extends Fragment {
     }
 
     private void loadOfflineFallback(String message) {
-        if (getContext() == null || binding == null) return;
+        if (getContext() == null || binding == null || !isAdded()) return;
         allExams = ExamRepository.getInstance().getLocalPublishedExams(requireContext());
         applyFilters();
         Toast.makeText(requireContext(),
@@ -212,37 +207,20 @@ public class ExamFragment extends Fragment {
     }
 
     private void navigateToDetail(Exam exam) {
-        Intent intent = new Intent(requireContext(), ExamDetailActivity.class);
-        intent.putExtra("exam_id", exam.getId());
-        intent.putExtra("exam_title", exam.getTitle());
-        intent.putExtra("exam_description", exam.getDescription());
-        intent.putExtra("exam_subject", exam.getSubjectName());
-        intent.putExtra("exam_difficulty", exam.getDifficulty());
-        intent.putExtra("total_questions", exam.getTotalQuestions());
-        intent.putExtra("duration_minutes", exam.getDurationMinutes());
-        intent.putExtra("exam_pricing_type", exam.getPricingType());
-        if (exam.getPrice() != null) {
-            intent.putExtra("exam_price", exam.getPrice());
-        }
-        if (exam.getHasAccess() != null) {
-            intent.putExtra("exam_has_access", exam.getHasAccess());
-        }
-        if (exam.getExamMode() != null) {
-            intent.putExtra("exam_mode", exam.getExamMode());
-        }
-        startActivity(intent);
+        if (getContext() == null || !isAdded() || exam == null) return;
+        startActivity(ExamDetailActivity.createIntent(requireContext(), exam));
     }
 
     private void downloadExam(Exam exam) {
-        if (exam == null || exam.getId() == null || !exam.isAccessible()) {
+        if (exam == null || exam.getId() == null || !exam.isAccessible() || !isAdded()) {
             return;
         }
         long examId = exam.getId();
         adapter.setDownloading(examId, true);
         offlineExamRepository.downloadExam(requireContext(), examId, new OfflineExamRepository.DownloadCallback() {
             @Override
-            public void onSuccess(com.example.v_sat_compass.data.model.OfflineExamBundle bundle) {
-                if (binding == null) return;
+            public void onSuccess(OfflineExamBundle bundle) {
+                if (binding == null || !isAdded()) return;
                 adapter.setDownloading(examId, false);
                 refreshDownloadedStates();
                 Toast.makeText(requireContext(), R.string.exam_downloaded_success, Toast.LENGTH_SHORT).show();
@@ -250,7 +228,7 @@ public class ExamFragment extends Fragment {
 
             @Override
             public void onError(String message) {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 adapter.setDownloading(examId, false);
                 Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
             }
@@ -258,7 +236,7 @@ public class ExamFragment extends Fragment {
     }
 
     private void refreshDownloadedStates() {
-        if (getContext() == null) return;
+        if (getContext() == null || !isAdded()) return;
         List<Long> idsToCheck = new ArrayList<>();
         for (Exam exam : allExams) {
             if (exam.getId() != null) {
@@ -266,8 +244,8 @@ public class ExamFragment extends Fragment {
             }
         }
         offlineExamRepository.findDownloadedExamIds(requireContext(), idsToCheck, ids -> {
-            if (binding == null) return;
-            adapter.setDownloadedExamIds(new java.util.HashSet<>(ids));
+            if (binding == null || !isAdded()) return;
+            adapter.setDownloadedExamIds(new HashSet<>(ids));
         });
     }
 

@@ -1,10 +1,12 @@
 package com.example.v_sat_compass.data.local;
 
 import android.content.Context;
+import android.util.Log;
 
 import com.example.v_sat_compass.BuildConfig;
 import com.example.v_sat_compass.data.model.Exam;
 import com.example.v_sat_compass.data.model.Question;
+import com.example.v_sat_compass.util.SharedGson;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -23,12 +25,13 @@ import java.util.Map;
 
 public class LocalExamDataSource {
 
+    private static final String TAG = "LocalExamDataSource";
     private static final String SAMPLE_ASSET_PREFIX = "sample_";
     private static final String SAMPLE_ASSET_SUFFIX = ".json";
     private static final String SAMPLE_ASSET_FILE = "sample_math_exam.json";
     private static final LocalExamDataSource INSTANCE = new LocalExamDataSource();
 
-    private final Gson gson = new Gson();
+    private final Gson gson = SharedGson.get();
 
     private boolean loaded;
     private final List<Exam> exams = new ArrayList<>();
@@ -102,7 +105,8 @@ public class LocalExamDataSource {
                     }
                 }
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            Log.w(TAG, "Unable to list sample exam assets; falling back to default", e);
         }
 
         if (files.isEmpty()) {

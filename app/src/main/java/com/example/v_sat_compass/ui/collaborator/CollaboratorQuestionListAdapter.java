@@ -16,6 +16,8 @@ import com.example.v_sat_compass.data.model.enums.Difficulty;
 import com.example.v_sat_compass.data.model.enums.QuestionStatus;
 import com.example.v_sat_compass.data.model.enums.QuestionType;
 import com.example.v_sat_compass.data.model.question.QuestionListItemResponse;
+import com.example.v_sat_compass.util.IsoDateFormatter;
+import com.example.v_sat_compass.util.QuestionEnumFormatter;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -104,113 +106,31 @@ public class CollaboratorQuestionListAdapter
 
     @StringRes
     static int difficultyLabelRes(Difficulty difficulty) {
-        if (difficulty == Difficulty.EASY) {
-            return R.string.cq_difficulty_easy;
-        }
-        if (difficulty == Difficulty.MEDIUM) {
-            return R.string.cq_difficulty_medium;
-        }
-        if (difficulty == Difficulty.HARD) {
-            return R.string.cq_difficulty_hard;
-        }
-        if (difficulty == Difficulty.VERY_HARD) {
-            return R.string.cq_difficulty_very_hard;
-        }
-        return 0;
+        return QuestionEnumFormatter.difficultyLabelRes(difficulty);
     }
 
     @ColorRes
     static int difficultyColorRes(Difficulty difficulty) {
-        if (difficulty == Difficulty.EASY) {
-            return R.color.cq_difficulty_easy_bg;
-        }
-        if (difficulty == Difficulty.MEDIUM) {
-            return R.color.cq_difficulty_medium_bg;
-        }
-        if (difficulty == Difficulty.HARD) {
-            return R.color.cq_difficulty_hard_bg;
-        }
-        if (difficulty == Difficulty.VERY_HARD) {
-            return R.color.cq_difficulty_very_hard_bg;
-        }
-        return R.color.text_secondary;
+        return QuestionEnumFormatter.difficultyColorRes(difficulty);
     }
 
     @StringRes
     static int questionTypeLabelRes(QuestionType type) {
-        if (type == QuestionType.SINGLE_CHOICE) {
-            return R.string.cq_type_single_choice;
-        }
-        if (type == QuestionType.MULTIPLE_CHOICE) {
-            return R.string.cq_type_multiple_choice;
-        }
-        if (type == QuestionType.TRUE_FALSE) {
-            return R.string.cq_type_true_false;
-        }
-        if (type == QuestionType.FILL_IN_BLANK) {
-            return R.string.cq_type_fill_in_blank;
-        }
-        return 0;
+        return QuestionEnumFormatter.questionTypeLabelRes(type);
     }
 
     @StringRes
     static int statusLabelRes(QuestionStatus status) {
-        if (status == QuestionStatus.DRAFT) {
-            return R.string.cq_status_draft;
-        }
-        if (status == QuestionStatus.PENDING_REVIEW) {
-            return R.string.cq_status_pending_review;
-        }
-        if (status == QuestionStatus.NEEDS_REVISION) {
-            return R.string.cq_status_needs_revision;
-        }
-        if (status == QuestionStatus.APPROVED) {
-            return R.string.cq_status_approved;
-        }
-        if (status == QuestionStatus.PUBLISHED) {
-            return R.string.cq_status_published;
-        }
-        if (status == QuestionStatus.HIDDEN) {
-            return R.string.cq_status_hidden;
-        }
-        if (status == QuestionStatus.ARCHIVED) {
-            return R.string.cq_status_archived;
-        }
-        return 0;
+        return QuestionEnumFormatter.statusLabelRes(status);
     }
 
     @ColorRes
     static int statusColorRes(QuestionStatus status) {
-        if (status == QuestionStatus.DRAFT) {
-            return R.color.cq_status_draft_bg;
-        }
-        if (status == QuestionStatus.PENDING_REVIEW) {
-            return R.color.cq_status_pending_review_bg;
-        }
-        if (status == QuestionStatus.NEEDS_REVISION) {
-            return R.color.cq_status_needs_revision_bg;
-        }
-        if (status == QuestionStatus.APPROVED) {
-            return R.color.cq_status_approved_bg;
-        }
-        if (status == QuestionStatus.PUBLISHED) {
-            return R.color.cq_status_published_bg;
-        }
-        if (status == QuestionStatus.HIDDEN) {
-            return R.color.cq_status_hidden_bg;
-        }
-        if (status == QuestionStatus.ARCHIVED) {
-            return R.color.cq_status_archived_bg;
-        }
-        return R.color.text_secondary;
+        return QuestionEnumFormatter.statusColorRes(status);
     }
 
     static String formatUpdatedAt(String updatedAt) {
-        if (updatedAt == null || updatedAt.trim().isEmpty()) {
-            return "";
-        }
-        String normalized = updatedAt.replace('T', ' ');
-        return normalized.length() > 16 ? normalized.substring(0, 16) : normalized;
+        return IsoDateFormatter.formatDateTimeMinute(updatedAt);
     }
 
     static class QuestionViewHolder extends RecyclerView.ViewHolder {
@@ -233,11 +153,14 @@ public class CollaboratorQuestionListAdapter
             tvQuestionCode.setText(question.getQuestionCode() != null
                     ? question.getQuestionCode()
                     : "");
-            bindLabel(tvDifficulty, difficultyLabelRes(question.getDifficulty()),
+            QuestionEnumFormatter.bindEnumLabel(
+                    tvDifficulty, difficultyLabelRes(question.getDifficulty()),
                     question.getDifficulty());
-            bindLabel(tvQuestionType, questionTypeLabelRes(question.getQuestionType()),
+            QuestionEnumFormatter.bindEnumLabel(
+                    tvQuestionType, questionTypeLabelRes(question.getQuestionType()),
                     question.getQuestionType());
-            bindLabel(tvStatus, statusLabelRes(question.getStatus()), question.getStatus());
+            QuestionEnumFormatter.bindEnumLabel(
+                    tvStatus, statusLabelRes(question.getStatus()), question.getStatus());
             tvUpdatedAt.setText(formatUpdatedAt(question.getUpdatedAt()));
 
             tvDifficulty.setBackgroundColor(ContextCompat.getColor(
@@ -248,16 +171,6 @@ public class CollaboratorQuestionListAdapter
                     tvStatus.getContext(),
                     statusColorRes(question.getStatus())
             ));
-        }
-
-        private void bindLabel(TextView view, @StringRes int resId, Enum<?> fallback) {
-            if (resId != 0) {
-                view.setText(view.getContext().getString(resId));
-            } else if (fallback != null) {
-                view.setText(fallback.name());
-            } else {
-                view.setText("");
-            }
         }
     }
 }

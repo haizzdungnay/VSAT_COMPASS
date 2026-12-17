@@ -47,7 +47,7 @@ public class AdminUserAdapter extends RecyclerView.Adapter<AdminUserAdapter.VH> 
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
         bg.setCornerRadius(40f);
-        bg.setColor(UserRoleHelper.getRoleColor(u.getRole()));
+        bg.setColor(UserRoleHelper.getRoleColor(holder.itemView.getContext(), u.getRole()));
         holder.b.tvRoleBadge.setBackground(bg);
 
         holder.itemView.setOnClickListener(v -> {

@@ -1,7 +1,12 @@
 package com.example.v_sat_compass.util;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 
+import androidx.annotation.ColorRes;
+import androidx.core.content.ContextCompat;
+
+import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.VsatApp;
 
 /**
@@ -20,7 +25,6 @@ public class UserRoleHelper {
     public static final String ROLE_CONTENT_ADMIN = "CONTENT_ADMIN";
     public static final String ROLE_SUPER_ADMIN   = "SUPER_ADMIN";
 
-    private static final String PREF_NAME  = "vsat_prefs";
     private static final String KEY_ROLE   = "user_role";
     private static final String KEY_NAME   = "user_name";
     private static final String KEY_EMAIL  = "user_email";
@@ -107,14 +111,20 @@ public class UserRoleHelper {
         }
     }
 
-    /** Màu badge cho từng role */
-    public static int getRoleColor(String role) {
-        if (role == null) return 0xFF15803D;
+    /** Tài nguyên màu ngữ nghĩa cho badge vai trò (hỗ trợ Dark Mode). */
+    @ColorRes
+    public static int getRoleColorRes(String role) {
+        if (role == null) return R.color.success;
         switch (role) {
-            case ROLE_SUPER_ADMIN:   return 0xFFB91C1C; // đỏ học thuật
-            case ROLE_CONTENT_ADMIN: return 0xFF1B3A6B; // xanh navy học thuật
-            case ROLE_COLLABORATOR:  return 0xFF0369A1; // xanh dương
-            default:                 return 0xFF15803D; // xanh lá
+            case ROLE_SUPER_ADMIN:   return R.color.error;
+            case ROLE_CONTENT_ADMIN: return R.color.primary;
+            case ROLE_COLLABORATOR:  return R.color.info;
+            default:                 return R.color.success;
         }
+    }
+
+    /** Màu badge cho từng role (resolve theo theme hiện tại). */
+    public static int getRoleColor(Context context, String role) {
+        return ContextCompat.getColor(context, getRoleColorRes(role));
     }
 }

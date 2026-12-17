@@ -57,8 +57,10 @@ public class ExamStructureAdapter extends RecyclerView.Adapter<ExamStructureAdap
                 ? q.getPreviewContent() : "Câu " + (position + 1));
         holder.b.tvType.setText(q.getQuestionTypeLabel());
         holder.b.btnRemove.setOnClickListener(v -> {
-            int pos = holder.getAdapterPosition();
-            if (removeListener != null && pos != RecyclerView.NO_ID) removeListener.onRemove(pos);
+            int pos = holder.getBindingAdapterPosition();
+            if (removeListener != null && pos != RecyclerView.NO_POSITION) {
+                removeListener.onRemove(pos);
+            }
         });
     }
 

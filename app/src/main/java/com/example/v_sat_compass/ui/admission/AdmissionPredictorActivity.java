@@ -8,15 +8,13 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
-import com.example.v_sat_compass.data.api.AdmissionApi;
-import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.engine.AdmissionPredictorEngine;
-import com.example.v_sat_compass.data.model.ApiResponse;
 import com.example.v_sat_compass.data.model.admission.AdmissionBenchmarkItem;
 import com.example.v_sat_compass.data.model.admission.AdmissionPredictionResponse;
 import com.example.v_sat_compass.data.model.admission.AdmissionPredictionResult;
 import com.example.v_sat_compass.data.model.admission.AdmissionPredictionResult.Tier;
 import com.example.v_sat_compass.data.model.admission.UniversityResponse;
+import com.example.v_sat_compass.data.repository.AdmissionRepository;
 import com.example.v_sat_compass.databinding.ActivityAdmissionPredictorBinding;
 import com.example.v_sat_compass.util.NetworkUtils;
 import com.example.v_sat_compass.util.UiInsetsHelper;
@@ -28,10 +26,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import retrofit2.Call;
-import retrofit2.Callback;
-import retrofit2.Response;
-
 /**
  * Activity for predicting university admission matching based on V-SAT scores.
  * Queries backend AdmissionApi first when online, with graceful fallback to
@@ -42,7 +36,7 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
     public static final String EXTRA_INITIAL_SCORE = "vsat_score";
 
     private ActivityAdmissionPredictorBinding binding;
-    private AdmissionApi admissionApi;
+    private AdmissionRepository admissionRepository;
     private AdmissionPredictionAdapter adapter;
     private List<AdmissionBenchmarkItem> fallbackBenchmarks;
     private List<AdmissionPredictionResult> allPredictions = new ArrayList<>();
@@ -55,7 +49,7 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
         setContentView(binding.getRoot());
         UiInsetsHelper.applyEdgeToEdge(this, binding.getRoot());
 
-        admissionApi = ApiClient.getClient().create(AdmissionApi.class);
+        admissionRepository = new AdmissionRepository();
         fallbackBenchmarks = buildFallbackBenchmarks450();
 
         setupUI();
@@ -141,17 +135,14 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
     private void fetchMetadataFromApi() {
         if (!NetworkUtils.isOnline(this)) return;
 
-        admissionApi.getSubjectCombos().enqueue(new Callback<ApiResponse<List<String>>>() {
+        admissionRepository.getSubjectCombos(new AdmissionRepository.AdmissionCallback<List<String>>() {
             @Override
-            public void onResponse(Call<ApiResponse<List<String>>> call,
-                                   Response<ApiResponse<List<String>>> response) {
+            public void onSuccess(List<String> data) {
                 if (binding == null || isFinishing() || isDestroyed()) return;
-                if (response.isSuccessful() && response.body() != null
-                        && response.body().isSuccess() && response.body().getData() != null
-                        && !response.body().getData().isEmpty()) {
+                if (data != null && !data.isEmpty()) {
                     List<String> combos = new ArrayList<>();
                     combos.add("Tất cả");
-                    for (String c : response.body().getData()) {
+                    for (String c : data) {
                         if (c != null && !c.trim().isEmpty() && !combos.contains(c.trim())) {
                             combos.add(c.trim());
                         }
@@ -161,36 +152,34 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onFailure(Call<ApiResponse<List<String>>> call, Throwable t) {
+            public void onError(String message) {
                 // Keep defaults
             }
         });
 
-        admissionApi.getUniversities().enqueue(new Callback<ApiResponse<List<UniversityResponse>>>() {
-            @Override
-            public void onResponse(Call<ApiResponse<List<UniversityResponse>>> call,
-                                   Response<ApiResponse<List<UniversityResponse>>> response) {
-                if (binding == null || isFinishing() || isDestroyed()) return;
-                if (response.isSuccessful() && response.body() != null
-                        && response.body().isSuccess() && response.body().getData() != null
-                        && !response.body().getData().isEmpty()) {
-                    List<String> codes = new ArrayList<>();
-                    codes.add("Tất cả");
-                    for (UniversityResponse u : response.body().getData()) {
-                        if (u != null && u.getCode() != null && !u.getCode().trim().isEmpty()
-                                && !codes.contains(u.getCode().trim())) {
-                            codes.add(u.getCode().trim());
+        admissionRepository.getUniversities(
+                new AdmissionRepository.AdmissionCallback<List<UniversityResponse>>() {
+                    @Override
+                    public void onSuccess(List<UniversityResponse> data) {
+                        if (binding == null || isFinishing() || isDestroyed()) return;
+                        if (data != null && !data.isEmpty()) {
+                            List<String> codes = new ArrayList<>();
+                            codes.add("Tất cả");
+                            for (UniversityResponse u : data) {
+                                if (u != null && u.getCode() != null && !u.getCode().trim().isEmpty()
+                                        && !codes.contains(u.getCode().trim())) {
+                                    codes.add(u.getCode().trim());
+                                }
+                            }
+                            setUniversitySpinnerItems(codes);
                         }
                     }
-                    setUniversitySpinnerItems(codes);
-                }
-            }
 
-            @Override
-            public void onFailure(Call<ApiResponse<List<UniversityResponse>>> call, Throwable t) {
-                // Keep defaults
-            }
-        });
+                    @Override
+                    public void onError(String message) {
+                        // Keep defaults
+                    }
+                });
     }
 
     private void toggleTierFilter(Tier tier) {
@@ -261,32 +250,31 @@ public class AdmissionPredictorActivity extends AppCompatActivity {
         }
 
         binding.btnPredict.setEnabled(false);
-        admissionApi.predict(body).enqueue(new Callback<ApiResponse<AdmissionPredictionResponse>>() {
-            @Override
-            public void onResponse(Call<ApiResponse<AdmissionPredictionResponse>> call,
-                                   Response<ApiResponse<AdmissionPredictionResponse>> response) {
-                if (binding == null || isFinishing() || isDestroyed()) return;
-                binding.btnPredict.setEnabled(true);
-                if (response.isSuccessful() && response.body() != null
-                        && response.body().isSuccess() && response.body().getData() != null
-                        && !response.body().getData().getPredictions().isEmpty()) {
-                    List<AdmissionPredictionResult> mapped = mapServerPredictions(
-                            response.body().getData().getPredictions(), normalizedScore, uniFilter);
-                    renderPredictions(mapped);
-                } else {
-                    renderPredictions(AdmissionPredictorEngine.predict(
-                            normalizedScore, comboFilter, uniFilter, fallbackBenchmarks));
-                }
-            }
+        admissionRepository.predict(
+                body,
+                new AdmissionRepository.AdmissionCallback<AdmissionPredictionResponse>() {
+                    @Override
+                    public void onSuccess(AdmissionPredictionResponse data) {
+                        if (binding == null || isFinishing() || isDestroyed()) return;
+                        binding.btnPredict.setEnabled(true);
+                        if (data != null && !data.getPredictions().isEmpty()) {
+                            List<AdmissionPredictionResult> mapped = mapServerPredictions(
+                                    data.getPredictions(), normalizedScore, uniFilter);
+                            renderPredictions(mapped);
+                        } else {
+                            renderPredictions(AdmissionPredictorEngine.predict(
+                                    normalizedScore, comboFilter, uniFilter, fallbackBenchmarks));
+                        }
+                    }
 
-            @Override
-            public void onFailure(Call<ApiResponse<AdmissionPredictionResponse>> call, Throwable t) {
-                if (binding == null || isFinishing() || isDestroyed()) return;
-                binding.btnPredict.setEnabled(true);
-                renderPredictions(AdmissionPredictorEngine.predict(
-                        normalizedScore, comboFilter, uniFilter, fallbackBenchmarks));
-            }
-        });
+                    @Override
+                    public void onError(String message) {
+                        if (binding == null || isFinishing() || isDestroyed()) return;
+                        binding.btnPredict.setEnabled(true);
+                        renderPredictions(AdmissionPredictorEngine.predict(
+                                normalizedScore, comboFilter, uniFilter, fallbackBenchmarks));
+                    }
+                });
     }
 
     private List<AdmissionPredictionResult> mapServerPredictions(

@@ -16,6 +16,7 @@ import com.example.v_sat_compass.data.model.OfflineExamBundle;
 import com.example.v_sat_compass.data.repository.OfflineExamRepository;
 import com.example.v_sat_compass.ui.exam.session.ExamSessionActivity;
 import com.example.v_sat_compass.util.UiInsetsHelper;
+import com.example.v_sat_compass.util.UiUtils;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
@@ -42,7 +43,8 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         scrollView.setBackgroundColor(ContextCompat.getColor(this, R.color.background));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(16), dp(16), dp(16));
+        int pad = UiUtils.dpToPx(this, 16);
+        root.setPadding(pad, pad, pad, pad);
         scrollView.addView(root);
 
         LinearLayout header = new LinearLayout(this);
@@ -69,7 +71,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         LinearLayout.LayoutParams totalLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        totalLp.topMargin = dp(10);
+        totalLp.topMargin = UiUtils.dpToPx(this, 10);
         tvTotalSize.setLayoutParams(totalLp);
         root.addView(tvTotalSize);
 
@@ -78,7 +80,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        listLp.topMargin = dp(12);
+        listLp.topMargin = UiUtils.dpToPx(this, 12);
         listContainer.setLayoutParams(listLp);
         root.addView(listContainer);
         return scrollView;
@@ -109,19 +111,21 @@ public class DownloadedExamsActivity extends AppCompatActivity {
 
     private MaterialCardView buildRow(OfflineExamRepository.DownloadedExam exam) {
         MaterialCardView card = new MaterialCardView(this);
-        card.setRadius(dp(8));
-        card.setStrokeWidth(dp(1));
+        card.setRadius(UiUtils.dpToPx(this, 8));
+        card.setStrokeWidth(UiUtils.dpToPx(this, 1));
         card.setStrokeColor(ContextCompat.getColor(this, R.color.stroke_default));
         card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardLp.bottomMargin = dp(10);
+        cardLp.bottomMargin = UiUtils.dpToPx(this, 10);
         card.setLayoutParams(cardLp);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        int padH = UiUtils.dpToPx(this, 14);
+        int padV = UiUtils.dpToPx(this, 12);
+        row.setPadding(padH, padV, padH, padV);
         card.addView(row);
 
         TextView title = new TextView(this);
@@ -142,7 +146,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        actionsLp.topMargin = dp(8);
+        actionsLp.topMargin = UiUtils.dpToPx(this, 8);
         actions.setLayoutParams(actionsLp);
         row.addView(actions);
 
@@ -163,7 +167,7 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         LinearLayout.LayoutParams deleteLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        deleteLp.leftMargin = dp(8);
+        deleteLp.leftMargin = UiUtils.dpToPx(this, 8);
         delete.setLayoutParams(deleteLp);
         actions.addView(delete);
         return card;
@@ -189,9 +193,5 @@ public class DownloadedExamsActivity extends AppCompatActivity {
         double kb = bytes / 1024.0;
         if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb);
         return String.format(Locale.US, "%.1f MB", kb / 1024.0);
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

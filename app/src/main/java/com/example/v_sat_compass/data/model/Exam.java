@@ -73,13 +73,23 @@ public class Exam {
     public String getStatus() { return status; }
     public String getDifficulty() { return difficulty; }
 
+    public void setId(Long id) { this.id = id; }
+    public void setTitle(String title) { this.title = title; }
+    public void setDescription(String description) { this.description = description; }
+    public void setExamCode(String examCode) { this.examCode = examCode; }
     public void setSubjectName(String subjectName) { this.subjectName = subjectName; }
+    public void setTotalQuestions(int totalQuestions) { this.totalQuestions = totalQuestions; }
+    public void setDurationMinutes(int durationMinutes) { this.durationMinutes = durationMinutes; }
+    public void setPassingScore(double passingScore) { this.passingScore = passingScore; }
     public void setPricingType(String pricingType) { this.pricingType = pricingType; }
     public void setPrice(Long price) { this.price = price != null ? BigDecimal.valueOf(price) : null; }
     public void setHasAccess(Boolean hasAccess) { this.hasAccess = hasAccess; }
     public void setExamMode(String examMode) { this.examMode = examMode; }
+    public void setSubjectId(Long subjectId) { this.subjectId = subjectId; }
+    public void setStatus(String status) { this.status = status; }
     public void setDifficulty(String difficulty) { this.difficulty = difficulty; }
     public List<ExamQuestion> getQuestions() { return questions; }
+    public void setQuestions(List<ExamQuestion> questions) { this.questions = questions; }
 
     public boolean isFree() {
         return pricingType == null || "FREE".equalsIgnoreCase(pricingType.trim());

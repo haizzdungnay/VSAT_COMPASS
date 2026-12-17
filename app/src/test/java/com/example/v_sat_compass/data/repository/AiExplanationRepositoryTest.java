@@ -42,15 +42,14 @@ public class AiExplanationRepositoryTest {
 
     @Test
     public void explain_success_callsOnSuccess() {
-        Call<ApiResponse<AiExplainResponse>> mockCall = mock(Call.class);
+        Call<ApiResponse<AiExplainResponse>> mockCall = mock();
         when(mockApi.explain(any(AiExplainRequest.class))).thenReturn(mockCall);
 
         String successJson = "{\"data\":{\"questionId\":101,\"explanation\":\"Step 1: calculate derivative...\",\"cached\":false}}";
         Type type = new TypeToken<ApiResponse<AiExplainResponse>>() {}.getType();
         ApiResponse<AiExplainResponse> apiResponse = gson.fromJson(successJson, type);
 
-        ArgumentCaptor<Callback<ApiResponse<AiExplainResponse>>> captor =
-                ArgumentCaptor.forClass(Callback.class);
+        ArgumentCaptor<Callback<ApiResponse<AiExplainResponse>>> captor = ArgumentCaptor.captor();
 
         AtomicReference<AiExplainResponse> successRef = new AtomicReference<>();
         AtomicReference<String> errorRef = new AtomicReference<>();
@@ -77,11 +76,10 @@ public class AiExplanationRepositoryTest {
 
     @Test
     public void explain_503NotConfigured_mapsToFriendlyMessage() {
-        Call<ApiResponse<AiExplainResponse>> mockCall = mock(Call.class);
+        Call<ApiResponse<AiExplainResponse>> mockCall = mock();
         when(mockApi.explain(any(AiExplainRequest.class))).thenReturn(mockCall);
 
-        ArgumentCaptor<Callback<ApiResponse<AiExplainResponse>>> captor =
-                ArgumentCaptor.forClass(Callback.class);
+        ArgumentCaptor<Callback<ApiResponse<AiExplainResponse>>> captor = ArgumentCaptor.captor();
 
         AtomicReference<String> errorRef = new AtomicReference<>();
 
@@ -98,8 +96,8 @@ public class AiExplanationRepositoryTest {
         verify(mockCall).enqueue(captor.capture());
         String json = "{\"error\":{\"code\":\"AI_NOT_CONFIGURED\",\"message\":\"LLM not set\"}}";
         ResponseBody errorBody = ResponseBody.create(
-                MediaType.parse("application/json"),
-                json
+                json,
+                MediaType.get("application/json")
         );
         captor.getValue().onResponse(mockCall, Response.error(503, errorBody));
 
@@ -108,11 +106,10 @@ public class AiExplanationRepositoryTest {
 
     @Test
     public void explain_networkFailure_mapsToFriendlyMessage() {
-        Call<ApiResponse<AiExplainResponse>> mockCall = mock(Call.class);
+        Call<ApiResponse<AiExplainResponse>> mockCall = mock();
         when(mockApi.explain(any(AiExplainRequest.class))).thenReturn(mockCall);
 
-        ArgumentCaptor<Callback<ApiResponse<AiExplainResponse>>> captor =
-                ArgumentCaptor.forClass(Callback.class);
+        ArgumentCaptor<Callback<ApiResponse<AiExplainResponse>>> captor = ArgumentCaptor.captor();
 
         AtomicReference<String> errorRef = new AtomicReference<>();
 
@@ -134,7 +131,7 @@ public class AiExplanationRepositoryTest {
 
     @Test
     public void explain_withMode_forwardsModeAndSummary() {
-        Call<ApiResponse<AiExplainResponse>> mockCall = mock(Call.class);
+        Call<ApiResponse<AiExplainResponse>> mockCall = mock();
         when(mockApi.explain(any(AiExplainRequest.class))).thenReturn(mockCall);
 
         ArgumentCaptor<AiExplainRequest> reqCaptor = ArgumentCaptor.forClass(AiExplainRequest.class);

@@ -6,7 +6,10 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -155,7 +158,6 @@ public final class KaTeXHelper {
                 + "</script></body></html>";
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     public static void renderOrText(WebView webView, TextView textView, String text) {
         if (textView == null) return;
         if (webView != null && containsRichText(text)) {
@@ -171,7 +173,6 @@ public final class KaTeXHelper {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     public static void renderMath(WebView webView, String rawText) {
         if (webView == null) return;
         renderMath(webView, rawText, isDarkMode(webView.getContext()));
@@ -234,5 +235,47 @@ public final class KaTeXHelper {
         tv.setLayoutParams(new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         return tv;
+    }
+
+    /**
+     * Safely stops, clears, detaches, and destroys a {@link WebView} to prevent memory leaks.
+     */
+    public static void destroyWebView(WebView webView) {
+        if (webView == null) return;
+        webView.stopLoading();
+        webView.setOnTouchListener(null);
+        webView.setWebChromeClient(null);
+        webView.setWebViewClient(new WebViewClient());
+        webView.loadUrl("about:blank");
+        webView.clearHistory();
+        webView.removeAllViews();
+        ViewParent parent = webView.getParent();
+        if (parent instanceof ViewGroup) {
+            ((ViewGroup) parent).removeView(webView);
+        }
+        webView.destroy();
+    }
+
+    /**
+     * Recursively locates and destroys all child {@link WebView} instances inside {@code container}.
+     */
+    public static void destroyChildWebViews(ViewGroup container) {
+        if (container == null) return;
+        List<WebView> found = new ArrayList<>();
+        collectWebViews(container, found);
+        for (WebView webView : found) {
+            destroyWebView(webView);
+        }
+    }
+
+    private static void collectWebViews(ViewGroup group, List<WebView> out) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof WebView) {
+                out.add((WebView) child);
+            } else if (child instanceof ViewGroup) {
+                collectWebViews((ViewGroup) child, out);
+            }
+        }
     }
 }

@@ -15,8 +15,9 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.example.v_sat_compass.data.model.admin.AdminExamSummaryResponse;
 import com.example.v_sat_compass.data.model.admin.PageResponse;
-import com.example.v_sat_compass.databinding.FragmentAdminExamListBinding;
 import com.example.v_sat_compass.data.repository.Resource;
+import com.example.v_sat_compass.databinding.FragmentAdminExamListBinding;
+import com.example.v_sat_compass.util.UiUtils;
 
 public class AdminExamListFragment extends Fragment {
 
@@ -95,12 +96,8 @@ public class AdminExamListFragment extends Fragment {
             chips[i].setOnClickListener(v -> {
                 adapter.setStatusFilter(status.isEmpty() ? null : status);
                 for (TextView chip : chips) {
-                    chip.setBackgroundResource(com.example.v_sat_compass.R.drawable.bg_chip_unselected);
-                    chip.setTextColor(requireContext().getResources()
-                            .getColor(com.example.v_sat_compass.R.color.primary));
+                    UiUtils.applyFilterChipStyle(chip, chip == v);
                 }
-                ((TextView) v).setBackgroundResource(com.example.v_sat_compass.R.drawable.bg_chip_selected);
-                ((TextView) v).setTextColor(android.graphics.Color.WHITE);
             });
         }
     }

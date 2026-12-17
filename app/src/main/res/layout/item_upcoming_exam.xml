@@ -37,7 +37,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="15/05/2024, 08:00"
-                android:textColor="#CCFFFFFF"
+                android:textColor="@color/text_on_primary_muted"
                 android:textSize="11sp" />
         </LinearLayout>
 

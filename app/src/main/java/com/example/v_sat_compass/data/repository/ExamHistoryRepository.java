@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Log;
 
 import com.example.v_sat_compass.data.model.ExamHistoryEntry;
+import com.example.v_sat_compass.util.SharedGson;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 
@@ -17,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -39,7 +41,7 @@ public class ExamHistoryRepository {
 
     // Single-thread executor đảm bảo read/write tuần tự, không race condition
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final Gson gson = new Gson();
+    private final Gson gson = SharedGson.get();
 
     // Lock object cho synchronized block bảo vệ file I/O
     private final Object fileLock = new Object();
@@ -159,7 +161,7 @@ public class ExamHistoryRepository {
             for (ExamHistoryEntry e : all) {
                 if (subject == null || subject.isEmpty()
                         || (e.getSubject() != null
-                        && e.getSubject().toLowerCase().contains(subject.toLowerCase()))) {
+                        && e.getSubject().toLowerCase(Locale.ROOT).contains(subject.toLowerCase(Locale.ROOT)))) {
                     filtered.add(e);
                 }
             }

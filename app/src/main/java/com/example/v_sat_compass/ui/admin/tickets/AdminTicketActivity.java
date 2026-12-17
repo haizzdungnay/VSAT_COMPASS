@@ -16,6 +16,7 @@ import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.model.Ticket;
 import com.example.v_sat_compass.data.repository.TicketRepository;
 import com.example.v_sat_compass.util.UiInsetsHelper;
+import com.example.v_sat_compass.util.UiUtils;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
@@ -39,7 +40,9 @@ public class AdminTicketActivity extends AppCompatActivity {
     private LinearLayout buildView() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(16), dp(16), dp(16));
+        root.setPadding(
+                UiUtils.dpToPx(this, 16), UiUtils.dpToPx(this, 16),
+                UiUtils.dpToPx(this, 16), UiUtils.dpToPx(this, 16));
         root.setBackgroundColor(ContextCompat.getColor(this, R.color.background));
 
         LinearLayout header = new LinearLayout(this);
@@ -63,7 +66,7 @@ public class AdminTicketActivity extends AppCompatActivity {
         filters.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams filterLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        filterLp.topMargin = dp(12);
+        filterLp.topMargin = UiUtils.dpToPx(this, 12);
         filters.setLayoutParams(filterLp);
         root.addView(filters);
         addFilter(filters, "Tất cả", null);
@@ -77,7 +80,7 @@ public class AdminTicketActivity extends AppCompatActivity {
         tvEmpty.setTextSize(15);
         LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        emptyLp.topMargin = dp(16);
+        emptyLp.topMargin = UiUtils.dpToPx(this, 16);
         tvEmpty.setLayoutParams(emptyLp);
         root.addView(tvEmpty);
 
@@ -86,7 +89,7 @@ public class AdminTicketActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
-        listContainer.setPadding(0, dp(12), 0, 0);
+        listContainer.setPadding(0, UiUtils.dpToPx(this, 12), 0, 0);
         scroll.addView(listContainer);
         root.addView(scroll);
         return root;
@@ -96,8 +99,9 @@ public class AdminTicketActivity extends AppCompatActivity {
         MaterialButton button = new MaterialButton(this);
         button.setText(label);
         button.setTextSize(12);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-        lp.setMargins(dp(2), 0, dp(2), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, UiUtils.dpToPx(this, 40), 1f);
+        int marginH = UiUtils.dpToPx(this, 2);
+        lp.setMargins(marginH, 0, marginH, 0);
         button.setLayoutParams(lp);
         button.setOnClickListener(v -> {
             activeStatus = status;
@@ -135,18 +139,20 @@ public class AdminTicketActivity extends AppCompatActivity {
 
     private MaterialCardView buildTicketCard(Ticket ticket) {
         MaterialCardView card = new MaterialCardView(this);
-        card.setRadius(dp(8));
-        card.setStrokeWidth(dp(1));
+        card.setRadius(UiUtils.dpToPx(this, 8));
+        card.setStrokeWidth(UiUtils.dpToPx(this, 1));
         card.setStrokeColor(ContextCompat.getColor(this, R.color.stroke_default));
         card.setCardBackgroundColor(ContextCompat.getColor(this, R.color.card_background));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardLp.bottomMargin = dp(10);
+        cardLp.bottomMargin = UiUtils.dpToPx(this, 10);
         card.setLayoutParams(cardLp);
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(14), dp(12), dp(14), dp(12));
+        int padH = UiUtils.dpToPx(this, 14);
+        int padV = UiUtils.dpToPx(this, 12);
+        content.setPadding(padH, padV, padH, padV);
         card.addView(content);
 
         TextView title = label("#" + ticket.getId() + " · " + safe(ticket.getStatus()), 15, true, R.color.primary);
@@ -178,7 +184,8 @@ public class AdminTicketActivity extends AppCompatActivity {
         note.setMinLines(2);
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(16), 0, dp(16), 0);
+        int padH = UiUtils.dpToPx(this, 16);
+        form.setPadding(padH, 0, padH, 0);
         form.addView(note);
         new AlertDialog.Builder(this)
                 .setTitle("Cập nhật ticket")
@@ -217,9 +224,5 @@ public class AdminTicketActivity extends AppCompatActivity {
 
     private String safe(String value) {
         return value != null ? value : "";
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

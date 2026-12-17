@@ -7,6 +7,7 @@ import android.util.Log;
 
 import com.example.v_sat_compass.data.model.Flashcard;
 import com.example.v_sat_compass.data.model.FlashcardProgress;
+import com.example.v_sat_compass.util.SharedGson;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 
@@ -41,13 +42,13 @@ public class FlashcardRepository {
     private final Object fileLock = new Object();
 
     private FlashcardRepository() {
-        this(Executors.newSingleThreadExecutor(), new Handler(Looper.getMainLooper()), new Gson());
+        this(Executors.newSingleThreadExecutor(), new Handler(Looper.getMainLooper()), SharedGson.get());
     }
 
     FlashcardRepository(ExecutorService executor, Handler mainHandler, Gson gson) {
         this.executor = executor;
         this.mainHandler = mainHandler;
-        this.gson = gson != null ? gson : new Gson();
+        this.gson = gson != null ? gson : SharedGson.get();
     }
 
     public static synchronized FlashcardRepository getInstance() {

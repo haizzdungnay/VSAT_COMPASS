@@ -13,28 +13,23 @@ import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
 import com.example.v_sat_compass.R;
-import com.example.v_sat_compass.data.api.AdminApi;
-import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.model.AdminStats;
-import com.example.v_sat_compass.data.model.ApiResponse;
+import com.example.v_sat_compass.data.repository.AdminDashboardRepository;
 import com.example.v_sat_compass.databinding.FragmentAdminDashboardBinding;
 import com.example.v_sat_compass.ui.admin.exam.AdminCreateExamActivity;
 import com.example.v_sat_compass.ui.admin.questions.AdminQuestionBankFragment;
 import com.example.v_sat_compass.ui.admin.tickets.AdminTicketActivity;
 import com.example.v_sat_compass.ui.collaborator.CollaboratorCreateQuestionActivity;
+import com.example.v_sat_compass.util.GreetingFormatter;
 import com.example.v_sat_compass.util.NetworkUtils;
 import com.example.v_sat_compass.util.OfflineDemoDataHelper;
+import com.example.v_sat_compass.util.UiUtils;
 import com.example.v_sat_compass.util.UserRoleHelper;
-
-import java.util.Calendar;
-
-import retrofit2.Call;
-import retrofit2.Callback;
-import retrofit2.Response;
 
 public class AdminDashboardFragment extends Fragment {
 
     private FragmentAdminDashboardBinding binding;
+    private final AdminDashboardRepository dashboardRepository = new AdminDashboardRepository();
     private View[] chartBars;
 
     @Nullable
@@ -61,14 +56,14 @@ public class AdminDashboardFragment extends Fragment {
     }
 
     private void setGreeting() {
-        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        String greeting = hour < 12 ? "Chào buổi sáng" : (hour < 18 ? "Chào buổi chiều" : "Chào buổi tối");
-        String name = UserRoleHelper.getFullName();
-        if (name.isEmpty()) name = "Admin";
-        binding.tvGreeting.setText(greeting + ", " + name + "!");
+        binding.tvGreeting.setText(
+                GreetingFormatter.buildCurrentGreeting(UserRoleHelper.getFullName(), "Admin"));
     }
 
     private void showStatsUnavailable() {
+        if (binding == null || !isAdded()) {
+            return;
+        }
         String dash = getString(R.string.admin_stats_unavailable);
         binding.tvPendingQuestions.setText(dash);
         binding.tvRevenue.setText(dash);
@@ -86,42 +81,41 @@ public class AdminDashboardFragment extends Fragment {
             }
             return;
         }
-        AdminApi api = ApiClient.getClient().create(AdminApi.class);
-        api.getDashboardStats().enqueue(new Callback<ApiResponse<AdminStats>>() {
+        dashboardRepository.loadDashboardStats(new AdminDashboardRepository.StatsCallback() {
             @Override
-            public void onResponse(Call<ApiResponse<AdminStats>> call,
-                                   Response<ApiResponse<AdminStats>> response) {
-                if (binding == null) return;
-                if (response.isSuccessful() && response.body() != null
-                        && response.body().isSuccess() && response.body().getData() != null) {
-                    bindStats(response.body().getData());
+            public void onSuccess(AdminStats stats) {
+                if (binding == null || !isAdded()) {
+                    return;
+                }
+                if (stats != null) {
+                    bindStats(stats);
                 } else {
                     showStatsUnavailable();
-                    Toast.makeText(requireContext(),
-                            getString(R.string.admin_stats_load_error),
+                    Toast.makeText(requireContext(), R.string.admin_stats_load_error,
                             Toast.LENGTH_SHORT).show();
                 }
             }
 
             @Override
-            public void onFailure(Call<ApiResponse<AdminStats>> call, Throwable t) {
-                if (binding == null) return;
+            public void onError(String message) {
+                if (binding == null || !isAdded()) {
+                    return;
+                }
                 showStatsUnavailable();
-                Toast.makeText(requireContext(),
-                        getString(R.string.admin_stats_load_error),
+                Toast.makeText(requireContext(), R.string.admin_stats_load_error,
                         Toast.LENGTH_SHORT).show();
             }
         });
     }
 
-    private void bindStats(AdminStats stats) {
+    private void bindStats(@NonNull AdminStats stats) {
         binding.tvPendingQuestions.setText(String.valueOf(stats.getPendingQuestions()));
         binding.tvRevenue.setText(formatRevenue(stats.getRevenueToday()));
         binding.tvTickets.setText(String.valueOf(stats.getErrorTickets()));
         bindChart(stats.getSessionsLast7Days());
     }
 
-    private void bindChart(int[] sessionsLast7Days) {
+    private void bindChart(@Nullable int[] sessionsLast7Days) {
         if (chartBars == null || sessionsLast7Days == null || sessionsLast7Days.length != 7) {
             binding.cardChart.setVisibility(View.GONE);
             return;
@@ -137,12 +131,13 @@ public class AdminDashboardFragment extends Fragment {
             return;
         }
         binding.cardChart.setVisibility(View.VISIBLE);
-        int maxHeightPx = (int) (110 * getResources().getDisplayMetrics().density);
+        int maxHeightPx = UiUtils.dpToPx(requireContext(), 110);
+        int minHeightPx = UiUtils.dpToPx(requireContext(), 8);
         for (int i = 0; i < chartBars.length; i++) {
             View bar = chartBars[i];
             int height = max > 0
-                    ? Math.max((int) (maxHeightPx * (sessionsLast7Days[i] / (float) max)), (int) (8 * getResources().getDisplayMetrics().density))
-                    : (int) (8 * getResources().getDisplayMetrics().density);
+                    ? Math.max((int) (maxHeightPx * (sessionsLast7Days[i] / (float) max)), minHeightPx)
+                    : minHeightPx;
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) bar.getLayoutParams();
             lp.height = height;
             bar.setLayoutParams(lp);
@@ -189,6 +184,7 @@ public class AdminDashboardFragment extends Fragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        chartBars = null;
         binding = null;
     }
 }

@@ -1,22 +1,29 @@
 package com.example.v_sat_compass.ui.exam;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
 import com.example.v_sat_compass.R;
 import com.example.v_sat_compass.data.api.ApiClient;
 import com.example.v_sat_compass.data.model.Exam;
+import com.example.v_sat_compass.data.model.enums.Difficulty;
 import com.example.v_sat_compass.data.repository.ExamRepository;
 import com.example.v_sat_compass.databinding.ActivityExamDetailBinding;
 import com.example.v_sat_compass.ui.commerce.VietQrCheckoutDialog;
 import com.example.v_sat_compass.ui.exam.session.ExamSessionActivity;
 import com.example.v_sat_compass.util.NetworkUtils;
+import com.example.v_sat_compass.util.QuestionEnumFormatter;
 import com.example.v_sat_compass.util.UiInsetsHelper;
+import com.example.v_sat_compass.util.UiUtils;
 import com.example.v_sat_compass.util.UserRoleHelper;
 
 import java.util.Locale;
@@ -40,6 +47,29 @@ public class ExamDetailActivity extends AppCompatActivity {
     private int durationMinutes;
     private final boolean backendExamContent = ApiClient.USE_BACKEND_EXAM_CONTENT;
 
+    @NonNull
+    public static Intent createIntent(@NonNull Context context, @NonNull Exam exam) {
+        Intent intent = new Intent(context, ExamDetailActivity.class);
+        intent.putExtra("exam_id", exam.getId());
+        intent.putExtra("exam_title", exam.getTitle());
+        intent.putExtra("exam_description", exam.getDescription());
+        intent.putExtra("exam_subject", exam.getSubjectName());
+        intent.putExtra("exam_difficulty", exam.getDifficulty());
+        intent.putExtra("total_questions", exam.getTotalQuestions());
+        intent.putExtra("duration_minutes", exam.getDurationMinutes());
+        intent.putExtra("exam_pricing_type", exam.getPricingType());
+        if (exam.getPrice() != null) {
+            intent.putExtra("exam_price", exam.getPrice());
+        }
+        if (exam.getHasAccess() != null) {
+            intent.putExtra("exam_has_access", exam.getHasAccess());
+        }
+        if (exam.getExamMode() != null) {
+            intent.putExtra("exam_mode", exam.getExamMode());
+        }
+        return intent;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -55,7 +85,9 @@ public class ExamDetailActivity extends AppCompatActivity {
         pricingType = getIntent().getStringExtra("exam_pricing_type");
         if (getIntent().hasExtra("exam_price")) {
             long p = getIntent().getLongExtra("exam_price", 0L);
-            if (p > 0L) price = p;
+            if (p > 0L) {
+                price = p;
+            }
         }
         if (getIntent().hasExtra("exam_has_access")) {
             hasAccess = getIntent().getBooleanExtra("exam_has_access", false);
@@ -78,7 +110,9 @@ public class ExamDetailActivity extends AppCompatActivity {
         binding.btnStartExam.setOnClickListener(v -> {
             if (!isExamAccessible()) {
                 VietQrCheckoutDialog.show(this, examId, title, pricingType, price, () -> {
-                    if (isFinishing() || isDestroyed()) return;
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
                     hasAccess = true;
                     renderExamDetail();
                     if (backendExamContent) {
@@ -89,14 +123,14 @@ public class ExamDetailActivity extends AppCompatActivity {
             }
             Intent intent = new Intent(this, ExamSessionActivity.class);
             intent.putExtra("exam_id", examId);
-            String resolvedTitle = (title != null && !title.trim().isEmpty())
+            String resolvedTitle = !UiUtils.isBlank(title)
                     ? title.trim()
                     : (subject != null ? subject : "Đề thi");
             intent.putExtra("exam_title", resolvedTitle);
             intent.putExtra("exam_subject", subject != null ? subject : "");
             intent.putExtra("duration_minutes", durationMinutes);
             intent.putExtra("total_questions", totalQuestions);
-            if (examMode != null && !examMode.trim().isEmpty()) {
+            if (!UiUtils.isBlank(examMode)) {
                 intent.putExtra("exam_mode", examMode.trim());
             }
             startActivity(intent);
@@ -110,8 +144,8 @@ public class ExamDetailActivity extends AppCompatActivity {
     }
 
     private void shareExam() {
-        String safeTitle = title != null && !title.trim().isEmpty() ? title.trim() : "Đề thi V-SAT";
-        String safeSubject = subject != null && !subject.trim().isEmpty() ? (" — Môn " + subject.trim()) : "";
+        String safeTitle = !UiUtils.isBlank(title) ? title.trim() : "Đề thi V-SAT";
+        String safeSubject = !UiUtils.isBlank(subject) ? (" — Môn " + subject.trim()) : "";
         String shareBody = "Luyện đề \"" + safeTitle + "\"" + safeSubject
                 + " (" + totalQuestions + " câu, " + durationMinutes + " phút) trên V-SAT Compass!";
         Intent sendIntent = new Intent(Intent.ACTION_SEND);
@@ -129,20 +163,26 @@ public class ExamDetailActivity extends AppCompatActivity {
         ExamRepository.getInstance().loadExamDetail(examId, new ExamRepository.ExamCallback() {
             @Override
             public void onSuccess(Exam exam) {
-                if (binding == null || isFinishing() || isDestroyed()) return;
+                if (binding == null || isFinishing() || isDestroyed()) {
+                    return;
+                }
                 applyExam(exam);
             }
 
             @Override
             public void onError(String message) {
-                if (binding == null || isFinishing() || isDestroyed()) return;
+                if (binding == null || isFinishing() || isDestroyed()) {
+                    return;
+                }
                 loadLocalFallback(message);
             }
         });
     }
 
-    private void loadLocalFallback(String message) {
-        if (binding == null || isFinishing() || isDestroyed()) return;
+    private void loadLocalFallback(@Nullable String message) {
+        if (binding == null || isFinishing() || isDestroyed()) {
+            return;
+        }
         Toast.makeText(this,
                 message != null ? message : getString(R.string.exam_offline_fallback),
                 Toast.LENGTH_SHORT).show();
@@ -154,8 +194,10 @@ public class ExamDetailActivity extends AppCompatActivity {
         }
     }
 
-    private void applyExam(Exam exam) {
-        if (exam == null) return;
+    private void applyExam(@Nullable Exam exam) {
+        if (exam == null) {
+            return;
+        }
         if (exam.getTitle() != null) title = exam.getTitle();
         if (exam.getDescription() != null) description = exam.getDescription();
         if (exam.getSubjectName() != null) subject = exam.getSubjectName();
@@ -175,7 +217,7 @@ public class ExamDetailActivity extends AppCompatActivity {
         binding.tvDuration.setText("Thời gian: " + durationMinutes + " phút");
         binding.tvQuestionCount.setText("Số câu: " + totalQuestions);
         binding.tvDifficulty.setText(getString(R.string.exam_difficulty_format, formatDifficulty(difficulty)));
-        binding.tvDescription.setText(description != null && !description.isEmpty()
+        binding.tvDescription.setText(!UiUtils.isBlank(description)
                 ? description
                 : getString(R.string.exam_description_empty));
 
@@ -195,26 +237,30 @@ public class ExamDetailActivity extends AppCompatActivity {
 
         if (accessible) {
             binding.btnStartExam.setText("Bắt đầu thi ngay");
-            binding.btnStartExam.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+            binding.btnStartExam.setBackgroundTintList(ColorStateList.valueOf(
                     ContextCompat.getColor(this, R.color.primary)));
         } else {
             binding.btnStartExam.setText("Mở khóa đề thi");
-            binding.btnStartExam.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+            binding.btnStartExam.setBackgroundTintList(ColorStateList.valueOf(
                     ContextCompat.getColor(this, R.color.warning)));
         }
     }
 
-    private String formatDifficulty(String raw) {
-        if (raw == null || raw.trim().isEmpty()) {
+    private String formatDifficulty(@Nullable String raw) {
+        if (UiUtils.isBlank(raw)) {
             return getString(R.string.exam_difficulty_default);
         }
-        switch (raw.trim().toUpperCase(Locale.ROOT)) {
-            case "EASY": return getString(R.string.cq_difficulty_easy);
-            case "MEDIUM": return getString(R.string.cq_difficulty_medium);
-            case "HARD": return getString(R.string.cq_difficulty_hard);
-            case "VERY_HARD": return getString(R.string.cq_difficulty_very_hard);
-            default: return raw.trim();
+        String trimmed = raw.trim();
+        try {
+            Difficulty parsed = Difficulty.valueOf(trimmed.toUpperCase(Locale.ROOT));
+            int labelRes = QuestionEnumFormatter.difficultyLabelRes(parsed);
+            if (labelRes != 0) {
+                return getString(labelRes);
+            }
+        } catch (IllegalArgumentException ignored) {
+            // Custom or localized difficulty label returned by backend; display verbatim.
         }
+        return trimmed;
     }
 
     private String bookmarkPrefKey() {

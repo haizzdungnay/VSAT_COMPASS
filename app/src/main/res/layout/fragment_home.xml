@@ -117,7 +117,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:text="/150"
-                                    android:textColor="#CCFFFFFF"
+                                    android:textColor="@color/text_on_primary_muted"
                                     android:textSize="15sp"
                                     android:layout_marginBottom="5dp" />
                             </LinearLayout>
@@ -129,7 +129,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="Điểm tổng quan"
-                        android:textColor="#CCFFFFFF"
+                        android:textColor="@color/text_on_primary_muted"
                         android:textSize="13sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

@@ -7,6 +7,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.v_sat_compass.R;
@@ -56,13 +57,16 @@ public class QuestionGridAdapter extends RecyclerView.Adapter<QuestionGridAdapte
 
         if (isCurrent) {
             holder.tvQuestionNum.setBackgroundResource(R.drawable.bg_question_current);
-            holder.tvQuestionNum.setTextColor(holder.itemView.getContext().getResources().getColor(R.color.primary));
+            holder.tvQuestionNum.setTextColor(ContextCompat.getColor(
+                    holder.itemView.getContext(), R.color.primary));
         } else if (isAnswered) {
             holder.tvQuestionNum.setBackgroundResource(R.drawable.bg_question_answered);
-            holder.tvQuestionNum.setTextColor(holder.itemView.getContext().getResources().getColor(R.color.white));
+            holder.tvQuestionNum.setTextColor(ContextCompat.getColor(
+                    holder.itemView.getContext(), R.color.white));
         } else {
             holder.tvQuestionNum.setBackgroundResource(R.drawable.bg_question_unanswered);
-            holder.tvQuestionNum.setTextColor(holder.itemView.getContext().getResources().getColor(R.color.text_primary));
+            holder.tvQuestionNum.setTextColor(ContextCompat.getColor(
+                    holder.itemView.getContext(), R.color.text_primary));
         }
 
         holder.ivBookmark.setVisibility(isBookmarked ? View.VISIBLE : View.GONE);

@@ -15,6 +15,7 @@ import com.example.v_sat_compass.data.model.ScoreConstants;
 import com.example.v_sat_compass.data.repository.ExamHistoryRepository;
 import com.example.v_sat_compass.databinding.ActivityProgressBinding;
 import com.example.v_sat_compass.util.UiInsetsHelper;
+import com.example.v_sat_compass.util.UiUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -37,6 +38,7 @@ public class ProgressActivity extends AppCompatActivity {
 
     private void loadProgress() {
         ExamHistoryRepository.getInstance().getAll(this, entries -> {
+            if (isFinishing() || isDestroyed() || binding == null) return;
             List<ExamHistoryEntry> sorted = new ArrayList<>(entries);
             Collections.sort(sorted, (a, b) -> Long.compare(a.getSubmittedAtMillis(), b.getSubmittedAtMillis()));
             render(sorted);
@@ -97,12 +99,12 @@ public class ProgressActivity extends AppCompatActivity {
             SubjectAggregate aggregate = entry.getValue();
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(0, dp(10), 0, dp(6));
+            row.setPadding(0, UiUtils.dpToPx(this, 10), 0, UiUtils.dpToPx(this, 6));
             binding.subjectBreakdown.addView(row);
 
             TextView title = new TextView(this);
-            title.setText(entry.getKey() + "  " + aggregate.averageScore() + "/" + ScoreConstants.VSAT_MAX_SCORE + "  "
-                    + aggregate.averageAccuracy() + "%");
+            title.setText(entry.getKey() + "  " + aggregate.averageScore() + "/"
+                    + ScoreConstants.VSAT_MAX_SCORE + "  " + aggregate.averageAccuracy() + "%");
             title.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
             title.setTextSize(14);
             title.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -112,8 +114,8 @@ public class ProgressActivity extends AppCompatActivity {
             bar.setMax(ScoreConstants.VSAT_MAX_SCORE);
             bar.setProgress(Math.min(ScoreConstants.VSAT_MAX_SCORE, aggregate.averageScore()));
             LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(8));
-            barLp.topMargin = dp(6);
+                    LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dpToPx(this, 8));
+            barLp.topMargin = UiUtils.dpToPx(this, 6);
             bar.setLayoutParams(barLp);
             row.addView(bar);
 
@@ -128,10 +130,6 @@ public class ProgressActivity extends AppCompatActivity {
     static String normalizeSubject(String subject) {
         if (subject == null || subject.trim().isEmpty()) return "General";
         return subject.trim();
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     static class SubjectAggregate {

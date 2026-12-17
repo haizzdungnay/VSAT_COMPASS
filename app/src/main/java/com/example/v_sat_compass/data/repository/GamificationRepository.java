@@ -6,6 +6,7 @@ import android.os.Looper;
 import android.util.Log;
 
 import com.example.v_sat_compass.data.model.GamificationState;
+import com.example.v_sat_compass.util.SharedGson;
 import com.google.gson.Gson;
 
 import java.io.File;
@@ -38,13 +39,13 @@ public class GamificationRepository {
     private final Object fileLock = new Object();
 
     private GamificationRepository() {
-        this(Executors.newSingleThreadExecutor(), new Handler(Looper.getMainLooper()), new Gson());
+        this(Executors.newSingleThreadExecutor(), new Handler(Looper.getMainLooper()), SharedGson.get());
     }
 
     GamificationRepository(ExecutorService executor, Handler mainHandler, Gson gson) {
         this.executor = executor;
         this.mainHandler = mainHandler;
-        this.gson = gson != null ? gson : new Gson();
+        this.gson = gson != null ? gson : SharedGson.get();
     }
 
     public static synchronized GamificationRepository getInstance() {

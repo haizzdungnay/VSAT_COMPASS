@@ -10,7 +10,6 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
@@ -20,6 +19,7 @@ import com.example.v_sat_compass.data.repository.AdminUserRepository;
 import com.example.v_sat_compass.databinding.FragmentAdminUserManagementBinding;
 import com.example.v_sat_compass.util.NetworkUtils;
 import com.example.v_sat_compass.util.OfflineDemoDataHelper;
+import com.example.v_sat_compass.util.UiUtils;
 import com.example.v_sat_compass.util.UserRoleHelper;
 
 public class AdminUserManagementFragment extends Fragment {
@@ -73,7 +73,7 @@ public class AdminUserManagementFragment extends Fragment {
         userRepository.loadUsers(activeRoleFilter, new AdminUserRepository.UsersCallback() {
             @Override
             public void onSuccess(java.util.List<UserItem> users) {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 binding.swipeRefresh.setRefreshing(false);
                 adapter.setUsers(users);
                 boolean empty = users == null || users.isEmpty();
@@ -86,7 +86,7 @@ public class AdminUserManagementFragment extends Fragment {
 
             @Override
             public void onError(String message) {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 binding.swipeRefresh.setRefreshing(false);
                 adapter.setUsers(java.util.Collections.emptyList());
                 binding.rvUsers.setVisibility(View.GONE);
@@ -157,7 +157,7 @@ public class AdminUserManagementFragment extends Fragment {
         userRepository.updateRole(user.getId(), newRole, new AdminUserRepository.VoidCallback() {
             @Override
             public void onSuccess() {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 Toast.makeText(requireContext(),
                         "Đã cập nhật quyền thành " + UserRoleHelper.getRoleDisplayName(newRole),
                         Toast.LENGTH_SHORT).show();
@@ -166,7 +166,7 @@ public class AdminUserManagementFragment extends Fragment {
 
             @Override
             public void onError(String message) {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
             }
         });
@@ -195,7 +195,7 @@ public class AdminUserManagementFragment extends Fragment {
         AdminUserRepository.VoidCallback callback = new AdminUserRepository.VoidCallback() {
             @Override
             public void onSuccess() {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 Toast.makeText(requireContext(),
                         lock ? "Đã khoá tài khoản." : "Đã mở khoá tài khoản.",
                         Toast.LENGTH_SHORT).show();
@@ -204,7 +204,7 @@ public class AdminUserManagementFragment extends Fragment {
 
             @Override
             public void onError(String message) {
-                if (binding == null) return;
+                if (binding == null || !isAdded()) return;
                 Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
             }
         };
@@ -216,12 +216,7 @@ public class AdminUserManagementFragment extends Fragment {
     }
 
     private void updateTabUI() {
-        resetTab(binding.tabAll);
-        resetTab(binding.tabSuperAdmin);
-        resetTab(binding.tabAdmin);
-        resetTab(binding.tabOther);
-        resetTab(binding.tabCollaborator);
-
+        if (binding == null || !isAdded()) return;
         TextView active;
         if ("SUPER_ADMIN".equals(activeRoleFilter))   active = binding.tabSuperAdmin;
         else if ("CONTENT_ADMIN".equals(activeRoleFilter)) active = binding.tabAdmin;
@@ -229,13 +224,11 @@ public class AdminUserManagementFragment extends Fragment {
         else if ("COLLABORATOR".equals(activeRoleFilter)) active = binding.tabCollaborator;
         else                                          active = binding.tabAll;
 
-        active.setBackgroundResource(R.drawable.bg_chip_selected);
-        active.setTextColor(ContextCompat.getColor(requireContext(), R.color.white));
-    }
-
-    private void resetTab(TextView tab) {
-        tab.setBackgroundResource(R.drawable.bg_chip_unselected);
-        tab.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary));
+        UiUtils.applyFilterChipStyle(binding.tabAll, active == binding.tabAll);
+        UiUtils.applyFilterChipStyle(binding.tabSuperAdmin, active == binding.tabSuperAdmin);
+        UiUtils.applyFilterChipStyle(binding.tabAdmin, active == binding.tabAdmin);
+        UiUtils.applyFilterChipStyle(binding.tabOther, active == binding.tabOther);
+        UiUtils.applyFilterChipStyle(binding.tabCollaborator, active == binding.tabCollaborator);
     }
 
     @Override

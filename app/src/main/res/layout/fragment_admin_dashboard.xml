@@ -45,14 +45,14 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:text="V-SAT Compass — Quản trị"
-                        android:textColor="#CCFFFFFF"
+                        android:textColor="@color/text_on_primary_muted"
                         android:textSize="12sp" />
                 </LinearLayout>
 
                 <ImageView
                     android:layout_width="40dp"
                     android:layout_height="40dp"
-                    android:src="@android:drawable/ic_menu_search"
+                    android:src="@drawable/ic_search"
                     android:tint="@color/white" />
             </LinearLayout>
         </LinearLayout>
@@ -84,7 +84,7 @@
                     <ImageView
                         android:layout_width="32dp"
                         android:layout_height="32dp"
-                        android:src="@android:drawable/ic_menu_agenda"
+                        android:src="@drawable/ic_profile_terms"
                         android:tint="@color/warning" />
 
                     <TextView
@@ -127,7 +127,7 @@
                     <ImageView
                         android:layout_width="32dp"
                         android:layout_height="32dp"
-                        android:src="@android:drawable/ic_menu_manage"
+                        android:src="@drawable/ic_admin_panel"
                         android:tint="@color/success" />
 
                     <TextView
@@ -170,7 +170,7 @@
                     <ImageView
                         android:layout_width="32dp"
                         android:layout_height="32dp"
-                        android:src="@android:drawable/ic_dialog_alert"
+                        android:src="@drawable/ic_warning_circle"
                         android:tint="@color/error" />
 
                     <TextView

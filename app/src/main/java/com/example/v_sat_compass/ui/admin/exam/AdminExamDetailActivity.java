@@ -1,6 +1,5 @@
 package com.example.v_sat_compass.ui.admin.exam;
 
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
@@ -8,13 +7,13 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.StringRes;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
@@ -137,12 +136,24 @@ public class AdminExamDetailActivity extends AppCompatActivity {
         });
 
         btnSubmitReview.setOnClickListener(v -> viewModel.submitForReview(examId));
-        btnDiscard.setOnClickListener(v -> confirmAndDiscard());
+        btnDiscard.setOnClickListener(v -> confirmAction(
+                R.string.detail_confirm_discard_title,
+                R.string.detail_confirm_discard_msg,
+                () -> viewModel.discardDraft(examId)
+        ));
         btnPublish.setOnClickListener(v -> viewModel.publishExam(examId));
-        btnReject.setOnClickListener(v -> confirmAndReject());
+        btnReject.setOnClickListener(v -> confirmAction(
+                R.string.detail_confirm_reject_title,
+                R.string.detail_confirm_reject_msg,
+                () -> viewModel.rejectReview(examId)
+        ));
         btnReturnToDraft.setOnClickListener(v -> viewModel.returnToDraft(examId));
         btnHide.setOnClickListener(v -> viewModel.hideExam(examId));
-        btnArchive.setOnClickListener(v -> confirmAndArchive());
+        btnArchive.setOnClickListener(v -> confirmAction(
+                R.string.detail_confirm_archive_title,
+                R.string.detail_confirm_archive_msg,
+                () -> viewModel.archiveExam(examId)
+        ));
 
         rvExamQuestions.setLayoutManager(new LinearLayoutManager(this));
         rvExamQuestions.setAdapter(examStructureAdapter);
@@ -330,11 +341,17 @@ public class AdminExamDetailActivity extends AppCompatActivity {
                 new AdminExamRepository.RepositoryCallback<AdminExamResponse>() {
                     @Override
                     public void onSuccess(AdminExamResponse data) {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
                         viewModel.loadDetail(examId);
                     }
 
                     @Override
                     public void onError(AdminExamRepository.AdminExamError error) {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
                         Toast.makeText(AdminExamDetailActivity.this, examErrorMessage(error),
                                 Toast.LENGTH_LONG).show();
                     }
@@ -364,29 +381,15 @@ public class AdminExamDetailActivity extends AppCompatActivity {
         viewModel.saveEdit(examId, request);
     }
 
-    private void confirmAndDiscard() {
+    private void confirmAction(
+            @StringRes int titleRes,
+            @StringRes int messageRes,
+            Runnable onConfirm
+    ) {
         new AlertDialog.Builder(this)
-                .setTitle(R.string.detail_confirm_discard_title)
-                .setMessage(R.string.detail_confirm_discard_msg)
-                .setPositiveButton(R.string.detail_confirm_yes, (d, w) -> viewModel.discardDraft(examId))
-                .setNegativeButton(R.string.detail_confirm_no, null)
-                .show();
-    }
-
-    private void confirmAndReject() {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.detail_confirm_reject_title)
-                .setMessage(R.string.detail_confirm_reject_msg)
-                .setPositiveButton(R.string.detail_confirm_yes, (d, w) -> viewModel.rejectReview(examId))
-                .setNegativeButton(R.string.detail_confirm_no, null)
-                .show();
-    }
-
-    private void confirmAndArchive() {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.detail_confirm_archive_title)
-                .setMessage(R.string.detail_confirm_archive_msg)
-                .setPositiveButton(R.string.detail_confirm_yes, (d, w) -> viewModel.archiveExam(examId))
+                .setTitle(titleRes)
+                .setMessage(messageRes)
+                .setPositiveButton(R.string.detail_confirm_yes, (d, w) -> onConfirm.run())
                 .setNegativeButton(R.string.detail_confirm_no, null)
                 .show();
     }

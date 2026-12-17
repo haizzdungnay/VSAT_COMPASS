@@ -10,6 +10,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.v_sat_compass.R;
@@ -17,6 +18,7 @@ import com.example.v_sat_compass.data.model.Exam;
 import com.google.android.material.card.MaterialCardView;
 
 import java.util.List;
+import java.util.Locale;
 
 public class SuggestionAdapter extends RecyclerView.Adapter<SuggestionAdapter.ViewHolder> {
 
@@ -45,7 +47,7 @@ public class SuggestionAdapter extends RecyclerView.Adapter<SuggestionAdapter.Vi
         Exam exam = exams.get(position);
         holder.tvTitle.setText(exam.getTitle());
         holder.tvSubject.setText(exam.getSubjectName() != null ? exam.getSubjectName() : "");
-        
+
         Context context = holder.itemView.getContext();
         holder.tvDuration.setText(context.getString(R.string.suggestion_duration_format, exam.getDurationMinutes()));
         holder.tvQuestions.setText(context.getString(R.string.suggestion_questions_format, exam.getTotalQuestions()));
@@ -54,21 +56,22 @@ public class SuggestionAdapter extends RecyclerView.Adapter<SuggestionAdapter.Vi
         holder.tvInfo.setText(exam.getDurationMinutes() + " ph • " + exam.getTotalQuestions() + " câu");
 
         String subject = exam.getSubjectName() != null ? exam.getSubjectName() : "";
-        if (subject.toLowerCase().contains("toán")) {
-            setIconBgColor(holder.layoutIcon, context.getResources().getColor(R.color.math_icon_bg));
-            holder.ivIcon.setColorFilter(context.getResources().getColor(R.color.math_icon_tint));
+        String lowerSubject = subject.toLowerCase(Locale.ROOT);
+        if (lowerSubject.contains("toán")) {
+            setIconBgColor(holder.layoutIcon, ContextCompat.getColor(context, R.color.math_icon_bg));
+            holder.ivIcon.setColorFilter(ContextCompat.getColor(context, R.color.math_icon_tint));
             holder.ivAction.setImageResource(R.drawable.ic_bookmark);
-            holder.ivAction.setColorFilter(context.getResources().getColor(R.color.math_icon_tint));
-        } else if (subject.toLowerCase().contains("anh") || subject.toLowerCase().contains("english")) {
-            setIconBgColor(holder.layoutIcon, context.getResources().getColor(R.color.english_icon_bg));
-            holder.ivIcon.setColorFilter(context.getResources().getColor(R.color.english_icon_tint));
+            holder.ivAction.setColorFilter(ContextCompat.getColor(context, R.color.math_icon_tint));
+        } else if (lowerSubject.contains("anh") || lowerSubject.contains("english")) {
+            setIconBgColor(holder.layoutIcon, ContextCompat.getColor(context, R.color.english_icon_bg));
+            holder.ivIcon.setColorFilter(ContextCompat.getColor(context, R.color.english_icon_tint));
             holder.ivAction.setImageResource(R.drawable.ic_flag);
-            holder.ivAction.setColorFilter(context.getResources().getColor(R.color.english_icon_tint));
+            holder.ivAction.setColorFilter(ContextCompat.getColor(context, R.color.english_icon_tint));
         } else {
-            setIconBgColor(holder.layoutIcon, context.getResources().getColor(R.color.background));
-            holder.ivIcon.setColorFilter(context.getResources().getColor(R.color.primary));
+            setIconBgColor(holder.layoutIcon, ContextCompat.getColor(context, R.color.background));
+            holder.ivIcon.setColorFilter(ContextCompat.getColor(context, R.color.primary));
             holder.ivAction.setImageResource(R.drawable.ic_bookmark);
-            holder.ivAction.setColorFilter(context.getResources().getColor(R.color.primary));
+            holder.ivAction.setColorFilter(ContextCompat.getColor(context, R.color.primary));
         }
 
         holder.card.setOnClickListener(v -> listener.onExamClick(exam));

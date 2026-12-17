@@ -1,10 +1,8 @@
 package com.example.v_sat_compass.ui.auth;
 
 import android.content.Intent;
-import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
-import android.util.Patterns;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -20,9 +18,10 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.example.v_sat_compass.MainActivity;
 import com.example.v_sat_compass.R;
-import com.example.v_sat_compass.data.repository.Resource;
 import com.example.v_sat_compass.databinding.ActivityLoginBinding;
+import com.example.v_sat_compass.util.AuthInputValidator;
 import com.example.v_sat_compass.util.UiInsetsHelper;
+import com.example.v_sat_compass.util.UiUtils;
 
 public class LoginActivity extends AppCompatActivity {
 
@@ -39,12 +38,9 @@ public class LoginActivity extends AppCompatActivity {
         viewModel = new ViewModelProvider(this).get(AuthViewModel.class);
 
         binding.btnLogin.setOnClickListener(v -> doLogin());
-
         binding.tvGoToRegister.setOnClickListener(v ->
                 startActivity(new Intent(this, RegisterActivity.class)));
-
         binding.tvForgotPassword.setOnClickListener(v -> showForgotPasswordStep1Dialog());
-
         binding.btnGoogleLogin.setOnClickListener(v -> handleGoogleSignInClick());
 
         if (binding.btnBack != null) {
@@ -58,14 +54,14 @@ public class LoginActivity extends AppCompatActivity {
     }
 
     private void doLogin() {
-        String email = binding.etEmail.getText() != null ? binding.etEmail.getText().toString().trim() : "";
-        String password = binding.etPassword.getText() != null ? binding.etPassword.getText().toString().trim() : "";
+        String email = UiUtils.safeText(binding.etEmail);
+        String password = UiUtils.safeText(binding.etPassword);
 
         if (email.isEmpty()) {
             Toast.makeText(this, "Vui lòng nhập địa chỉ email", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+        if (!AuthInputValidator.isValidEmail(email)) {
             Toast.makeText(this, "Địa chỉ email không hợp lệ", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -89,8 +85,9 @@ public class LoginActivity extends AppCompatActivity {
                 case ERROR:
                     binding.progressBar.setVisibility(View.GONE);
                     binding.btnLogin.setEnabled(true);
-                    String msg = resource.getMessage();
-                    if (msg == null || msg.isEmpty()) msg = "Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.";
+                    String msg = UiUtils.nonEmpty(
+                            resource.getMessage(),
+                            "Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.");
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                     break;
             }
@@ -108,34 +105,6 @@ public class LoginActivity extends AppCompatActivity {
                 .show();
     }
 
-    /**
-     * Entry point for exchanging a Google Credential Manager ID token with AUTH-1 backend.
-     */
-    void signInWithGoogleIdToken(String idToken) {
-        String deviceInfo = Build.MANUFACTURER + " " + Build.MODEL;
-        viewModel.loginWithGoogle(idToken, deviceInfo).observe(this, resource -> {
-            switch (resource.getStatus()) {
-                case LOADING:
-                    binding.progressBar.setVisibility(View.VISIBLE);
-                    binding.btnGoogleLogin.setEnabled(false);
-                    break;
-                case SUCCESS:
-                    binding.progressBar.setVisibility(View.GONE);
-                    Toast.makeText(this, "Đăng nhập Google thành công!", Toast.LENGTH_SHORT).show();
-                    startActivity(new Intent(this, MainActivity.class));
-                    finishAffinity();
-                    break;
-                case ERROR:
-                    binding.progressBar.setVisibility(View.GONE);
-                    binding.btnGoogleLogin.setEnabled(true);
-                    Toast.makeText(this,
-                            resource.getMessage() != null ? resource.getMessage() : "Đăng nhập Google thất bại",
-                            Toast.LENGTH_LONG).show();
-                    break;
-            }
-        });
-    }
-
     private void showForgotPasswordStep1Dialog() {
         LinearLayout form = buildDialogContainer();
 
@@ -143,11 +112,12 @@ public class LoginActivity extends AppCompatActivity {
         desc.setText("Bước 1/2: Nhập email đăng ký để nhận mã đặt lại mật khẩu.");
         desc.setTextSize(13);
         desc.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-        desc.setPadding(0, 0, 0, dp(10));
+        desc.setPadding(0, 0, 0, UiUtils.dpToPx(this, 10));
         form.addView(desc);
 
-        String prefillEmail = binding.etEmail.getText() != null ? binding.etEmail.getText().toString().trim() : "";
-        EditText etEmail = buildDialogInput("Email đăng ký", prefillEmail,
+        String prefillEmail = UiUtils.safeText(binding.etEmail);
+        EditText etEmail = UiUtils.createDialogInput(
+                this, "Email đăng ký", prefillEmail,
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         form.addView(etEmail);
 
@@ -160,15 +130,15 @@ public class LoginActivity extends AppCompatActivity {
                 .setView(form)
                 .setPositiveButton(R.string.auth_send_reset_code, null)
                 .setNeutralButton(R.string.auth_have_token, (d, w) -> showResetPasswordStep2Dialog(
-                        etEmail.getText().toString().trim()))
+                        UiUtils.safeText(etEmail)))
                 .setNegativeButton(R.string.btn_cancel, null)
                 .create();
 
         dialog.setOnShowListener(d -> {
             Button btnSend = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             btnSend.setOnClickListener(v -> {
-                String email = etEmail.getText().toString().trim();
-                if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                String email = UiUtils.safeText(etEmail);
+                if (!AuthInputValidator.isValidEmail(email)) {
                     etEmail.setError("Vui lòng nhập email hợp lệ");
                     return;
                 }
@@ -181,7 +151,7 @@ public class LoginActivity extends AppCompatActivity {
                         case SUCCESS:
                             progress.setVisibility(View.GONE);
                             Toast.makeText(this,
-                                    resource.getData() != null ? resource.getData() : "Đã gửi mã đặt lại mật khẩu",
+                                    UiUtils.nonEmpty(resource.getData(), "Đã gửi mã đặt lại mật khẩu"),
                                     Toast.LENGTH_LONG).show();
                             dialog.dismiss();
                             showResetPasswordStep2Dialog(email);
@@ -190,7 +160,7 @@ public class LoginActivity extends AppCompatActivity {
                             progress.setVisibility(View.GONE);
                             btnSend.setEnabled(true);
                             Toast.makeText(this,
-                                    resource.getMessage() != null ? resource.getMessage() : "Không gửi được mã đặt lại",
+                                    UiUtils.nonEmpty(resource.getMessage(), "Không gửi được mã đặt lại"),
                                     Toast.LENGTH_LONG).show();
                             break;
                     }
@@ -204,18 +174,19 @@ public class LoginActivity extends AppCompatActivity {
         LinearLayout form = buildDialogContainer();
 
         TextView desc = new TextView(this);
-        String target = (email != null && !email.isEmpty()) ? (" (" + email + ")") : "";
-        desc.setText("Bước 2/2: Nhập mã xác nhận từ email" + target + " và mật khẩu mới (tối thiểu 8 ký tự, gồm chữ và số).");
+        String target = !UiUtils.isBlank(email) ? (" (" + email + ")") : "";
+        desc.setText("Bước 2/2: Nhập mã xác nhận từ email" + target
+                + " và mật khẩu mới (tối thiểu 8 ký tự, gồm chữ và số).");
         desc.setTextSize(13);
         desc.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-        desc.setPadding(0, 0, 0, dp(10));
+        desc.setPadding(0, 0, 0, UiUtils.dpToPx(this, 10));
         form.addView(desc);
 
-        EditText etToken = buildDialogInput("Mã xác nhận (token)", "", InputType.TYPE_CLASS_TEXT);
-        EditText etNewPassword = buildDialogInput("Mật khẩu mới", "",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText etConfirm = buildDialogInput("Nhập lại mật khẩu mới", "",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        int passwordType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        EditText etToken = UiUtils.createDialogInput(
+                this, "Mã xác nhận (token)", "", InputType.TYPE_CLASS_TEXT);
+        EditText etNewPassword = UiUtils.createDialogInput(this, "Mật khẩu mới", "", passwordType);
+        EditText etConfirm = UiUtils.createDialogInput(this, "Nhập lại mật khẩu mới", "", passwordType);
         form.addView(etToken);
         form.addView(etNewPassword);
         form.addView(etConfirm);
@@ -234,14 +205,14 @@ public class LoginActivity extends AppCompatActivity {
         dialog.setOnShowListener(d -> {
             Button btnConfirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             btnConfirm.setOnClickListener(v -> {
-                String token = etToken.getText().toString().trim();
+                String token = UiUtils.safeText(etToken);
                 String newPass = etNewPassword.getText().toString();
                 String confirm = etConfirm.getText().toString();
                 if (token.isEmpty()) {
                     etToken.setError("Vui lòng nhập mã xác nhận");
                     return;
                 }
-                if (newPass.length() < 8 || !newPass.matches(".*[A-Za-z].*") || !newPass.matches(".*\\d.*")) {
+                if (!AuthInputValidator.isValidPassword(newPass)) {
                     etNewPassword.setError("Mật khẩu tối thiểu 8 ký tự, gồm cả chữ và số");
                     return;
                 }
@@ -258,7 +229,7 @@ public class LoginActivity extends AppCompatActivity {
                         case SUCCESS:
                             progress.setVisibility(View.GONE);
                             Toast.makeText(this,
-                                    resource.getData() != null ? resource.getData() : "Đặt lại mật khẩu thành công",
+                                    UiUtils.nonEmpty(resource.getData(), "Đặt lại mật khẩu thành công"),
                                     Toast.LENGTH_LONG).show();
                             dialog.dismiss();
                             break;
@@ -266,7 +237,7 @@ public class LoginActivity extends AppCompatActivity {
                             progress.setVisibility(View.GONE);
                             btnConfirm.setEnabled(true);
                             Toast.makeText(this,
-                                    resource.getMessage() != null ? resource.getMessage() : "Đặt lại mật khẩu thất bại",
+                                    UiUtils.nonEmpty(resource.getMessage(), "Đặt lại mật khẩu thất bại"),
                                     Toast.LENGTH_LONG).show();
                             break;
                     }
@@ -279,24 +250,8 @@ public class LoginActivity extends AppCompatActivity {
     private LinearLayout buildDialogContainer() {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(20), dp(12), dp(20), 0);
+        int padH = UiUtils.dpToPx(this, 20);
+        form.setPadding(padH, UiUtils.dpToPx(this, 12), padH, 0);
         return form;
-    }
-
-    private EditText buildDialogInput(String hint, String value, int inputType) {
-        EditText input = new EditText(this);
-        input.setHint(hint);
-        input.setText(value != null ? value : "");
-        input.setSingleLine(true);
-        input.setInputType(inputType);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
-        input.setLayoutParams(lp);
-        return input;
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }
