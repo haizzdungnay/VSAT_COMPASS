@@ -267,26 +267,33 @@ async function runCheck() {
         setter.call(el, val);
         el.dispatchEvent(new Event('input', { bubbles: true }));
       };
-      setVal('input[type="email"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.email)});
-      setVal('input[type="password"]', ${JSON.stringify(STANDARD_ACCOUNTS.CONTENT_ADMIN.password)});
+      setVal('input[type="email"]', ${JSON.stringify(STANDARD_ACCOUNTS.STUDENT.email)});
+      setVal('input[type="password"]', ${JSON.stringify(STANDARD_ACCOUNTS.STUDENT.password)});
     })()`);
 
     await new Promise(r => setTimeout(r, 150));
     await browser.click('button[type="submit"]');
 
-    await browser.waitForSelector('aside nav button', 10000);
+    const deadline = Date.now() + 15000;
+    let bodyText = '';
+    while (Date.now() < deadline) {
+      const state = await browser.evaluate(`({
+        path: window.location.pathname,
+        text: document.body ? document.body.innerText : ''
+      })`);
+      bodyText = state?.text || '';
+      if (
+        state?.path?.startsWith('/student/lobby') &&
+        (bodyText.includes('Cổng Thi') || bodyText.includes('Khảo Sát Năng Lực') || bodyText.includes('CBT')) &&
+        (bodyText.includes('Dự đoán Trúng tuyển Đại học') || bodyText.includes('Admission'))
+      ) {
+        break;
+      }
+      await new Promise(r => setTimeout(r, 250));
+    }
 
-    await browser.evaluate(`(() => {
-      const buttons = Array.from(document.querySelectorAll('aside nav button'));
-      const cbtBtn = buttons.find(b => b.innerText.includes('Cổng thi trực tuyến') || b.innerText.includes('CBT'));
-      if (cbtBtn) cbtBtn.click();
-    })()`);
-
-    await new Promise(r => setTimeout(r, 1500));
-
-    const bodyText = await browser.evaluate('document.body.innerText');
     if (!bodyText.includes('Cổng Thi') && !bodyText.includes('Khảo Sát Năng Lực') && !bodyText.includes('CBT')) {
-      fail('CBT Lobby page content not detected after clicking CBT tab');
+      fail('CBT Lobby page content not detected after login redirect to /student/lobby');
     }
 
     if (!bodyText.includes('Dự đoán Trúng tuyển Đại học') && !bodyText.includes('Admission')) {

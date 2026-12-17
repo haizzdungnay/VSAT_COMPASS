@@ -54,7 +54,7 @@ RESTART_COOLDOWN_SECONDS="${RESTART_COOLDOWN_SECONDS:-900}"
 TG_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
 TG_CHAT="${TELEGRAM_CHAT_ID:-}"
 
-mkdir -p -m 700 "$STATE_DIR"
+mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
 
 # Prevent overlapping cron executions

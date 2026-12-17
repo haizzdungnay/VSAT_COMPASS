@@ -70,11 +70,13 @@ send_telegram() {
   fi
 }
 
+# shellcheck disable=SC2329
 cleanup_tmp() {
   rm -f "$BACKUP_TMPPATH" "$MEDIA_TMPPATH" "${BACKUP_FILEPATH}.age.tmp" "${BACKUP_FILEPATH}.gpg.tmp" \
     "${MEDIA_FILEPATH}.age.tmp" "${MEDIA_FILEPATH}.gpg.tmp" 2>/dev/null || true
 }
 
+# shellcheck disable=SC2329
 handle_error() {
   local line_no=$1
   cleanup_tmp
@@ -147,7 +149,7 @@ archive_media_artifact() {
   fi
 }
 
-mkdir -p -m 700 "$BACKUP_DIR"
+mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 
 echo "============================================================"
