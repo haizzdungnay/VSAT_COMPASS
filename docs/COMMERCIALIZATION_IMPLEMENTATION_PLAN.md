@@ -1,8 +1,8 @@
 # KẾ HOẠCH TRIỂN KHAI THƯƠNG MẠI HÓA THỰC TẾ (COMMERCIALIZATION IMPLEMENTATION PLAN)
 ## V-SAT COMPASS: TỪ MVP KỸ THUẬT ĐẾN SẢN PHẨM THƯƠNG MẠI HOÀN CHỈNH
 
-> **Trạng thái:** `ĐÃ HOÀN THÀNH PHASE 1 (SEC-1..SEC-6) + MON-1, MON-2, AUTH-1, MEDIA-1 — Tiếp theo: WEB-1`  
-> **Baseline hiện tại:** Backend & Web `v1.3.0+` (commit `197c808`, Flyway `V0..V20`) | Android `v0.5.0` (`versionCode = 5`)  
+> **Trạng thái:** `ĐÃ HOÀN THÀNH GATE 1 (SEC-1..SEC-6) + GATE 2 (MON-1, MON-2, AUTH-1, MEDIA-1, WEB-1) + OPS-2 Hardening + Audit Logs + Leaderboard Anti-Farm + Android MOB-1 Core`  
+> **Baseline hiện tại:** Backend & Web (git tag `v1.4.0`, manifest `1.3.0`, Flyway `V0..V25`, 585 Backend unit tests + 8 CI PG/Redis integration tests, 52 Web Vitest/RTL tests) | Android `v1.0.0` (`versionCode = 6`, `applicationId = vn.vsatcompass.app`, 320 unit tests)  
 > **Mục tiêu đích:** Đưa V-SAT Compass từ MVP/Prototype kỹ thuật lên sản phẩm thương mại an toàn, thu phí được, tuân thủ chính sách Google Play & pháp lý Việt Nam, vận hành ổn định ở quy mô 200–500 người dùng đồng thời (CCU).
 
 ---
@@ -210,7 +210,7 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
      - Khi thí sinh bấm phát và `POST /sessions/{id}/audio-plays` thành công, server trả về **Presigned URL ngắn hạn** (TTL 2–3 phút) hoặc stream qua proxy kiểm soát lượt phát.
 - **Tiêu chí nghiệm thu:** Upload ảnh đề toán & file nghe `.mp3` > 2MB thành công từ Web Admin; import `.xlsx` 5MB không bị lỗi 1MB limit; audio đề thi không truy cập được trực tiếp bằng link tĩnh ngoài phiên thi hợp lệ.
 
-### `WEB-1`: Hoàn thiện Web Admin & Student CBT (Responsive + Chống Mock Data) [ ]
+### `WEB-1`: Hoàn thiện Web Admin & Student CBT (Responsive + Chống Mock Data) [x]
 - **Vấn đề thực tế:** Web chưa có URL router (`App.tsx` dùng state nên F5 mất trang); `Dashboard/index.tsx` hiển thị KPI giả (`questions.length * 15`, `"12,850"`) và link sai `'student-cbt'` thay vì `'student-lobby'`; `Settings/index.tsx` bấm Lưu không gọi API; `Header.tsx` hardcode `'Ths. Nguyễn Văn An'`, `'Backend: Online'`; layout khóa cứng `pl-[260px]` hỏng trên mobile; `api.ts` chứa hàng trăm dòng mock fallback âm thầm trả dữ liệu giả khi API lỗi; chưa có Landing Page, Bảng giá, Đăng ký, Pháp lý, ErrorBoundary hay unit test runner.
 - **Công việc cần làm:**
   1. **Routing & Kiến trúc:** Cài `react-router-dom`, chuẩn hóa routes (`/`, `/pricing`, `/login`, `/register`, `/forgot-password`, `/privacy`, `/terms`, `/student/*`, `/admin/*`), thêm React `ErrorBoundary` toàn cục và trang 404.
@@ -224,7 +224,7 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
   5. **Automated Frontend Tests:** Cài `vitest` + `@testing-library/react`, chuyển `MathView.test.ts` và `reviewQueue.test.ts` vào `npm test`, thêm test cho luồng Login, Logout và StudentCBT. Chuyển `@types/katex` sang `devDependencies`.
 - **Tiêu chí nghiệm thu:** Chạy `npm test`, `npm run lint`, `npm run build` đều PASS; F5 trên mọi trang giữ nguyên route; kiểm tra trên viewport iPhone (390x844) làm bài thi trọn vẹn không vỡ layout; ngắt kết nối API hiện thông báo lỗi rõ ràng thay vì dữ liệu mock.
 
-### `MOB-1`: Google Play Store Compliance & Hoàn thiện Android App [ ]
+### `MOB-1`: Google Play Store Compliance & Hoàn thiện Android App [~] *(Đã xong phần code lõi: `applicationId = vn.vsatcompass.app`, Dark Mode + KaTeX động, Edge-to-Edge API 36, Delete Account, Privacy/ToS NĐ 13, Auth/Commerce VietQR, chuẩn hóa tiếng Việt; còn tách flavor `student` & CI `bundleRelease` `.aab` ký số khi chuẩn bị nộp Store)*
 - **Vấn đề thực tế:** `applicationId` là `com.example.v_sat_compass` (Google Play cấm tuyệt đối); thiếu Privacy Policy/ToS trong app; `proguard-rules.pro:17` comment `SourceFile,LineNumberTable`; chưa có CI build `.aab`; `values-night/themes.xml` để trống và `KaTeXHelper.java` hardcode màu chữ `#212121`; `EdgeToEdge` chưa xử lý cho `targetSdk = 36`; Admin screens đóng gói chung vào app học sinh; nhiều chuỗi tiếng Việt không dấu & tính năng stub (Share, Bookmark).
 - **Công việc cần làm:**
   1. **Đổi Package / Application ID:** Đổi `applicationId` (và `namespace` nếu cần) trong `app/build.gradle.kts` sang định danh thương mại chính thức (ví dụ `vn.vsatcompass.app`); cập nhật `app/proguard-rules.pro` (dòng 30, 38) và bỏ comment `-keepattributes SourceFile,LineNumberTable`. Nâng `versionName = "1.0.0"`.
@@ -247,7 +247,7 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
   2. Đăng ký tên miền chính thức (ví dụ `vsatcompass.vn`, `api.vsatcompass.vn`), cấu hình DNS qua **Cloudflare** (bật SSL Full Strict, WAF cơ bản, DDoS protection, caching static assets).
   3. Cập nhật `BASE_URL_CLOUD` trong `app/build.gradle.kts` sang domain chính thức (xóa private LAN IP `192.168.1.240` khỏi release `BuildConfig`).
 
-### `OPS-2`: Hardening Docker Compose, Nginx, CI/CD & Backup [ ]
+### `OPS-2`: Hardening Docker Compose, Nginx, CI/CD & Backup [x] *(Đã hoàn thành: `docker-compose.prod.yml` bắt buộc secrets & Redis `--requirepass`, non-root API & `nginx-unprivileged` + `nginx-security-headers.conf` CSP/proxy + `/healthz`, `backup-db.sh` hỗ trợ `age`/`gpg` + `mediadata` + `load_env_file`, `health-monitor.sh` `flock` + cooldown, CI chạy Postgres 17 + Redis 7 IT + `bootJar` + `shellcheck` + `nginx -t`)*
 - **Vấn đề thực tế:**
   - `docker-compose.prod.yml` chứa fallback `change_me_in_production` và `JWT_SECRET` cứng; Redis không có mật khẩu; chỉ Redis có resource limit; `web` dùng `dockerfile_inline` ghi đè mất `web-admin/nginx-spa.conf` (mất toàn bộ security headers & thiếu `/api/v1` proxy), đồng thời mở port `0.0.0.0:8088` và không có `healthcheck`.
   - `VSAT/vsat-compass-api/Dockerfile` & `web-admin/Dockerfile` chạy bằng user `root`; Java version lệch giữa Java 17 (`ci.yml`, `Dockerfile`) và Java 21 (`auto-acceptance.yml`).
@@ -267,14 +267,14 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
      - Trong `backup-db.sh`: mã hóa bản dump bằng `age` hoặc `gpg` trước khi `rclone copy` lên cloud; kiểm tra `gzip -t` và định kỳ chạy diễn tập restore sang DB test để xác nhận backup đọc được.
      - Trong `health-monitor.sh`: kiểm tra đủ `vsat-postgres`, `vsat-redis`, `vsat-api`, `vsat-web`; thêm cơ chế cooldown/max-retries tránh restart loop; bỏ ghi file cố định ở `/tmp/`.
 
-### `OPS-3`: Observability, Audit Trail & Error Tracking [ ]
+### `OPS-3`: Observability, Audit Trail & Error Tracking [~] *(Đã hoàn thành `AuditLogService` ghi thực vào `audit_logs` + `GET /admin/audit-logs` & giao diện Web Admin `SUPER_ADMIN`; còn tích hợp Sentry, Crashlytics & Prometheus/Grafana khi lên VPS production)*
 - **Vấn đề thực tế:** Chưa có Sentry/Crashlytics (Web & Android), chưa có APM/Prometheus metrics, log API dạng plain-text không có `requestId`, và bảng `audit_logs` trong DB chưa được ghi dữ liệu.
 - **Công việc cần làm:**
   1. **Error Tracking & Crash Reporting:** Tích hợp **Sentry** cho Backend Spring Boot + Web React (kèm upload source maps để đọc stack trace thật) và **Firebase Crashlytics + Analytics + FCM** cho Android.
   2. **Structured Logging & Metrics:** Cấu hình Logback xuất JSON (hoặc pattern có `MDC requestId`, `userId`) cho API; bật `micrometer-registry-prometheus` + `spring-boot-starter-actuator` (chỉ mở `/actuator/prometheus` trong mạng nội bộ cho Prometheus/Grafana thu thập JVM heap, Hikari pool, HTTP latency, Redis hit ratio).
   3. **Ghi `audit_logs` thật:** Bổ sung `AuditLogService` ghi lại mọi hành động nhạy cảm: đăng nhập Admin thất bại/thành công, khóa/mở khóa/đổi role user, duyệt/gỡ/publish đề thi, cấp quyền thanh toán thủ công, xuất danh sách phiên thi.
 
-### `OPS-4`: Performance, Concurrency & Load Testing [ ]
+### `OPS-4`: Performance, Concurrency & Load Testing [~] *(Đã hoàn thành chống farm điểm Leaderboard ở tầng DB + loại bỏ N+1 hot-path + `publicExamBundle` Redis cache & `transactionAware()`; còn chạy k6 load test 200–500 CCU trên môi trường Staging/VPS)*
 - **Vấn đề thực tế:** `LeaderboardServiceImpl.java` (dòng 70) và `ExamSessionRepository.java` (dòng 68–77) quét toàn bộ phiên nộp bài của mọi user (cho phép thi lại 1 đề để farm điểm), nạp toàn bộ user vào RAM để sort; Hikari pool mặc định 5 connections không đủ tải cao.
 - **Công việc cần làm:**
   1. Sửa logic `LeaderboardServiceImpl`: chỉ lấy **điểm cao nhất (hoặc lần thi đầu tiên) cho mỗi cặp `(user_id, exam_id)`** bằng native/JPQL query có `LIMIT/OFFSET` ở tầng DB và cache trên Redis (TTL 5–15 phút).
@@ -339,7 +339,8 @@ Phase 4: Nội dung chuẩn, Pháp lý & Go-Live (Tuần 8–10) ──▶ [GATE
 - [x] Giao dịch thanh toán thành công tự động mở khóa gói/đề (`user_exam_access`) an toàn & idempotent (`MON-1`, `MON-2`).
 - [x] Có đầy đủ Quên mật khẩu, Xác thực email, Đăng nhập Google và Xóa tài khoản (`AUTH-1`).
 - [x] Ảnh và audio lưu trên Object Storage với signed URL / bảo vệ lượt nghe (`MEDIA-1`).
-- [ ] Web Student CBT responsive tốt trên điện thoại iOS/Android; bỏ toàn bộ KPI giả và fallback mock im lặng (`WEB-1`).
+- [x] Web Student CBT responsive tốt trên điện thoại iOS/Android; bỏ toàn bộ KPI giả và fallback mock im lặng (`WEB-1`).
+- [x] Đầy đủ Public/Legal (`/`, `/pricing`, `/privacy`, `/terms`), Commercial Auth UI, VietQR Checkout + Polling, Admin Packages / Transactions / Audit Logs & Vitest/RTL test suite (`MON-1`, `MON-2`, `AUTH-1`, `WEB-1`).
 
 #### Gate 3 & 4 — Đủ điều kiện Public Launch & Google Play (Hoàn thành Phase 3 & 4)
 - [ ] Chuyển khỏi Render/Neon Free Tier; Docker/Nginx có security headers chuẩn; backup DB được mã hóa và đã test khôi phục thành công (`OPS-1`, `OPS-2`).

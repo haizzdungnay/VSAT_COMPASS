@@ -35,6 +35,33 @@ function startMockApiServer() {
     const url = new URL(req.url, `http://127.0.0.1:${MOCK_API_PORT}`);
     const path = url.pathname;
 
+    if (path === '/api/v1/auth/me' && req.method === 'GET') {
+      res.writeHead(200);
+      res.end(JSON.stringify({
+        success: true,
+        data: {
+          id: 1,
+          email: 'admin@vsat.vn',
+          fullName: 'Super Admin',
+          role: 'SUPER_ADMIN',
+          emailVerified: true
+        }
+      }));
+      return;
+    }
+
+    if (path === '/api/v1/actuator/health' && req.method === 'GET') {
+      res.writeHead(200);
+      res.end(JSON.stringify({ status: 'UP' }));
+      return;
+    }
+
+    if (path.match(/^\/api\/v1\/subjects\/\d+\/topics$/) && req.method === 'GET') {
+      res.writeHead(200);
+      res.end(JSON.stringify({ success: true, data: [] }));
+      return;
+    }
+
     if (path === '/api/v1/subjects' && req.method === 'GET') {
       res.writeHead(200);
       res.end(JSON.stringify({
@@ -216,6 +243,18 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
+async function waitForCondition(pageInstance, expression, timeoutMs = 8000, label = 'condition') {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const ok = await pageInstance.evaluate(expression);
+      if (ok) return true;
+    } catch {}
+    await new Promise(r => setTimeout(r, 200));
+  }
+  throw new Error(`Timeout waiting for ${label}`);
+}
+
 const results = [];
 let server = null;
 let vite = null;
@@ -229,8 +268,15 @@ try {
 
   await page.navigate(vite.url);
   await page.evaluate(`(() => {
-    localStorage.setItem('vsat_web_role', 'ADMIN');
-    localStorage.setItem('vsat_admin_access_token', 'mock_admin_jwt');
+    localStorage.setItem('vsat_access_token', 'mock_admin_jwt');
+    localStorage.setItem('vsat_refresh_token', 'mock_admin_refresh');
+    localStorage.setItem('vsat_auth_user', JSON.stringify({
+      id: 1,
+      email: 'admin@vsat.vn',
+      fullName: 'Super Admin',
+      role: 'SUPER_ADMIN',
+      emailVerified: true
+    }));
   })()`);
   await page.navigate(vite.url);
   await page.waitForSelector('aside nav button', 12000);
@@ -254,7 +300,12 @@ try {
     const nextBtn = btns.find(b => b.innerText.includes('Tiếp tục'));
     if (nextBtn) nextBtn.click();
   })()`);
-  await new Promise(r => setTimeout(r, 600));
+  await waitForCondition(
+    page,
+    `document.body.innerText.includes('Phần I: Đúng / Sai (TRUE_FALSE)')`,
+    8000,
+    'ExamWizard Step 2 part labels'
+  );
   const step2Text = await page.evaluate(`document.body.innerText`);
   const idxPart1 = step2Text.indexOf('Phần I: Đúng / Sai (TRUE_FALSE)');
   const idxPart2 = step2Text.indexOf('Phần II: Trắc nghiệm 4 lựa chọn (SINGLE_CHOICE)');
@@ -308,7 +359,12 @@ try {
     const previewBtn = btns.find(b => b.innerText.includes('Kiểm tra trước dữ liệu'));
     if (previewBtn) previewBtn.click();
   })()`);
-  await new Promise(r => setTimeout(r, 700));
+  await waitForCondition(
+    page,
+    `document.body.innerText.includes('Đã xảy ra lỗi')`,
+    8000,
+    'Import HTTP 500 error alert'
+  );
   const importText = await page.evaluate(`document.body.innerText`);
   assert(importText.includes('Đã xảy ra lỗi') && importText.includes('Lỗi máy chủ giả lập 500'),
     'VF-D07: Import HTTP 500 error message must be rendered');
@@ -318,20 +374,69 @@ try {
 
   // 5. VF-E05: Delete in-use blueprint HTTP 409 displays error & keeps blueprint
   await page.switchTab('blueprints');
-  await page.waitForSelector('h1', 8000);
-  await new Promise(r => setTimeout(r, 500));
-  await page.evaluate(`(() => {
+  await waitForCondition(
+    page,
+    `(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find(b => b.innerText.includes('Chỉnh sửa ma trận'));
+      return Boolean(btn && !btn.disabled && document.body.innerText.includes('VSAT_2026_BP_MATH'));
+    })()`,
+    10000,
+    'Blueprints page loaded with edit button enabled'
+  );
+  const clickedEdit = await page.evaluate(`(() => {
     const btns = Array.from(document.querySelectorAll('button'));
     const editBtn = btns.find(b => b.innerText.includes('Chỉnh sửa ma trận'));
-    if (editBtn) editBtn.click();
+    if (!editBtn) return false;
+    editBtn.click();
+    return true;
   })()`);
-  await new Promise(r => setTimeout(r, 400));
-  await page.evaluate(`(() => {
+  assert(clickedEdit, 'VF-E05: Could not find "Chỉnh sửa ma trận" button');
+
+  await waitForCondition(
+    page,
+    `Array.from(document.querySelectorAll('button')).some(b => b.innerText.includes('Xóa ma trận này'))`,
+    8000,
+    'Blueprint edit modal with delete button'
+  );
+  const clickedDelete = await page.evaluate(`(() => {
     const btns = Array.from(document.querySelectorAll('button'));
     const delBtn = btns.find(b => b.innerText.includes('Xóa ma trận này'));
-    if (delBtn) delBtn.click();
+    if (!delBtn) return false;
+    delBtn.click();
+    return true;
   })()`);
-  await new Promise(r => setTimeout(r, 700));
+  assert(clickedDelete, 'VF-E05: Could not find "Xóa ma trận này" button');
+
+  // Wait for custom React confirmation dialog ([role="dialog"]) and click "Xóa ma trận"
+  await waitForCondition(
+    page,
+    `Array.from(document.querySelectorAll('[role="dialog"]')).some(dialog =>
+      Array.from(dialog.querySelectorAll('button')).some(b => b.innerText.trim() === 'Xóa ma trận')
+    )`,
+    8000,
+    'Custom confirmation dialog for blueprint deletion'
+  );
+  const clickedConfirm = await page.evaluate(`(() => {
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+    for (const dialog of dialogs) {
+      const confirmBtn = Array.from(dialog.querySelectorAll('button')).find(
+        b => b.innerText.trim() === 'Xóa ma trận'
+      );
+      if (confirmBtn) {
+        confirmBtn.click();
+        return true;
+      }
+    }
+    return false;
+  })()`);
+  assert(clickedConfirm, 'VF-E05: Could not click "Xóa ma trận" inside confirmation dialog');
+
+  await waitForCondition(
+    page,
+    `document.body.innerText.includes('Không thể xóa ma trận đang được sử dụng bởi đề thi')`,
+    8000,
+    'HTTP 409 conflict message after confirming blueprint deletion'
+  );
   const bpText = await page.evaluate(`document.body.innerText`);
   assert(bpText.includes('Không thể xóa ma trận đang được sử dụng bởi đề thi'),
     'VF-E05: 409 Conflict message must appear in modal');

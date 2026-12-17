@@ -4,4 +4,7 @@ if (-not (Test-Path $adb)) {
 }
 
 & $adb reverse tcp:18080 tcp:18080
-& $adb shell monkey -p com.example.v_sat_compass -c android.intent.category.LAUNCHER 1
+& $adb shell am start -n vn.vsatcompass.app/com.example.v_sat_compass.ui.SplashActivity
+if ($LASTEXITCODE -ne 0) {
+    & $adb shell monkey -p vn.vsatcompass.app -c android.intent.category.LAUNCHER 1
+}

@@ -250,7 +250,7 @@ async function runCheck() {
       } catch {}
     };
 
-    await browser.navigate(targetWebUrl);
+    await browser.navigate(new URL('/login', targetWebUrl).toString());
 
     await browser.evaluate(`(() => {
       window.__pageErrors = [];

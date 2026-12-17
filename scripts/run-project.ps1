@@ -101,7 +101,7 @@ Write-Host "Thiet lap adb reverse tcp:18080 tcp:18080..." -ForegroundColor Cyan
 & $adbPath reverse tcp:18080 tcp:18080 | Out-Null
 
 Write-Host "=== 3. Mo App V-SAT Compass tren may ao ===" -ForegroundColor Cyan
-$launcherActivity = "com.example.v_sat_compass/.ui.SplashActivity"
+$launcherActivity = "vn.vsatcompass.app/com.example.v_sat_compass.ui.SplashActivity"
 & $adbPath shell am start -n $launcherActivity | Out-Null
 
 Write-Host "=== 4. Kiem tra va khoi dong Web Admin (Vite: 5173) ===" -ForegroundColor Cyan
@@ -138,5 +138,5 @@ Write-Host "=== DA KHOI DONG THANH CONG TOAN BO PROJECT! ===" -ForegroundColor G
 Write-Host "  - PostgreSQL: localhost:5432 (container: vsat-pg)"
 Write-Host "  - Spring Boot API: localhost:18080 (container: vsat-api)"
 Write-Host "  - Android Emulator: $AvdName (adb reverse port 18080)"
-Write-Host "  - Mobile App: com.example.v_sat_compass"
+Write-Host "  - Mobile App: vn.vsatcompass.app"
 Write-Host "  - Web Admin Portal: http://localhost:5173"

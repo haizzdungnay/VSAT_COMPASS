@@ -23,7 +23,7 @@ async function getSharedBrowserContext() {
   if (!sharedPage) {
     const page = await launchBrowser();
     try {
-      await page.navigate(sharedVite.url);
+      await page.navigate(new URL('/login', sharedVite.url).toString());
       await page.waitForSelector('input[type="email"]', 10000);
       await page.evaluate(`(() => {
         const setVal = (sel, val) => {

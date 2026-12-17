@@ -426,7 +426,10 @@ export async function bootstrapDatabase() {
     'VSAT/vsat-compass-api/src/main/resources/db/migration/V19__release_policy_and_session_variant.sql',
     'VSAT/vsat-compass-api/src/main/resources/db/migration/V20__harden_exam_sessions.sql',
     'VSAT/vsat-compass-api/src/main/resources/db/migration/V21__commerce_entitlements_and_vietqr_prep.sql',
-    'VSAT/vsat-compass-api/src/main/resources/db/migration/V22__commercial_auth_lifecycle.sql'
+    'VSAT/vsat-compass-api/src/main/resources/db/migration/V22__commercial_auth_lifecycle.sql',
+    'VSAT/vsat-compass-api/src/main/resources/db/migration/V23__media_object_storage_and_protected_audio.sql',
+    'VSAT/vsat-compass-api/src/main/resources/db/migration/V24__audit_logs_and_commerce_hardening.sql',
+    'VSAT/vsat-compass-api/src/main/resources/db/migration/V25__payment_webhook_events.sql'
   ];
 
   for (const mig of migrations) {

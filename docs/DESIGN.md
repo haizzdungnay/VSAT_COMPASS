@@ -1,46 +1,46 @@
 ---
 colors:
   brand:
-    primary: "#4A3ABA"
-    primary_dark: "#352A8A"
-    primary_light: "#7C6BD9"
-    accent: "#6C5CE7"
+    primary: "#1B3A6B"
+    primary_dark: "#12284B"
+    primary_light: "#3B66A8"
+    accent: "#0F766E"
   gradient:
-    start: "#4A3ABA"
-    end: "#7C5BF0"
+    start: "#1B3A6B"
+    end: "#244985"
     angle: 135
   text:
-    primary: "#1A1A2E"
-    secondary: "#757575"
-    hint: "#B0B0B0"
+    primary: "#111827"
+    secondary: "#4B5563"
+    hint: "#6B7280"
     on_primary: "#FFFFFF"
   background:
-    default: "#F5F5FA"
+    default: "#F6F7F9"
     card: "#FFFFFF"
     surface: "#FFFFFF"
   semantic:
-    error: "#D32F2F"
-    success: "#27AE60"
-    warning: "#F39C12"
-    info: "#2196F3"
+    error: "#B91C1C"
+    success: "#15803D"
+    warning: "#D97706"
+    info: "#0369A1"
   exam_states:
-    answered: "#27AE60"
-    unanswered: "#B0B0B0"
-    current: "#4A3ABA"
-    bookmarked: "#F39C12"
-    selected_bg: "#E8E3FF"
-    correct_bg: "#D5F5E3"
-    wrong_bg: "#FDE8E8"
+    answered: "#15803D"
+    unanswered: "#94A3B8"
+    current: "#1B3A6B"
+    bookmarked: "#D97706"
+    selected_bg: "#E6EEF8"
+    correct_bg: "#DCFCE7"
+    wrong_bg: "#FEE2E2"
   navigation:
-    selected: "#4A3ABA"
-    unselected: "#9E9E9E"
+    selected: "#1B3A6B"
+    unselected: "#64748B"
   progress:
-    green: "#27AE60"
-    orange: "#F39C12"
-    red: "#E74C3C"
-    blue: "#3498DB"
-    purple: "#4A3ABA"
-    track: "#E0E0E0"
+    green: "#15803D"
+    orange: "#D97706"
+    red: "#B91C1C"
+    blue: "#0369A1"
+    purple: "#1B3A6B"
+    track: "#E2E8F0"
 
 typography:
   scale:
@@ -154,7 +154,7 @@ theme:
 
 ## Brand Identity
 
-**VSAT Compass** là ứng dụng thi thử và luyện tập cho học sinh. Identity dựa trên màu **tím/indigo chuyên nghiệp** (#4A3ABA) — truyền đạt uy tín học thuật và sự tập trung.
+**VSAT Compass** là ứng dụng thi thử và luyện tập cho học sinh. Identity dựa trên màu **Academic Navy** (#1B3A6B) kết hợp nền giấy sạch (#F6F7F9) và teal học thuật (#0F766E) — truyền đạt uy tín học thuật, dịu mắt và tập trung cao.
 
 ## Design Philosophy
 
@@ -166,21 +166,21 @@ theme:
 ## Color Usage Rules
 
 ### Brand Colors
-- `primary` (#4A3ABA): CTA buttons, active states, current item indicators
-- `primary_light` (#7C6BD9): Gradient end, secondary accents, hover states
-- `accent` (#6C5CE7): Bổ sung cho interactive elements khi cần tách biệt khỏi primary
+- `primary` (#1B3A6B): CTA buttons, active states, current item indicators
+- `primary_light` (#3B66A8): Secondary accents, hover states
+- `accent` (#0F766E): Bổ sung cho interactive elements khi cần tách biệt khỏi primary
 
 ### Semantic Colors — không dùng lẫn lộn
 | Color | Hex | Chỉ dùng cho |
 |-------|-----|--------------|
-| Success green | #27AE60 | Đã trả lời, đáp án đúng, hoàn thành |
-| Warning orange | #F39C12 | Bookmark, cảnh báo thời gian, badge thông báo |
-| Error red | #D32F2F | Lỗi, đáp án sai, hết giờ |
-| Info blue | #2196F3 | Thông tin trung lập, không liên quan đúng/sai |
+| Success green | #15803D | Đã trả lời, đáp án đúng, hoàn thành |
+| Warning orange | #D97706 | Bookmark, cảnh báo thời gian, badge thông báo |
+| Error red | #B91C1C | Lỗi, đáp án sai, hết giờ |
+| Info blue | #0369A1 | Thông tin trung lập, không liên quan đúng/sai |
 
 ### Background Hierarchy
 ```
-Page bg   →  #F5F5FA  (tinted, phân biệt với card)
+Page bg   →  #F6F7F9  (paper-neutral, phân biệt với card)
 Card bg   →  #FFFFFF  (pure white, nổi lên trên page)
 Surface   →  #FFFFFF  (dialogs, bottom sheets)
 ```

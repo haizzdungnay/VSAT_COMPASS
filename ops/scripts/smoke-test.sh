@@ -22,11 +22,12 @@ check_endpoint() {
   local expected_http="$3"
   local match_pattern="${4:-}"
 
-  local response_body
-  local http_code
+  local response_body=""
+  local http_code=""
 
-  response_body=$(curl -s --max-time "$TIMEOUT" "$url" 2>/dev/null || echo "")
-  http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time "$TIMEOUT" "$url" 2>/dev/null || echo "000")
+  response_body=$(curl -s --max-time "$TIMEOUT" "$url" 2>/dev/null) || true
+  http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time "$TIMEOUT" "$url" 2>/dev/null) || true
+  http_code="${http_code:-000}"
 
   if [[ "$http_code" != "$expected_http" ]]; then
     echo "  ❌ [FAIL] ${name} -> Expected HTTP ${expected_http}, got HTTP ${http_code}"
