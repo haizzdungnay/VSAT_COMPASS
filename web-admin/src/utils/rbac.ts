@@ -101,14 +101,20 @@ export function isSafeInternalRedirectPath(
   webRole: 'ADMIN' | 'STUDENT'
 ): boolean {
   if (!rawPath || typeof rawPath !== 'string') return false;
-  if (!rawPath.startsWith('/') || rawPath.startsWith('//') || rawPath.includes('://')) {
+  if (
+    !rawPath.startsWith('/') ||
+    rawPath.startsWith('//') ||
+    rawPath.includes('\\') ||
+    rawPath.includes('://')
+  ) {
     return false;
   }
-  if (PUBLIC_AUTH_REDIRECT_EXCLUSIONS.has(rawPath)) {
+  const pathname = rawPath.split(/[?#]/)[0];
+  if (PUBLIC_AUTH_REDIRECT_EXCLUSIONS.has(pathname)) {
     return false;
   }
   if (webRole === 'ADMIN') {
-    return rawPath !== '/student' && !rawPath.startsWith('/student/');
+    return pathname !== '/student' && !pathname.startsWith('/student/');
   }
-  return rawPath !== '/admin' && !rawPath.startsWith('/admin/');
+  return pathname !== '/admin' && !pathname.startsWith('/admin/');
 }

@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import {
-  formatDifficultyVi,
-  formatExamStatusVi,
-  type ExamItem
-} from '../types/exam';
-import { fetchExams, discardDraftExam, SUBJECTS } from '../services/api';
+import React, { useState } from 'react';
+import { formatDifficultyVi, formatExamStatusVi, type ExamItem } from '../types/exam';
+import { discardDraftExam, fetchExams, SUBJECTS } from '../services/api';
 import { formatVnd } from '../utils/cbt';
+import { getSubjectIdByCode } from '../utils/questionLabels';
+import { getErrorMessage } from '../utils/formatters';
+import { useAsyncResource } from '../hooks/useAsyncResource';
 import { useFeedback } from '../components/common/useFeedback';
 
 interface ExamListProps {
@@ -15,61 +14,31 @@ interface ExamListProps {
 
 export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick }) => {
   const { toast, confirm } = useFeedback();
-  const [exams, setExams] = useState<ExamItem[]>([]);
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [loading, setLoading] = useState(true);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const getSubjectId = (filter: string): number | undefined => {
-    if (filter === 'ALL') return undefined;
-    const match = SUBJECTS.find(s => s.code === filter);
-    return match ? match.id : undefined;
-  };
-
-  const loadExams = async () => {
-    setLoading(true);
-    setApiError(null);
-    try {
-      const subjectId = getSubjectId(subjectFilter);
-      const status = statusFilter !== 'ALL' ? statusFilter : undefined;
-      const data = await fetchExams({ status, subjectId });
-      setExams(data);
-    } catch (err: unknown) {
-      setExams([]);
-      setApiError(err instanceof Error ? err.message : 'Không thể tải danh sách đề thi');
-    } finally {
-      setLoading(false);
+  const {
+    data: exams,
+    loading,
+    error: fetchError,
+    reload: loadExams
+  } = useAsyncResource<ExamItem[]>(
+    () =>
+      fetchExams({
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+        subjectId: getSubjectIdByCode(SUBJECTS, subjectFilter)
+      }),
+    [subjectFilter, statusFilter],
+    {
+      initialData: [],
+      resetOnError: true,
+      fallbackError: 'Không thể tải danh sách đề thi'
     }
-  };
+  );
 
-  useEffect(() => {
-    let ignore = false;
-    const load = async () => {
-      setLoading(true);
-      try {
-        const subjectId = getSubjectId(subjectFilter);
-        const status = statusFilter !== 'ALL' ? statusFilter : undefined;
-        const data = await fetchExams({ status, subjectId });
-        if (!ignore) {
-          setExams(data);
-          setApiError(null);
-        }
-      } catch (err: unknown) {
-        if (!ignore) {
-          setExams([]);
-          setApiError(err instanceof Error ? err.message : 'Không thể tải danh sách đề thi');
-        }
-      } finally {
-        if (!ignore) setLoading(false);
-      }
-    };
-    void load();
-    return () => {
-      ignore = true;
-    };
-  }, [subjectFilter, statusFilter]);
+  const apiError = deleteError || fetchError;
 
   const handleDelete = async (id: number) => {
     const confirmed = await confirm({
@@ -80,26 +49,27 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
     });
     if (!confirmed) return;
     try {
-      setApiError(null);
+      setDeleteError(null);
       await discardDraftExam(id);
       toast('success', 'Đã xóa bản nháp đề thi.');
       await loadExams();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Không thể xóa bản nháp đề thi';
-      setApiError(msg);
+      const msg = getErrorMessage(err, 'Không thể xóa bản nháp đề thi');
+      setDeleteError(msg);
       toast('error', msg);
     }
   };
 
-  const filteredExams = exams.filter(ex => {
-    const matchesSearch = !search || ex.title.toLowerCase().includes(search.toLowerCase()) ||
-                          ex.examCode.toLowerCase().includes(search.toLowerCase());
-    return matchesSearch;
+  const filteredExams = exams.filter((ex) => {
+    if (!search) return true;
+    const lowered = search.toLowerCase();
+    return (
+      ex.title.toLowerCase().includes(lowered) || ex.examCode.toLowerCase().includes(lowered)
+    );
   });
 
   return (
     <div className="p-margin space-y-space-lg">
-      {/* PAGE HEADER */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
         <div className="space-y-1">
           <div className="flex items-center gap-space-sm flex-wrap">
@@ -111,19 +81,28 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
             </span>
           </div>
           <p className="font-body-md text-body-md text-on-surface-variant">
-            Quản lý, thẩm định ma trận cấu trúc 25 câu (150 điểm) và xuất bản đề thi V-SAT cho 8 môn học
+            Quản lý, thẩm định ma trận cấu trúc 25 câu (150 điểm) và xuất bản đề thi V-SAT cho 8 môn
+            học
           </p>
         </div>
 
-        {/* Action buttons */}
         <div className="flex items-center gap-space-sm flex-wrap">
           <button
-            onClick={() => void loadExams()}
+            onClick={() => {
+              setDeleteError(null);
+              void loadExams();
+            }}
             disabled={loading}
             className="h-9 px-space-md rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50"
             type="button"
           >
-            <span className={`material-symbols-outlined text-[18px] text-outline ${loading ? 'animate-spin' : ''}`}>refresh</span>
+            <span
+              className={`material-symbols-outlined text-[18px] text-outline ${
+                loading ? 'animate-spin' : ''
+              }`}
+            >
+              refresh
+            </span>
             <span>Làm mới</span>
           </button>
           <button
@@ -137,7 +116,6 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
         </div>
       </div>
 
-      {/* ERROR BANNER */}
       {apiError && (
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -146,7 +124,10 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
           </div>
           <button
             type="button"
-            onClick={() => void loadExams()}
+            onClick={() => {
+              setDeleteError(null);
+              void loadExams();
+            }}
             className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"
           >
             Thử lại
@@ -154,7 +135,6 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
         </div>
       )}
 
-      {/* FILTER BAR */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl border border-outline-variant/30">
         <div className="flex flex-wrap items-center gap-space-sm w-full md:w-auto">
           <div className="relative flex-1 min-w-[200px] md:w-72">
@@ -177,7 +157,9 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
           >
             <option value="ALL">Tất cả môn học</option>
             {SUBJECTS.map((s) => (
-              <option key={s.code} value={s.code}>{s.name}</option>
+              <option key={s.code} value={s.code}>
+                {s.name}
+              </option>
             ))}
           </select>
 
@@ -199,17 +181,24 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
         </div>
       </div>
 
-      {/* EXAMS GRID / LOADING / EMPTY */}
       {loading ? (
         <div className="p-12 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 text-center text-outline space-y-2">
-          <span className="material-symbols-outlined text-3xl animate-spin text-primary block">sync</span>
+          <span className="material-symbols-outlined text-3xl animate-spin text-primary block">
+            sync
+          </span>
           <p className="text-sm">Đang tải danh sách đề thi V-SAT...</p>
         </div>
       ) : filteredExams.length === 0 ? (
         <div className="p-12 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 text-center text-outline space-y-3">
-          <span className="material-symbols-outlined text-4xl text-outline/60 block">inventory_2</span>
-          <p className="text-sm font-semibold text-on-surface">Chưa có đề thi nào phù hợp với bộ lọc</p>
-          <p className="text-xs text-outline">Thử thay đổi từ khóa tìm kiếm hoặc tạo mới một đề thi chuẩn V-SAT 2026.</p>
+          <span className="material-symbols-outlined text-4xl text-outline/60 block">
+            inventory_2
+          </span>
+          <p className="text-sm font-semibold text-on-surface">
+            Chưa có đề thi nào phù hợp với bộ lọc
+          </p>
+          <p className="text-xs text-outline">
+            Thử thay đổi từ khóa tìm kiếm hoặc tạo mới một đề thi chuẩn V-SAT 2026.
+          </p>
           <button
             type="button"
             onClick={onCreateClick}
@@ -241,18 +230,18 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
                       {ex.pricingType === 'FREE'
                         ? 'Miễn phí'
                         : ex.pricingType === 'PACKAGE' && (!ex.price || ex.price <= 0)
-                        ? 'Theo gói'
-                        : formatVnd(ex.price)}
+                          ? 'Theo gói'
+                          : formatVnd(ex.price)}
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                         ex.status === 'PUBLISHED'
                           ? 'bg-emerald-100 text-emerald-800'
                           : ex.status === 'DRAFT'
-                          ? 'bg-amber-100 text-amber-800'
-                          : ex.status === 'PENDING_REVIEW'
-                          ? 'bg-sky-100 text-sky-800'
-                          : 'bg-surface-container-high text-on-surface-variant'
+                            ? 'bg-amber-100 text-amber-800'
+                            : ex.status === 'PENDING_REVIEW'
+                              ? 'bg-sky-100 text-sky-800'
+                              : 'bg-surface-container-high text-on-surface-variant'
                       }`}
                     >
                       {formatExamStatusVi(ex.status)}
@@ -260,9 +249,7 @@ export const ExamList: React.FC<ExamListProps> = ({ onCreateClick, onDetailClick
                   </div>
                 </div>
 
-                <h3 className="font-headline-sm text-on-surface line-clamp-2">
-                  {ex.title}
-                </h3>
+                <h3 className="font-headline-sm text-on-surface line-clamp-2">{ex.title}</h3>
 
                 <div className="flex items-center gap-space-sm flex-wrap text-[12px] text-outline">
                   <span className="font-semibold text-primary">{ex.subjectName}</span>

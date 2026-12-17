@@ -52,18 +52,6 @@ export interface ExamDetail extends ExamItem {
   variantsCount?: number;
 }
 
-export interface QuestionBankItem {
-  id: number;
-  questionCode: string;
-  subjectCode: string;
-  topicName: string;
-  questionType: QuestionType;
-  cognitiveLevel: CognitiveLevel;
-  difficulty: DifficultyLevel;
-  questionText: string;
-  rawPoints: number;
-}
-
 export interface QuestionPickerItem {
   id: number;
   questionCode: string;
@@ -87,7 +75,8 @@ export interface QuestionGroupItem {
   passageHtml?: string;
   imageUrl?: string;
   audioUrl?: string;
-  audioObjectKey?: string;
+  audioObjectKey?: string | null;
+  audioDurationSec?: number | null;
   audioProtected?: boolean;
   maxPlays?: number;
 }
@@ -107,7 +96,8 @@ export interface FullQuestionItem {
   questionText: string;
   imageUrl?: string;
   audioUrl?: string;
-  audioObjectKey?: string;
+  audioObjectKey?: string | null;
+  audioDurationSec?: number | null;
   maxPlays?: number;
   explanation?: string;
   status: QuestionStatus;

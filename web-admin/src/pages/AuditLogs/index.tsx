@@ -1,6 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import type { AuditLogItem } from '../../types/commerce';
+import React, { useState } from 'react';
+import type { AuditLogItem, PageResult } from '../../types/commerce';
 import { fetchAdminAuditLogs } from '../../services/api';
+import { useAsyncResource } from '../../hooks/useAsyncResource';
+import { formatDateTime } from '../../utils/formatters';
+import { ModalShell } from '../../components/common/ModalShell';
+import { PaginationBar } from '../../components/common/PaginationBar';
 
 const ACTION_OPTIONS = [
   'ALL',
@@ -45,99 +49,44 @@ const ENTITY_OPTIONS = [
   'MEDIA'
 ];
 
-function formatDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleString('vi-VN', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    });
-  } catch {
-    return iso;
-  }
-}
+const INITIAL_AUDIT_LOGS_PAGE: PageResult<AuditLogItem> = {
+  content: [],
+  totalElements: 0,
+  totalPages: 1,
+  page: 0,
+  size: 25
+};
 
 export const AuditLogsPage: React.FC = () => {
-  const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [actionFilter, setActionFilter] = useState<string>('ALL');
   const [entityFilter, setEntityFilter] = useState<string>('ALL');
   const [page, setPage] = useState<number>(0);
-  const [totalPages, setTotalPages] = useState<number>(1);
-  const [totalElements, setTotalElements] = useState<number>(0);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
   const [selectedLog, setSelectedLog] = useState<AuditLogItem | null>(null);
 
-  const loadLogs = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchAdminAuditLogs({
+  const {
+    data: logPage,
+    loading,
+    error,
+    reload: loadLogs
+  } = useAsyncResource(
+    () =>
+      fetchAdminAuditLogs({
         action: actionFilter,
         entityType: entityFilter,
         page,
         size: 25
-      });
-      setLogs(res.content);
-      setTotalPages(Math.max(1, res.totalPages));
-      setTotalElements(res.totalElements);
-    } catch (err: unknown) {
-      setLogs([]);
-      setError(err instanceof Error ? err.message : 'Không thể tải nhật ký kiểm toán.');
-    } finally {
-      setLoading(false);
+      }),
+    [actionFilter, entityFilter, page],
+    {
+      initialData: INITIAL_AUDIT_LOGS_PAGE,
+      fallbackError: 'Không thể tải nhật ký kiểm toán.',
+      resetOnError: true
     }
-  }, [actionFilter, entityFilter, page]);
+  );
 
-  useEffect(() => {
-    let cancelled = false;
-    Promise.resolve()
-      .then(() => {
-        if (!cancelled) {
-          setLoading(true);
-          setError(null);
-        }
-        return fetchAdminAuditLogs({
-          action: actionFilter,
-          entityType: entityFilter,
-          page,
-          size: 25
-        });
-      })
-      .then((res) => {
-        if (cancelled) return;
-        setLogs(res.content);
-        setTotalPages(Math.max(1, res.totalPages));
-        setTotalElements(res.totalElements);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setLogs([]);
-        setError(err instanceof Error ? err.message : 'Không thể tải nhật ký kiểm toán.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [actionFilter, entityFilter, page]);
-
-  useEffect(() => {
-    if (!selectedLog) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSelectedLog(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedLog]);
+  const logs = logPage.content;
+  const totalPages = Math.max(1, logPage.totalPages);
+  const totalElements = logPage.totalElements;
 
   return (
     <div className="p-margin max-w-7xl mx-auto space-y-6">
@@ -250,7 +199,7 @@ export const AuditLogsPage: React.FC = () => {
                 {logs.map((log) => (
                   <tr key={log.id} className="hover:bg-surface-container-low/40">
                     <td className="p-3.5 font-mono text-[11px] text-outline whitespace-nowrap">
-                      {formatDateTime(log.createdAt)}
+                      {formatDateTime(log.createdAt, { includeSeconds: true })}
                     </td>
                     <td className="p-3.5 whitespace-nowrap">
                       <div className="font-semibold text-on-surface">
@@ -291,45 +240,22 @@ export const AuditLogsPage: React.FC = () => {
           </div>
         )}
 
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-outline-variant/20 flex items-center justify-between text-xs">
-            <span className="text-outline">Trang {page + 1} / {totalPages}</span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={page === 0 || loading}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-                className="px-3 py-1.5 rounded-lg bg-surface-container-high disabled:opacity-40 font-bold"
-              >
-                Trang trước
-              </button>
-              <button
-                type="button"
-                disabled={page + 1 >= totalPages || loading}
-                onClick={() => setPage((p) => p + 1)}
-                className="px-3 py-1.5 rounded-lg bg-surface-container-high disabled:opacity-40 font-bold"
-              >
-                Trang sau
-              </button>
-            </div>
-          </div>
-        )}
+        <PaginationBar
+          page={page}
+          totalPages={totalPages}
+          disabled={loading}
+          onPageChange={setPage}
+        />
       </div>
 
       {/* JSON Payload Detail Modal */}
       {selectedLog && (
-        <div
-          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setSelectedLog(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="audit-log-modal-title"
-            className="bg-surface-container-lowest w-full max-w-2xl rounded-2xl border border-outline-variant/40 shadow-2xl overflow-hidden max-h-[85vh] flex flex-col"
-          >
+        <ModalShell
+          onClose={() => setSelectedLog(null)}
+          maxWidthClass="max-w-2xl"
+          panelClassName="max-h-[85vh] flex flex-col"
+          ariaLabelledBy="audit-log-modal-title"
+          header={
             <div className="p-4 border-b border-outline-variant/20 flex items-center justify-between bg-surface-container-low/50">
               <h3 id="audit-log-modal-title" className="font-bold text-sm text-on-surface">
                 Audit Log #{selectedLog.id} · {selectedLog.action} ({selectedLog.entityType})
@@ -343,31 +269,41 @@ export const AuditLogsPage: React.FC = () => {
                 <span className="material-symbols-outlined">close</span>
               </button>
             </div>
-            <div className="p-5 overflow-y-auto space-y-3 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 rounded-xl bg-surface-container-low">
-                <div><span className="text-outline">Thời gian:</span> <strong>{formatDateTime(selectedLog.createdAt)}</strong></div>
-                <div><span className="text-outline">IP:</span> <strong className="font-mono">{selectedLog.ipAddress || '—'}</strong></div>
-                <div className="sm:col-span-2"><span className="text-outline">Mô tả:</span> <strong>{selectedLog.description || '—'}</strong></div>
+          }
+        >
+          <div className="p-5 overflow-y-auto space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 rounded-xl bg-surface-container-low">
+              <div>
+                <span className="text-outline">Thời gian:</span>{' '}
+                <strong>{formatDateTime(selectedLog.createdAt, { includeSeconds: true })}</strong>
               </div>
-              {selectedLog.oldValue !== null && selectedLog.oldValue !== undefined && (
-                <div className="space-y-1">
-                  <div className="font-bold text-outline uppercase text-[11px]">Giá trị cũ (oldValue)</div>
-                  <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] overflow-x-auto">
-                    {JSON.stringify(selectedLog.oldValue, null, 2)}
-                  </pre>
-                </div>
-              )}
-              {selectedLog.newValue !== null && selectedLog.newValue !== undefined && (
-                <div className="space-y-1">
-                  <div className="font-bold text-outline uppercase text-[11px]">Giá trị mới (newValue)</div>
-                  <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] overflow-x-auto">
-                    {JSON.stringify(selectedLog.newValue, null, 2)}
-                  </pre>
-                </div>
-              )}
+              <div>
+                <span className="text-outline">IP:</span>{' '}
+                <strong className="font-mono">{selectedLog.ipAddress || '—'}</strong>
+              </div>
+              <div className="sm:col-span-2">
+                <span className="text-outline">Mô tả:</span>{' '}
+                <strong>{selectedLog.description || '—'}</strong>
+              </div>
             </div>
+            {selectedLog.oldValue !== null && selectedLog.oldValue !== undefined && (
+              <div className="space-y-1">
+                <div className="font-bold text-outline uppercase text-[11px]">Giá trị cũ (oldValue)</div>
+                <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] overflow-x-auto">
+                  {JSON.stringify(selectedLog.oldValue, null, 2)}
+                </pre>
+              </div>
+            )}
+            {selectedLog.newValue !== null && selectedLog.newValue !== undefined && (
+              <div className="space-y-1">
+                <div className="font-bold text-outline uppercase text-[11px]">Giá trị mới (newValue)</div>
+                <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] overflow-x-auto">
+                  {JSON.stringify(selectedLog.newValue, null, 2)}
+                </pre>
+              </div>
+            )}
           </div>
-        </div>
+        </ModalShell>
       )}
     </div>
   );

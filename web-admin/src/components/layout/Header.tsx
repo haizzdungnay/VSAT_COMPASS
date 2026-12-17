@@ -4,7 +4,6 @@ import { formatRoleLabelVi } from '../../utils/cbt';
 
 interface HeaderProps {
   currentTabName: string;
-  onSearchChange?: (val: string) => void;
   role?: WebRole;
   currentUser?: AuthUser | null;
   onLogout?: () => void;
@@ -15,7 +14,6 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   currentTabName,
-  onSearchChange,
   role = 'STUDENT',
   currentUser,
   onLogout,
@@ -83,20 +81,6 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="material-symbols-outlined text-[14px] text-outline flex-shrink-0">chevron_right</span>
           <span className="text-on-surface font-semibold truncate">{currentTabName}</span>
         </div>
-
-        {role === 'ADMIN' && onSearchChange && (
-          <div className="relative hidden xl:block w-72">
-            <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-outline text-[18px]">
-              search
-            </span>
-            <input
-              onChange={(e) => onSearchChange(e.target.value)}
-              className="w-full h-9 pl-9 pr-3 text-body-sm bg-surface-container-low rounded-lg border border-outline-variant/40 text-on-surface placeholder:text-outline focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
-              placeholder="Tìm kiếm mã đề, môn thi..."
-              type="text"
-            />
-          </div>
-        )}
       </div>
 
       <div className="flex items-center gap-2 sm:gap-space-md flex-shrink-0">

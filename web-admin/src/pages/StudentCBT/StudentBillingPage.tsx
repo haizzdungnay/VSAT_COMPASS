@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { TransactionItem, UserExamAccessItem } from '../../types/commerce';
 import {
@@ -10,84 +10,55 @@ import {
   formatTransactionStatusVi,
   formatVndStrict
 } from '../../utils/cbt';
+import { formatDateTime, getErrorMessage } from '../../utils/formatters';
+import { useAsyncResource } from '../../hooks/useAsyncResource';
+import { PaginationBar } from '../../components/common/PaginationBar';
 import { VietQrCheckoutModal, type VietQrCheckoutTarget } from './VietQrCheckoutModal';
 import { useFeedback } from '../../components/common/useFeedback';
 
-function formatDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleString('vi-VN', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  } catch {
-    return iso;
-  }
+interface BillingData {
+  entitlements: UserExamAccessItem[];
+  transactions: TransactionItem[];
+  totalPages: number;
 }
+
+const INITIAL_BILLING_DATA: BillingData = {
+  entitlements: [],
+  transactions: [],
+  totalPages: 1
+};
 
 export const StudentBillingPage: React.FC = () => {
   const { toast, confirm } = useFeedback();
-  const [entitlements, setEntitlements] = useState<UserExamAccessItem[]>([]);
-  const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [page, setPage] = useState<number>(0);
-  const [totalPages, setTotalPages] = useState<number>(1);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
   const [cancellingCode, setCancellingCode] = useState<string | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<VietQrCheckoutTarget | null>(null);
 
-  const loadBilling = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
+  const {
+    data: billingData,
+    loading,
+    error,
+    reload: loadBilling
+  } = useAsyncResource(
+    async (): Promise<BillingData> => {
       const [accessList, txPage] = await Promise.all([
         fetchMyEntitlements(),
         fetchMyTransactions(page, 15)
       ]);
-      setEntitlements(accessList);
-      setTransactions(txPage.content);
-      setTotalPages(Math.max(1, txPage.totalPages));
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu giao dịch và quyền truy cập.');
-    } finally {
-      setLoading(false);
+      return {
+        entitlements: accessList,
+        transactions: txPage.content,
+        totalPages: Math.max(1, txPage.totalPages)
+      };
+    },
+    [page],
+    {
+      initialData: INITIAL_BILLING_DATA,
+      fallbackError: 'Không thể tải dữ liệu giao dịch và quyền truy cập.'
     }
-  }, [page]);
+  );
 
-  useEffect(() => {
-    let cancelled = false;
-    Promise.resolve()
-      .then(() => {
-        if (!cancelled) {
-          setLoading(true);
-          setError(null);
-        }
-        return Promise.all([
-          fetchMyEntitlements(),
-          fetchMyTransactions(page, 15)
-        ]);
-      })
-      .then(([accessList, txPage]) => {
-        if (cancelled) return;
-        setEntitlements(accessList);
-        setTransactions(txPage.content);
-        setTotalPages(Math.max(1, txPage.totalPages));
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu giao dịch và quyền truy cập.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [page]);
+  const { entitlements, transactions, totalPages } = billingData;
 
   const handleCancelPending = async (tx: TransactionItem) => {
     const ok = await confirm({
@@ -104,7 +75,7 @@ export const StudentBillingPage: React.FC = () => {
       toast('info', `Đã hủy đơn hàng ${tx.transactionCode}.`);
       await loadBilling();
     } catch (err: unknown) {
-      toast('error', err instanceof Error ? err.message : 'Không thể hủy đơn hàng.');
+      toast('error', getErrorMessage(err, 'Không thể hủy đơn hàng.'));
     } finally {
       setCancellingCode(null);
     }
@@ -326,35 +297,12 @@ export const StudentBillingPage: React.FC = () => {
           </div>
         )}
 
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-outline-variant/20 flex items-center justify-between text-xs">
-            <span className="text-outline">Trang {page + 1} / {totalPages}</span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={page === 0 || loading}
-                onClick={() => {
-                  setLoading(true);
-                  setPage((p) => Math.max(0, p - 1));
-                }}
-                className="px-3 py-1.5 rounded-lg bg-surface-container-high disabled:opacity-40 font-bold"
-              >
-                Trang trước
-              </button>
-              <button
-                type="button"
-                disabled={page + 1 >= totalPages || loading}
-                onClick={() => {
-                  setLoading(true);
-                  setPage((p) => p + 1);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-surface-container-high disabled:opacity-40 font-bold"
-              >
-                Trang sau
-              </button>
-            </div>
-          </div>
-        )}
+        <PaginationBar
+          page={page}
+          totalPages={totalPages}
+          disabled={loading}
+          onPageChange={setPage}
+        />
       </section>
 
       <VietQrCheckoutModal

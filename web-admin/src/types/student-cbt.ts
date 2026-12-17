@@ -181,15 +181,6 @@ export interface StudentTicketResult {
   createdAt: string;
 }
 
-export interface QuestionStudentState {
-  questionId: number;
-  selectedOptionId?: number;
-  answerPayload?: Record<string, unknown>;
-  bookmarked: boolean;
-  isSaved: boolean;
-  timeSpentSeconds: number;
-}
-
 // -------------------------------------------------------------
 // P2: Admission Prediction Types (Issue #15)
 // -------------------------------------------------------------

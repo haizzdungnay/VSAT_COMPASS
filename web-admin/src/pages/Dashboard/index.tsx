@@ -1,68 +1,57 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React from 'react';
 import {
   fetchAdminStats,
   fetchBankQuestions,
   fetchExams,
   type AdminStats
 } from '../../services/api';
+import { useAsyncResource } from '../../hooks/useAsyncResource';
+import { formatVndStrict } from '../../utils/cbt';
 import { AdmissionPredictorWidget } from '../StudentCBT/AdmissionPredictorWidget';
 
 interface DashboardProps {
   onNavigate?: (tab: string) => void;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
-  const [stats, setStats] = useState<AdminStats | null>(null);
-  const [bankQuestionCount, setBankQuestionCount] = useState<number | null>(null);
-  const [examListCount, setExamListCount] = useState<number | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+interface DashboardData {
+  stats: AdminStats | null;
+  bankQuestionCount: number | null;
+  examListCount: number | null;
+}
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
+const INITIAL_DASHBOARD_DATA: DashboardData = {
+  stats: null,
+  bankQuestionCount: null,
+  examListCount: null
+};
+
+export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
+  const {
+    data: dashboardData,
+    loading,
+    error: loadError,
+    reload: loadDashboard
+  } = useAsyncResource(
+    async (): Promise<DashboardData> => {
       const [adminStats, exams, questions] = await Promise.all([
         fetchAdminStats(),
         fetchExams().catch(() => null),
         fetchBankQuestions().catch(() => null)
       ]);
-      setStats(adminStats);
-      setExamListCount(exams ? exams.length : null);
-      setBankQuestionCount(questions ? questions.length : null);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Không thể tải số liệu thống kê hệ thống.');
-    } finally {
-      setLoading(false);
+      return {
+        stats: adminStats,
+        examListCount: exams ? exams.length : null,
+        bankQuestionCount: questions ? questions.length : null
+      };
+    },
+    [],
+    {
+      initialData: INITIAL_DASHBOARD_DATA,
+      fallbackError: 'Không thể tải số liệu thống kê hệ thống.'
     }
-  }, []);
+  );
 
-  useEffect(() => {
-    let isCancelled = false;
-    Promise.all([
-      fetchAdminStats(),
-      fetchExams().catch(() => null),
-      fetchBankQuestions().catch(() => null)
-    ])
-      .then(([adminStats, exams, questions]) => {
-        if (isCancelled) return;
-        setStats(adminStats);
-        setExamListCount(exams ? exams.length : null);
-        setBankQuestionCount(questions ? questions.length : null);
-        setLoadError(null);
-      })
-      .catch((err) => {
-        if (isCancelled) return;
-        setLoadError(err instanceof Error ? err.message : 'Không thể tải số liệu thống kê hệ thống.');
-      })
-      .finally(() => {
-        if (!isCancelled) setLoading(false);
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, []);
+  const { stats, bankQuestionCount, examListCount } = dashboardData;
 
   const totalExamsDisplay = stats ? stats.totalExams : examListCount;
   const recent7DaysTotal = stats?.sessionsLast7Days?.reduce((sum, count) => sum + (count || 0), 0) ?? 0;
@@ -115,7 +104,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           </div>
           <button
             type="button"
-            onClick={loadDashboard}
+            onClick={() => void loadDashboard()}
             className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 transition-colors flex-shrink-0"
           >
             Thử lại
@@ -183,7 +172,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             <span className="material-symbols-outlined text-xs">payments</span>
             <span>
               {stats
-                ? `Doanh thu hôm nay: ${stats.revenueToday.toLocaleString('vi-VN')}đ`
+                ? `Doanh thu hôm nay: ${formatVndStrict(stats.revenueToday)}`
                 : 'Thống kê tài khoản thật'}
             </span>
           </div>

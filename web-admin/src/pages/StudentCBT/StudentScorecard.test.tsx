@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StudentScorecard } from './StudentScorecard';
-import type { StudentSessionInfo } from '../../types/student-cbt';
+import type { AiExplanationPayload, StudentSessionInfo } from '../../types/student-cbt';
 import { clearAuthSession, setAuthSession } from '../../services/api';
 
 describe('StudentScorecard unreleased answers & TRUE_FALSE rendering', () => {
@@ -233,7 +233,7 @@ describe('StudentScorecard unreleased answers & TRUE_FALSE rendering', () => {
       resultPolicy: 'IMMEDIATE'
     };
 
-    const aiBodies: any[] = [];
+    const aiBodies: AiExplanationPayload[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/sessions/802/answer-keys')) {
@@ -283,7 +283,7 @@ describe('StudentScorecard unreleased answers & TRUE_FALSE rendering', () => {
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.endsWith('/ai/explain')) {
-        aiBodies.push(JSON.parse(String(init?.body || '{}')));
+        aiBodies.push(JSON.parse(String(init?.body || '{}')) as AiExplanationPayload);
         return new Response(JSON.stringify({
           success: true,
           data: { questionId: 5001, explanation: 'Chọn **B** vì $2+2=4$.', cached: false }

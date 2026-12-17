@@ -1,28 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { PackageDetailItem, PackageSummaryItem } from '../../types/commerce';
 import {
   fetchMyEntitlements,
   fetchPublicPackageDetail,
   fetchPublicPackages,
-  formatFriendlyNetworkError,
-  getSubjectNameById
+  formatFriendlyNetworkError
 } from '../../services/api';
-import {
-  computeDiscountPercent,
-  formatPackageTypeVi,
-  formatVnd,
-  formatVndStrict
-} from '../../utils/cbt';
+import { getErrorMessage } from '../../utils/formatters';
+import { useAsyncResource } from '../../hooks/useAsyncResource';
 import { VietQrCheckoutModal, type VietQrCheckoutTarget } from '../StudentCBT/VietQrCheckoutModal';
 import { useFeedback } from '../../components/common/useFeedback';
 import {
   AlertCircleIcon,
   AwardIcon,
   CompassLogoIcon,
-  ShoppingCartIcon,
   SpinnerIcon
 } from '../../components/common/BrandIcons';
+import { PricingPackageCard } from './PricingPackageCard';
 
 interface PricingPageProps {
   isAuthenticated?: boolean;
@@ -37,45 +32,29 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   const location = useLocation();
   const { toast } = useFeedback();
 
-  const [packages, setPackages] = useState<PackageSummaryItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
   const [expandedDetail, setExpandedDetail] = useState<Record<number, PackageDetailItem>>({});
   const [loadingDetailId, setLoadingDetailId] = useState<number | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<VietQrCheckoutTarget | null>(null);
 
-  const loadPackages = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await fetchPublicPackages();
-      setPackages(list);
-    } catch (err: unknown) {
-      setError(formatFriendlyNetworkError(err, 'Không thể tải danh sách gói ôn thi.'));
-    } finally {
-      setLoading(false);
+  const {
+    data: packages,
+    loading,
+    error,
+    reload: loadPackages
+  } = useAsyncResource<PackageSummaryItem[]>(
+    async () => {
+      try {
+        return await fetchPublicPackages();
+      } catch (err: unknown) {
+        throw new Error(formatFriendlyNetworkError(err, 'Không thể tải danh sách gói ôn thi.'));
+      }
+    },
+    [],
+    {
+      initialData: [],
+      fallbackError: 'Không thể tải danh sách gói ôn thi.'
     }
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchPublicPackages()
-      .then((list) => {
-        if (cancelled) return;
-        setPackages(list);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(formatFriendlyNetworkError(err, 'Không thể tải danh sách gói ôn thi.'));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  );
 
   const handleToggleExams = async (pkgId: number) => {
     if (expandedDetail[pkgId]) {
@@ -91,7 +70,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
       const detail = await fetchPublicPackageDetail(pkgId);
       setExpandedDetail((prev) => ({ ...prev, [pkgId]: detail }));
     } catch (err: unknown) {
-      toast('error', err instanceof Error ? err.message : 'Không thể tải danh sách đề thi trong gói.');
+      toast('error', getErrorMessage(err, 'Không thể tải danh sách đề thi trong gói.'));
     } finally {
       setLoadingDetailId(null);
     }
@@ -103,7 +82,10 @@ export const PricingPage: React.FC<PricingPageProps> = ({
       return;
     }
     if (userRole && userRole.toUpperCase() !== 'STUDENT') {
-      toast('info', 'Tính năng mua gói VietQR dành cho tài khoản Thí sinh. Quản trị viên có thể cấp quyền thủ công tại mục Đơn hàng & Đối soát.');
+      toast(
+        'info',
+        'Tính năng mua gói VietQR dành cho tài khoản Thí sinh. Quản trị viên có thể cấp quyền thủ công tại mục Đơn hàng & Đối soát.'
+      );
       return;
     }
     setCheckoutTarget({
@@ -115,7 +97,13 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   };
 
   return (
-    <div className={isAuthenticated ? 'p-margin max-w-6xl mx-auto space-y-6' : 'min-h-screen bg-surface flex flex-col'}>
+    <div
+      className={
+        isAuthenticated
+          ? 'p-margin max-w-6xl mx-auto space-y-6'
+          : 'min-h-screen bg-surface flex flex-col'
+      }
+    >
       {!isAuthenticated && (
         <header className="sticky top-0 z-40 bg-surface-container-lowest/95 border-b border-outline-variant/40">
           <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
@@ -145,8 +133,13 @@ export const PricingPage: React.FC<PricingPageProps> = ({
         </header>
       )}
 
-      <div className={isAuthenticated ? 'space-y-6' : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8 flex-1 w-full'}>
-        {/* Header */}
+      <div
+        className={
+          isAuthenticated
+            ? 'space-y-6'
+            : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8 flex-1 w-full'
+        }
+      >
         <div className="text-center max-w-2xl mx-auto space-y-2">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-bold">
             <AwardIcon className="w-4 h-4 shrink-0" />
@@ -156,19 +149,23 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             Bảng giá Gói đề thi &amp; Luyện tập AI
           </h1>
           <p className="text-sm text-on-surface-variant">
-            Mở khóa toàn bộ kho đề thi chuẩn hóa V-SAT 2026, nhận lượt giải thích AI hàng ngày và kích hoạt tự động trong vài giây qua VietQR.
+            Mở khóa toàn bộ kho đề thi chuẩn hóa V-SAT 2026, nhận lượt giải thích AI hàng ngày và
+            kích hoạt tự động trong vài giây qua VietQR.
           </p>
         </div>
 
         {error && (
-          <div role="alert" className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div
+            role="alert"
+            className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
             <div className="flex items-center gap-2">
               <AlertCircleIcon className="w-5 h-5 text-rose-600 shrink-0" />
               <span>{error}</span>
             </div>
             <button
               type="button"
-              onClick={loadPackages}
+              onClick={() => void loadPackages()}
               className="self-start sm:self-auto px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold whitespace-nowrap shrink-0"
             >
               Thử lại
@@ -184,7 +181,9 @@ export const PricingPage: React.FC<PricingPageProps> = ({
         ) : error ? null : packages.length === 0 ? (
           <div className="p-12 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 text-center space-y-3">
             <span className="material-symbols-outlined text-4xl text-outline">inventory_2</span>
-            <h3 className="font-bold text-base text-on-surface">Hiện chưa có gói ôn thi trả phí nào đang mở bán</h3>
+            <h3 className="font-bold text-base text-on-surface">
+              Hiện chưa có gói ôn thi trả phí nào đang mở bán
+            </h3>
             <p className="text-xs text-on-surface-variant">
               Bạn vẫn có thể luyện tập ngay các đề thi miễn phí trong Cổng thi CBT!
             </p>
@@ -199,133 +198,17 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {packages.map((pkg) => {
-              const discountPct = computeDiscountPercent(pkg.price, pkg.originalPrice);
-              const detail = expandedDetail[pkg.id];
-              const isHighlighted = pkg.packageType === 'COMBO_PACK' || pkg.packageType === 'SUBSCRIPTION';
-
-              return (
-                <div
-                  key={pkg.id}
-                  className={`rounded-2xl bg-surface-container-lowest border p-6 flex flex-col justify-between gap-5 shadow-sm transition-all hover:shadow-md ${
-                    isHighlighted ? 'border-primary ring-1 ring-primary/30' : 'border-outline-variant/40'
-                  }`}
-                >
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-primary/10 text-primary">
-                        {formatPackageTypeVi(pkg.packageType)}
-                      </span>
-                      {discountPct > 0 && (
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">
-                          Tiết kiệm {discountPct}%
-                        </span>
-                      )}
-                    </div>
-
-                    <div>
-                      <h2 className="text-lg font-black text-on-surface leading-snug">{pkg.name}</h2>
-                      <p className="text-xs text-on-surface-variant mt-1 leading-relaxed">
-                        {pkg.description || 'Trọn bộ đề thi thử V-SAT 2026 chuẩn cấu trúc kèm giải thích chi tiết và chấm điểm tự động.'}
-                      </p>
-                    </div>
-
-                    {/* Price Block */}
-                    <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/20 space-y-1">
-                      <div className="flex items-baseline gap-2 flex-wrap">
-                        <span className="text-2xl font-black text-primary font-mono tabular-nums">
-                          {formatVnd(pkg.price)}
-                        </span>
-                        {pkg.originalPrice && pkg.originalPrice > pkg.price && (
-                          <span className="text-xs font-mono tabular-nums text-outline line-through">
-                            {formatVndStrict(pkg.originalPrice)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-outline">
-                        {pkg.durationDays ? `Hiệu lực ${pkg.durationDays} ngày kể từ khi kích hoạt` : 'Quyền truy cập trọn đời'}
-                      </div>
-                    </div>
-
-                    {/* Included Features */}
-                    <ul className="space-y-2 text-xs text-on-surface">
-                      <li className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-emerald-600 text-[18px]">check_circle</span>
-                        <span>
-                          Bao gồm <strong>{pkg.examCount} đề thi</strong> chuẩn V-SAT 2026
-                        </span>
-                      </li>
-                      {pkg.subjectId && (
-                        <li className="flex items-center gap-2">
-                          <span className="material-symbols-outlined text-emerald-600 text-[18px]">menu_book</span>
-                          <span>Chuyên sâu môn {getSubjectNameById(pkg.subjectId)}</span>
-                        </li>
-                      )}
-                      {pkg.aiDailyQuota && (
-                        <li className="flex items-center gap-2">
-                          <span className="material-symbols-outlined text-emerald-600 text-[18px]" aria-hidden="true">auto_stories</span>
-                          <span>
-                            Trợ lý AI giải thích: <strong>{pkg.aiDailyQuota} lượt/ngày</strong>
-                          </span>
-                        </li>
-                      )}
-                      <li className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-emerald-600 text-[18px]">qr_code_2</span>
-                        <span>Kích hoạt tự động 24/7 qua VietQR</span>
-                      </li>
-                    </ul>
-
-                    {/* Expandable included exams list */}
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleExams(pkg.id)}
-                        className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
-                      >
-                        <span>
-                          {loadingDetailId === pkg.id
-                            ? 'Đang tải danh sách đề...'
-                            : detail
-                            ? 'Ẩn danh sách đề thi trong gói'
-                            : 'Xem danh sách đề thi bao gồm'}
-                        </span>
-                        <span className="material-symbols-outlined text-[16px]">
-                          {detail ? 'expand_less' : 'expand_more'}
-                        </span>
-                      </button>
-
-                      {detail && (
-                        <div className="mt-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/30 space-y-1.5 max-h-44 overflow-y-auto">
-                          {detail.exams.length === 0 ? (
-                            <p className="text-[11px] text-outline">Chưa có đề thi nào được gán vào gói này.</p>
-                          ) : (
-                            detail.exams.map((ex) => (
-                              <div key={ex.id} className="text-[11px] flex items-center justify-between gap-2">
-                                <span className="truncate font-medium text-on-surface">{ex.title}</span>
-                                <span className="font-mono text-[10px] text-outline flex-shrink-0">{ex.examCode}</span>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleBuyPackage(pkg)}
-                    className={`w-full py-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm ${
-                      isHighlighted
-                        ? 'bg-primary text-on-primary hover:bg-primary/90'
-                        : 'bg-primary-container text-on-primary hover:bg-primary'
-                    }`}
-                  >
-                    <ShoppingCartIcon className="w-4 h-4 shrink-0" />
-                    <span>{isAuthenticated ? 'Mua gói qua VietQR' : 'Đăng nhập để mua gói'}</span>
-                  </button>
-                </div>
-              );
-            })}
+            {packages.map((pkg) => (
+              <PricingPackageCard
+                key={pkg.id}
+                pkg={pkg}
+                detail={expandedDetail[pkg.id]}
+                isLoadingDetail={loadingDetailId === pkg.id}
+                isAuthenticated={isAuthenticated}
+                onToggleExams={(id) => void handleToggleExams(id)}
+                onBuy={handleBuyPackage}
+              />
+            ))}
           </div>
         )}
       </div>
@@ -335,9 +218,15 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-3 text-xs text-on-surface-variant">
             <span>© 2026 V-SAT Compass</span>
             <div className="flex items-center gap-4 font-semibold">
-              <Link to="/" className="hover:text-primary">Trang chủ</Link>
-              <Link to="/privacy" className="hover:text-primary">Chính sách bảo mật</Link>
-              <Link to="/terms" className="hover:text-primary">Điều khoản sử dụng</Link>
+              <Link to="/" className="hover:text-primary">
+                Trang chủ
+              </Link>
+              <Link to="/privacy" className="hover:text-primary">
+                Chính sách bảo mật
+              </Link>
+              <Link to="/terms" className="hover:text-primary">
+                Điều khoản sử dụng
+              </Link>
             </div>
           </div>
         </footer>
@@ -348,7 +237,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
         target={checkoutTarget}
         onClose={() => setCheckoutTarget(null)}
         onEntitlementsRefreshed={() => {
-          void fetchMyEntitlements().catch(() => {});
+          void fetchMyEntitlements().catch(() => undefined);
         }}
         successActionLabel="Vào làm bài ngay"
         onSuccessAction={() => {
